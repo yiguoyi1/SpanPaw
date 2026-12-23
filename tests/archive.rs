@@ -420,3 +420,106 @@ fn oversized_expansion_is_bounded_and_raw_input_remains_accessible() {
     let raw = run(d, &["read", "large.txt.gz", "--bytes", "0:2"]);
     assert_eq!(raw["items"][0]["data_b64"], "H4s=");
 }
+
+fn zip_legacy(bytes: &mut [u8], placeholder: &str, replacement: &[u8]) {
+    assert_eq!(placeholder.len(), replacement.len());
+    let mut count = 0;
+    for i in 0..=bytes.len() - placeholder.len() {
+        if &bytes[i..i + placeholder.len()] == placeholder.as_bytes() {
+            bytes[i..i + placeholder.len()].copy_from_slice(replacement);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+}
+
+#[test]
+fn zip_legacy_names_are_consistent_for_listing_search_content_and_updates() {
+    let w = workspace();
+    let d = w.path();
+    let mut bytes = zipped(&[
+        ("XXXXXXXX.txt", "合格率 99.5%\n".as_bytes()),
+        ("a/YYYY.txt", b"keep"),
+        ("a/原有.txt", b"utf8"),
+    ]);
+    zip_legacy(&mut bytes, "XXXXXXXX", b"\xca\xb5\xd1\xe9\xb1\xa8\xb8\xe6");
+    zip_legacy(&mut bytes, "YYYY", b"\xb1\xa8\xb8\xe6");
+    fs::write(d.join("cn.zip"), &bytes).unwrap();
+    let name = "实验报告.txt";
+    let got = run(d, &["read", "cn.zip", "--compact"]);
+    assert_eq!(got["items"][0]["name"], name);
+    assert_eq!(got["items"][0]["name_encoding"], "gbk");
+    assert_eq!(got["items"][1]["name"], "a/报告.txt");
+    assert_eq!(got["items"][2]["name"], "a/原有.txt");
+    let search = ["search", "cn.zip", "--contains", "报告", "--count"];
+    let count = decode(&pipe(d, &search, b""), 5);
+    assert_eq!(count["name_encoding_inferred"], true);
+    assert_eq!(count["count"], 2);
+    assert_eq!(count["exact"], false, "{count}");
+    let forced = run(
+        d,
+        &[&search[..], &["--view", "entries", "--encoding", "gbk"]].concat(),
+    );
+    assert_eq!(forced["count"], 2);
+    assert_eq!(forced["exact"], true);
+    let got = run(d, &["read", "cn.zip", "--member", name]);
+    assert_eq!(got["items"][0]["value"], "合格率 99.5%");
+    run(
+        d,
+        &[
+            "edit", "cn.zip", "--member", name, "--old", "99.5", "--new", "99.8", "--output",
+            "copy.zip",
+        ],
+    );
+    assert_eq!(fs::read(d.join("cn.zip")).unwrap(), bytes);
+    for (file, text) in [
+        (name, "合格率 99.8%"),
+        ("a/报告.txt", "keep"),
+        ("a/原有.txt", "utf8"),
+    ] {
+        assert_eq!(
+            run(d, &["read", "copy.zip", "--member", file])["items"][0]["value"],
+            text
+        );
+    }
+    let mut z = zip::ZipArchive::new(Cursor::new(fs::read(d.join("copy.zip")).unwrap())).unwrap();
+    assert_eq!(z.by_name("a/报告.txt").unwrap().name(), "a/报告.txt");
+}
+
+#[test]
+fn unflagged_utf8_cp437_and_colliding_decoded_names() {
+    let w = workspace();
+    let d = w.path();
+    let mut data = zipped(&[("XXXXXX.txt", b"utf8"), ("cafZ.txt", b"western")]);
+    zip_legacy(&mut data, "XXXXXX", "中文".as_bytes());
+    zip_legacy(&mut data, "cafZ", b"caf\x82");
+    fs::write(d.join("odd.zip"), data).unwrap();
+    for (name, content) in [("中文.txt", "utf8"), ("café.txt", "western")] {
+        assert_eq!(
+            run(d, &["read", "odd.zip", "--member", name])["items"][0]["value"],
+            content
+        );
+    }
+    let mut collision = zipped(&[("XXXX.txt", b"gbk"), ("报告.txt", b"other")]);
+    zip_legacy(&mut collision, "XXXX", b"\xb1\xa8\xb8\xe6");
+    fs::write(d.join("collision.zip"), collision).unwrap();
+    for params in [
+        &["read", "collision.zip"][..],
+        &["read", "collision.zip", "--member", "报告.txt"],
+        &[
+            "edit",
+            "collision.zip",
+            "--member",
+            "报告.txt",
+            "--old",
+            "other",
+            "--new",
+            "new",
+            "--output",
+            "bad.zip",
+        ],
+    ] {
+        assert!(!cmd(d, params).output().unwrap().status.success());
+        assert!(!d.join("bad.zip").exists());
+    }
+}

@@ -4,13 +4,13 @@
 <p align="center"><sub>Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。</sub></p>
 
 <p align="center">
-  <strong>让 AI 找到答案，也说得清出处。</strong><br>
+  <strong>让 AI 找到出处，改对位置，保留原件。</strong><br>
   SpanPaw 是智能体的本地文件工具。<br>
-  跨格式检索，按需读完全文，原样保存。
+  跨格式检索、按预算读完全文，也能直接改 ZIP 里的 Excel。
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1">v0.6.1 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SHA256SUMS">SHA-256</a><br>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0">v0.7.0 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SHA256SUMS">SHA-256</a><br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust 编写，支持 CLI 和 MCP，可离线运行"><br>
   <strong>中文</strong> · <a href="README.en.md">English</a><br>
   <a href="#快速上手">快速上手</a> · <a href="#六种用法与实测结果">六个示例</a> · <a href="#接入-mcp">MCP</a> · <a href="#实测对照">实测对照</a>
@@ -62,6 +62,113 @@
 同一条日志在 Excel 里位于第 22 行。工作表首行是表头，日志首行就是数据。
 
 </details>
+
+## 只改一个单元格，先看它会改哪一格
+
+**用 v0.7.0 试一次** · 在解压后的 `SpanPaw` 文件夹打开 PowerShell。下面的预览只返回改动和计划，确认后再生成副本。
+
+把 `build-cli` 这项任务的状态改成 `reviewed`，原始报告留作证据。智能体只需给出行条件、列名和新值，无需把整张表发给模型。
+
+```powershell
+$sp = '.\spanpaw.exe'
+$change = @('edit', 'examples/jobs.csv', '--where', 'job = build-cli',
+            '--field', 'status', '--text', 'reviewed', '--output', 'reviewed.csv')
+$preview = & $sp @change --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
+$preview.changes
+```
+
+| 命中 | 原文件字节位置 | 改动 | 预览时写入 |
+| --- | --- | --- | --- |
+| 第 2 条数据的 `status` | `[56, 62)` | `failed` → `reviewed` | **0 字节** |
+
+核对后执行下一行，生成 464 字节的 `reviewed.csv`。源文件仍为 462 字节。同名副本已存在、命中数不等于 1、源文件或预期结果与预览不符时，命令会停止。
+
+```powershell
+& $sp @change --if-plan $preview.plan
+```
+
+| 任务 | 给智能体的选择 |
+| --- | --- |
+| 只改 JSON 中一个嵌套值 | `edit examples/settings.json --path /paths/reports~1daily --text archived --dry-run` 保留其他数字的写法、缩进与空格 |
+| 在指定行前后插入 | `--lines 3 --insert before --text TODO` 插到第 3 行之前，也可用 `after`。不需要重发该行内容 |
+| 同时改几处文本 | `--edits` 中的行号和匹配都基于原文。范围相交时整组停止 |
+| 追加或整份换掉 | `write --mode append` 或 `replace`。原地修改要带预览的 `--if-plan` 或已核对的 `--if-version`，可另存 `--backup` |
+| 限制客户端权限 | MCP 默认只读。`--write-root out` 只许新建，另加 `--allow-edit` 才能修改该目录下的原件 |
+
+**同样的数据，文件里会改几处？** [可复现实验](tools/check_edits.py)用 1,048,658 字节的 JSON。目标是把数字 ID `2` 的 `ms` 从 `1.00` 改为 `45`，另有一条 ID 为字符串 `"2"` 的记录。
+
+| 核对项 | Python 标准库 `json.loads` → 赋值 → 默认 `json.dumps` | SpanPaw `--array /jobs --where 'id === 2' --path /ms --json 45` |
+| --- | --- | --- |
+| 重新解析后的数据 | 一致 | 一致 |
+| 另一条记录的 `ms` 写法 | `1.0` | `1.00` |
+| 修改范围外的原始字节 | 整份重新序列化，空格和行尾也会变化 | 逐字节相同，保留 BOM 和 CRLF |
+
+**改错后能恢复吗？** 实测用旧版本重试会得到 `VERSION_CONFLICT`。用回执中的两个版本号恢复备份后，文件与最初的原件逐字节相同。模型无需接收整份文件。本地提交仍需暂存完整结果，预留相应磁盘空间。[预览、提交和恢复步骤](docs/guide.zh-CN.md#guarded-edits)
+
+## 直接改 ZIP 里的 Excel，原包留着核对
+
+假设请求 20 已复测成功，想做一份状态码改为 200 的演示副本。告诉 Agent 改 `reports/traffic.xlsx` 里的 `Requests!C22` 即可。SpanPaw 在内存中处理这个成员，其他文件无需解压到目录。
+
+```powershell
+$patch = @('edit', 'examples/incident.zip', '--member', 'reports/traffic.xlsx',
+           '--sheet', 'Requests', '--cells', 'C22', '--json', '200',
+           '--output', 'review.zip')
+$preview = & $sp @patch --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
+$preview.changes
+```
+
+| 写入前能核对什么 | 这次预览的结果 |
+| --- | --- |
+| 谁会变 | `Requests!C22` 的数值 **503 → 200**。数字不会变成文本 |
+| 谁需要重算 | `Services` 表的 **9 个公式**保留。副本会清除旧缓存，并返回 `recalculation_required: true` |
+| 谁不受影响 | 不写预览文件。提交后保留源 ZIP 和其他成员的内容 |
+
+确认后运行下面的命令。`review.zip` 必须是未占用的新文件名。基于相同工作簿的独立实测中，Excel 重新计算后，三项服务的错误数合计从 6 变为 5。
+
+```powershell
+& $sp @patch --if-plan $preview.plan
+if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+& $sp read review.zip --member reports/traffic.xlsx --sheet Requests --cells C22
+```
+
+### 同一套预览和提交，换成其他文件也能用
+
+下面各行均可在上文的 PowerShell 会话中运行。去掉 `--dry-run` 前先确认目标，新建副本可用 `--output`，原地改动可带 `--backup`。
+
+| 目标 | 先试一次 |
+| --- | --- |
+| Word 表格里的服务名 | `& $sp edit examples/incident.docx --paragraphs 14 --old web --new frontend --dry-run` |
+| PPT 第 2 页中的表格 | `& $sp edit examples/incident.pptx --slides 2 --old web --new frontend --dry-run` |
+| PDF 第 1 页的真实文字层 | `& $sp edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --dry-run` |
+| 只改 gzip 日志里第 20 号请求 | `& $sp edit examples/traffic.jsonl.gz --where 'request === 20' --path /http/status --json 200 --dry-run` |
+| 新建并保留 Excel 里的前导零 | `` & $sp write tasks.xlsx --sheet Tasks --text "ID`tStatus`n001`tDone" --dry-run `` |
+| 不知道该用哪个参数 | `& $sp inspect examples/incident.docx --edit-hints` 给出一份带当前版本的 `io_edit` 预览模板 |
+
+静态图片也可以按像素裁剪、旋转、缩放和填色。例如把下面的参数交给 `io_edit`，即可预览一份最长边 480 像素的 WebP 副本。需要先授权 `out` 目录并启用 `--allow-edit`。
+
+```json
+{"resource":"examples/brand/spanpaw-cover.png","json":"{\"max_edge\":480}","output":"out/preview.webp","dry_run":true}
+```
+
+**复验**　运行 `python -B tools/check_document_edits.py $sp`。本机六个示例的预览回执为 **337–491 字节**，默认不带原文片段。三份 Office 样例中，76 个无需改动的内部部件逐字节相同。加 `--independent` 后，还会检查其他程序能否打开结果，比较未选中 PDF 页的渲染像素。
+
+**边界**　按提取位置编辑可识别的内容。PDF 无法改扫描图上的字，替换后要复核排版。Excel 公式由表格软件重算。图片重新编码会移除原有元数据。保留原件、备份和未使用的字符串可能留下旧内容，请勿把这些操作当成安全脱敏。
+
+## 搜到 0 条，能不能直接下结论？
+
+一份报告里，`12` 和 `34` 在上下两行。另一处的 `RESULT 12` 和 `48` 被分别写进了 PDF。前者不该命中 `1234`，后者应该能搜到 `RESULT 1248`。v0.7.0 会参考文字的位置和字宽。这两种情况都进了回归测试。
+
+| 容易误判的情况 | 这次能核对什么 |
+| --- | --- |
+| Edge 导出的中文 PDF、可填写的表单 | 读取 `ToUnicode` 和 `ActualText`，能搜到“第一份中文文件”。实测同一份表单在压平前后都只命中一页 |
+| Word 导出的中英混排 PDF | 在 Word 16 的 4 份 PDF 样本中都能搜到 `共计1248件`。宋体、微软雅黑和等线的对照行里，人工输入的 `共计 1248 件` 仍保留空格 |
+| Word 的符号、拼音和 PPT 公式 | `5 μm` 保留单位，“长沙”可以直接搜，`37.5±0.08 mg/L` 保留数值。无法还原的内容标明段号或幻灯片号 |
+| Excel 中的 `0.07`、图表工作表和填充公式 | `rate = 0.07` 能找到存成 `7.0000000000000007E-2` 的值。可列出图表页，核对填充后各单元格的引用 |
+| ZIP 里的中文名、旧编码文件和扫描图 | 能打开常见的 GBK 成员名。没有 BOM 的 UTF-16 含空字节时，搜索提示指定编码。Windows 中文 OCR 能连读“实验报告编号” |
+
+遇到 `state: partial` 或 `exact: false`，即使 `count: 0` 也请先看遗漏位置或编码提示。[15 个问题的处理方式和限制](docs/guide.zh-CN.md#v070-checks)
 
 ## 同样是 53 字节，旧位置已经指向另一个请求
 
@@ -227,14 +334,14 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 ## 快速上手
 
-**0.6.1 预览版** · Windows x64 单个程序约 8.1 MiB，内含分词器 · [MITNC-1.0](LICENSE)
+**0.7.0 预览版** · Windows x64 单个程序约 9.35 MiB，内含分词器 · [MITNC-1.0](LICENSE)
 
-> **建议从 v0.6.0 升级。** v0.6.1 修复 PDF 微米单位误读和内嵌文字漏查、Excel 编号转义、Word 制表位和原生公式读取。遇到暂不支持的公式时，`math_omissions` 会提示回看哪些段落。升级后请重启 MCP 服务。
+> **从 v0.6 升级** · 替换程序或重新安装 MCPB，再重启 MCP 服务。请重新读取受编码、表单或公式问题影响的文件。MCPB 仍默认只读，启用编辑需要单独授权。
 
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell
-$zip = 'SpanPaw-v0.6.1-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.7.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -401,7 +508,7 @@ MCP 默认提供五个只读工具。需要交付时才授权新建。以下示�
 .\spanpaw.exe search examples/traffic.xlsx --sheet Services --contains error_rate --locations --compact
 ```
 
-`sheet` 会告诉你查的是哪张表。这里 `sheets_not_scanned: 1` 表示还有一张表没查。默认只查第一张可见表。要回答整本工作簿的问题，先列出工作表，再对需要的表逐张搜索。把带 `--sheet` 的请求单独发给 Excel 文件。
+`sheet` 会告诉你查的是哪张表。这里 `sheets_not_scanned: 1` 表示还有一张表没查。默认只查第一张可见的数据工作表。要回答整本工作簿的问题，先列出工作表，再对需要的表逐张搜索。把带 `--sheet` 的请求单独发给 Excel 文件。
 
 ### 第 2 行损坏，还能拿回第 3 行吗？
 
@@ -474,7 +581,7 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 ## 实测对照
 
-下方性能和 token 数据来自 v0.6.0，原始记录随包提供。v0.6.1 的文档修复和复测范围见[发行说明](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1)。
+下方性能和 token 数据来自 v0.6.0，原始记录随包提供。编辑能力与本轮修复见 [v0.7.0 发行说明](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0)。
 
 **各组独立读数，数值越小越好。** 表格取值、工作集和输出长度是三种不同指标。对比时使用相同输入，独立核对交付结果。
 
@@ -592,7 +699,7 @@ CLI 和 `pdftotext` 每次启动新进程。MCP 含本地通信和 JSON 解析�
 | --- | --- | --- |
 | PDF | `--pages 2-4` 取文字层，`search --locations` 找页码。扫描件可用 `read --ocr`。 | 空白文字层可能是图片。阅读顺序与排版可能不同。 |
 | Word `.docx` | 按段取主文档、表格单元格的文字。 | 不读页眉、脚注、批注或文本框。 |
-| Excel `.xlsx` | `--view sheets` 列工作表，`--cells A22:D22` 读单元格，`query` 过滤、选列、分组。 | 默认第一张可见表。字段名需在第 1 行且唯一。只取公式缓存值，日期可能显示为序列号。 |
+| Excel `.xlsx` | `--view sheets` 列工作表，`--cells A22:D22` 读单元格，`query` 过滤、选列、分组。 | 默认第一张可见的数据工作表。字段名需在第 1 行且唯一。只取公式缓存值，日期可能显示为序列号。 |
 | PowerPoint `.pptx` | `--slides 2-3` 按放映顺序取幻灯片正文和表格，搜索返回页序号。 | 隐藏页带标记，不还原图表、版式或演讲者备注。 |
 | ZIP、JAR、WHL、EPUB | `read` 列成员，`search` 查名称，`--member` 选择一项后再读或查。 | 只读单层普通成员，支持存储和 Deflate。EPUB 只查看容器。 |
 | `.gz` | 直接查 `.jsonl.gz`、`.csv.gz` 或压缩日志。 | 成员位置按解压后的数据计算。无成员选择的 `--full` 读取原压缩文件。 |
@@ -796,7 +903,7 @@ MCP 会为后三种状态设置 `isError`。遇到 `BUDGET_TOO_SMALL`，在允�
 
 CLI 默认以当前目录为根，可用 `--root` 缩小范围。请选用受信任的本地目录。路径检查会拒绝越界和链接，不能代替操作系统隔离。文件版本依赖文件身份、大小和修改时间，部分改动可能无法检测。
 
-写入只支持新建。MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF、Office 文件、图片、JSON 文档和归档输入各上限 32 MiB。Office 单个 XML 部件 32 MiB，XLSX/PPTX 请求累计 XML 64 MiB。ZIP 最多 32,768 项，展开的单个成员限 32 MiB。单行、记录、页、段落或单元格最多 8 MiB。读取超长原文可用 `read --full`。
+v0.7.0 支持有条件的追加、替换和局部编辑，可按位置修改 Office 文档和 PDF 文字、变换静态图片，以及编辑单个 ZIP 成员或 gzip 内容。MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF、Office 文件、图片、JSON 文档和归档输入各上限 32 MiB。Office 单个 XML 部件 32 MiB，XLSX/PPTX 请求累计 XML 64 MiB。ZIP 最多 32,768 项，展开的单个成员限 32 MiB。单行、记录、页、段落或单元格最多 8 MiB。读取超长原文可用 `read --full`。
 
 <details>
 <summary><strong>倒序找最新错误，返回前后各一行</strong></summary>
@@ -1130,7 +1237,7 @@ $win = 'examples/' +
 
 [Codex 的 TOML 配置](https://developers.openai.com/codex/config-reference)使用 `mcp_servers`，[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) 使用 `servers`，[Claude](https://code.claude.com/docs/en/mcp) 使用 `mcpServers`。省略 `--client` 时输出 `mcpServers`。已在独立的 Codex 环境验证配置可加载，另外两种格式已校验生成的 JSON 结构。两个版本的 Python MCP 客户端分别验证了直接发现和初始化握手。
 
-**只接入需要的工具。** 默认提供五个只读工具。给 `mcp` 加 `--tools inspect,query` 可以只开放字段发现与查询。只开放 `query` 时，实测 `tools/list` 响应从 **2,492** 降至 **612** 个 token。未开放的工具也无法被调用。
+**只接入需要的工具。** 默认提供五个只读工具。给 `mcp` 加 `--tools inspect,query` 可以只开放字段发现与查询。公开版只开放 `query` 时，实测 `tools/list` 响应从 **2,492** 降至 **612** 个 token。未开放的工具也无法被调用。
 
 | CLI 命令与用途 | MCP 工具 |
 | --- | --- |
@@ -1148,6 +1255,10 @@ $win = 'examples/' +
 预期为 6 次，api 3 次，worker 2 次。其余 1 次计入 other。工具输出可能由客户端发送给模型。请按任务缩小授权目录，避免分享不需要的内容。
 
 **如何让 Agent 知道何时使用？** 随包的 [query-local-files 技能](skills/query-local-files/SKILL.md) 写明了触发场景、分页和失败处理。可以按 [Codex 项目技能说明](https://developers.openai.com/codex/skills) 将该技能目录放进目标项目的 `.agents/skills/`。便携包已附带项目内副本。在信任的解压目录中打开 Codex 后，技能可被发现，无需全局安装。请配置 MCP 或提供可信的 `spanpaw` 命令。用 `python -B tools/check_codex.py .` 可在临时项目中验证发现过程，需要 Python 3.11+ 和本机 Codex CLI。加上 `--exercise` 可在解压的便携包内调用全部五个只读工具，核对 Excel、PPT、ZIP、图片、五文件检索和字节差异。
+
+**v0.7.0 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。脚本也会在独立样例中核对 Word、Excel、PPT、PDF、静态图片和压缩内容。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
+
+只需检查与编辑时，给 `--write-root out --allow-edit` 加上 `--tools inspect,edit`。实测 MCP `tools/list` 整条回复从 4,080 降到 1,218 个 token。这里计算的是工具列表，使用 `o200k_base`、协议 `2026-07-28` 和请求 ID `1`，不包含文件内容。
 
 <details>
 <summary><strong>实际工具调用与 structuredContent 的开销</strong></summary>

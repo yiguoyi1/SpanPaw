@@ -6,7 +6,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
 use std::fmt;
 
-struct Matches<'a>(&'a mut [Condition]);
+struct Matches<'a>(&'a mut [Condition], bool);
 
 impl<'de> Visitor<'de> for Matches<'_> {
     type Value = bool;
@@ -18,11 +18,21 @@ impl<'de> Visitor<'de> for Matches<'_> {
         // Duplicate keys use the last value. Re-evaluate every predicate on
         // the key, including two bounds on the same numeric field.
         let mut passed = 0u64;
+        let mut seen = 0u64;
         while let Some(key) = row.next_key::<&str>()? {
             let Some(i) = self.0.iter().position(|test| test.field.name == key) else {
                 row.next_value::<IgnoredAny>()?;
                 continue;
             };
+            // For an edit a repeated predicate key needs the exact path
+            // checker, including on a row that would otherwise be skipped.
+            if self.1 {
+                let bit = 1u64 << i;
+                if seen & bit != 0 {
+                    return Err(serde::de::Error::custom("ambiguous filter key"));
+                }
+                seen |= bit;
+            }
             let value = row.next_value::<Value>()?;
             for (i, test) in self.0.iter_mut().enumerate().skip(i) {
                 if test.field.name == key {
@@ -89,19 +99,28 @@ pub(super) fn eligible(bytes: &[u8]) -> Option<&str> {
 /// For an already validated, eligible document, determine the next row's
 /// end while evaluating its predicates. No allocation of unrelated fields.
 /// Escaped names and unsupported predicates fall back to the ordinary parser.
-pub(super) fn array_decision(tail: &str, tests: &mut [Condition]) -> Option<(bool, usize)> {
+pub(super) fn array_decision(
+    tail: &str,
+    tests: &mut [Condition],
+    editing: bool,
+) -> Option<(bool, usize)> {
     if tests.is_empty() || tests.len() > u64::BITS as usize || !tail.starts_with('{') {
         return None;
     }
     let mut reader = serde_json::Deserializer::from_str(tail);
-    let passed = reader.deserialize_map(Matches(tests)).ok()?;
+    let passed = reader.deserialize_map(Matches(tests, editing)).ok()?;
     let len = reader.into_iter::<IgnoredAny>().byte_offset();
     Some((passed, len))
 }
 
 /// Some(true) can answer a metadata-only query without building a second
 /// representation. Unknown or malformed rows go through the ordinary reader.
-pub(super) fn decision(bytes: &[u8], selected: bool, tests: &mut [Condition]) -> Option<bool> {
+pub(super) fn decision(
+    bytes: &[u8],
+    selected: bool,
+    tests: &mut [Condition],
+    editing: bool,
+) -> Option<bool> {
     if selected && (tests.is_empty() || tests.len() > u64::BITS as usize) {
         return None;
     }
@@ -110,7 +129,7 @@ pub(super) fn decision(bytes: &[u8], selected: bool, tests: &mut [Condition]) ->
         return serde_json::from_str::<IgnoredAny>(text).ok().map(|_| false);
     }
     let mut reader = serde_json::Deserializer::from_str(text);
-    let pass = reader.deserialize_map(Matches(tests)).ok()?;
+    let pass = reader.deserialize_map(Matches(tests, editing)).ok()?;
     reader.end().ok()?;
     Some(pass)
 }
@@ -152,11 +171,20 @@ mod array_tests {
         ];
         let row = r#"{"id":777,"desc":"多字节, ]}","id":950,"nested":[{"id":701}]}"#;
         let tail = format!(r#"{row} , {{"id":777}}"#);
-        assert_eq!(array_decision(&tail, &mut tests), Some((false, row.len())));
+        assert_eq!(
+            array_decision(&tail, &mut tests, false),
+            Some((false, row.len()))
+        );
         assert!(tests.iter().all(|t| t.field.seen));
         let row = r#"{"id":701,"id":723}"#;
-        assert_eq!(array_decision(row, &mut tests), Some((true, row.len())));
-        assert_eq!(array_decision(r#"{"\u0069d":701}"#, &mut tests), None);
-        assert_eq!(array_decision("7", &mut tests), None);
+        assert_eq!(
+            array_decision(row, &mut tests, false),
+            Some((true, row.len()))
+        );
+        assert_eq!(
+            array_decision(r#"{"\u0069d":701}"#, &mut tests, false),
+            None
+        );
+        assert_eq!(array_decision("7", &mut tests, false), None);
     }
 }

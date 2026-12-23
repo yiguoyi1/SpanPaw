@@ -1,0 +1,527 @@
+//! One publication path for creates, whole-file updates and one-file patches.
+//! Never truncate the destination. A preview sends bytes to a digest only.
+//! Cooperating updaters lock the current file and re-check the name before
+//! installing the sibling. This is not a filesystem compare-and-swap against
+//! unrelated programs that rename paths behind our back.
+mod platform;
+use super::ensure_budget;
+use crate::{
+    budget::Budget,
+    contract::Request,
+    error::{Fault, Result},
+    scope::{self, Scope, Stamp},
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::{NamedTempFile, TempPath};
+
+struct Location<'a> {
+    name: &'a str,
+    path: PathBuf,
+    parent: File,
+}
+impl<'a> Location<'a> {
+    fn open(scope: &Scope, name: &'a str, create: bool) -> Result<Self> {
+        if name.is_empty() || name == "-" {
+            return Err(Fault::arg("Expected a local file path."));
+        }
+        let path = scope.resolve(name, true)?;
+        let parent = scope.open_dir(path.parent().ok_or_else(Fault::denied)?)?;
+        if create && path.try_exists()? {
+            return Err(Fault::exists());
+        }
+        Ok(Self { name, path, parent })
+    }
+    fn confirm(&self, scope: &Scope) -> Result<()> {
+        let current = scope.resolve(self.name, true)?;
+        if current != self.path
+            || scope::identity(&self.parent)? != scope::identity(&scope.open_dir(self.dir()?)?)?
+        {
+            return Err(Fault::denied());
+        }
+        Ok(())
+    }
+    fn dir(&self) -> Result<&Path> {
+        self.path.parent().ok_or_else(Fault::denied)
+    }
+    fn temp(&self, previous: Option<&Original>) -> Result<NamedTempFile> {
+        let temp = tempfile::Builder::new()
+            .prefix(".spanpaw-")
+            .tempfile_in(self.dir()?)?;
+        // Check inherited Windows access before writing any original content.
+        // Unix siblings start private and receive final mode bits on close.
+        if cfg!(windows) {
+            if let Some(old) = previous {
+                platform::preserve(&old.file, temp.as_file())?;
+            }
+        }
+        Ok(temp)
+    }
+}
+
+struct Original {
+    path: PathBuf,
+    file: File,
+    stamp: Stamp,
+}
+impl Original {
+    fn check(&self, scope: &Scope) -> Result<()> {
+        if !self.stamp.matches(&self.file)?
+            || !scope
+                .open_stamped(&self.path)
+                .is_ok_and(|(_, s)| s == self.stamp)
+        {
+            return Err(Fault::conflict());
+        }
+        Ok(())
+    }
+    fn digest(&mut self) -> Result<[u8; 32]> {
+        self.file.rewind()?;
+        let mut digest = Sha256::new();
+        let n = io::copy(&mut (&self.file).take(self.stamp.len), &mut digest)?;
+        if n != self.stamp.len {
+            return Err(Fault::conflict());
+        }
+        Ok(digest.finalize().into())
+    }
+}
+
+pub(super) struct Destination<'a> {
+    req: &'a Request,
+    scope: &'a Scope,
+    dst: Location<'a>,
+    old: Option<Original>,
+    backup: Option<Location<'a>>,
+    dry: bool,
+}
+
+pub(super) struct Stage {
+    temp: Option<NamedTempFile>,
+    digest: Option<Sha256>,
+    written: u64,
+    exact_size: Option<u64>,
+}
+impl Write for Stage {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = match &mut self.temp {
+            Some(f) => f.write(buf)?,
+            None => buf.len(),
+        };
+        if let Some(d) = &mut self.digest {
+            d.update(&buf[..n]);
+        }
+        self.written += n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(f) = &mut self.temp {
+            f.flush()?;
+        }
+        Ok(())
+    }
+}
+
+struct Staged {
+    path: TempPath,
+    stamp: Stamp,
+}
+impl Staged {
+    fn close(
+        scope: &Scope,
+        temp: NamedTempFile,
+        expected: u64,
+        previous: Option<&Original>,
+    ) -> Result<Self> {
+        let id = scope::identity(temp.as_file())?;
+        if let Some(old) = previous {
+            platform::preserve(&old.file, temp.as_file())?;
+            temp.as_file().sync_all()?;
+        }
+        // The final modification time becomes visible on Windows after close.
+        let path = temp.into_temp_path();
+        let (file, stamp) = scope.open_stamped(&path)?;
+        if scope::identity(&file)? != id || stamp.len != expected {
+            return Err(Fault::conflict());
+        }
+        Ok(Self { path, stamp })
+    }
+    fn install(self, scope: &Scope, dst: &Location, overwrite: bool) -> Result<()> {
+        dst.confirm(scope)?;
+        if scope.open_stamped(&self.path)?.1 != self.stamp {
+            return Err(Fault::conflict());
+        }
+        if overwrite {
+            platform::replace(self.path, &dst.path, &self.stamp)?;
+        } else {
+            self.path
+                .persist_noclobber(&dst.path)
+                .map_err(|e| Fault::from(e.error))?;
+        }
+        if !scope
+            .open_stamped(&dst.path)
+            .is_ok_and(|(_, stamp)| stamp == self.stamp)
+        {
+            return Err(Fault::unknown());
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Destination<'a> {
+    pub(super) fn open(req: &'a Request, scope: &'a Scope, update: bool) -> Result<Self> {
+        Self::resolve(req, scope, update, |_, _| Ok(false))
+    }
+
+    // A member read binds both the archive's version and the exact expanded
+    // content. A version for a different entry must never authorize an update.
+    pub(super) fn open_member(
+        req: &'a Request,
+        scope: &'a Scope,
+        name: &str,
+    ) -> Result<(Self, Vec<u8>, Vec<u8>)> {
+        let mut loaded = None;
+        let read = |dst: &mut Self| -> Result<(Vec<u8>, Vec<u8>)> {
+            let outer = super::structured::original(dst, req)?;
+            let bytes = crate::archive::extract(req, &outer, name)?;
+            Ok((outer, bytes))
+        };
+        let mut dst = Self::resolve(req, scope, true, |dst, expected| {
+            let (outer, bytes) = read(dst)?;
+            let version = dst
+                .old
+                .as_ref()
+                .ok_or_else(Fault::conflict)?
+                .stamp
+                .version();
+            if expected != crate::scope::member_tag(&version, name, &bytes) {
+                return Ok(false);
+            }
+            loaded = Some((outer, bytes));
+            Ok(true)
+        })?;
+        let (outer, bytes) = if let Some(data) = loaded {
+            data
+        } else {
+            read(&mut dst)?
+        };
+        Ok((dst, outer, bytes))
+    }
+
+    fn resolve(
+        req: &'a Request,
+        scope: &'a Scope,
+        update: bool,
+        member_check: impl FnOnce(&mut Self, &str) -> Result<bool>,
+    ) -> Result<Self> {
+        let dry = req.args.contains_key("dry_run");
+        if !scope.allows_write() || update && !scope.allow_edit {
+            return Err(Fault::denied());
+        }
+        if req.s("if_plan").is_some() && dry {
+            return Err(Fault::arg(
+                "Use if_plan when applying a preview, not with dry_run.",
+            ));
+        }
+        if !update && (req.s("if_version").is_some() || req.s("backup").is_some()) {
+            return Err(Fault::arg("Only an update accepts if_version or backup."));
+        }
+        let output = req.s("output");
+        if output.is_some() && (req.s("backup").is_some() || req.resource() == "-") {
+            return Err(Fault::arg(
+                "An edited copy needs a local source and no backup.",
+            ));
+        }
+        if update
+            && output.is_none()
+            && !dry
+            && req.s("if_version").is_none()
+            && req.s("if_plan").is_none()
+        {
+            return Err(Fault::arg(
+                "Preview with dry_run or supply if_version or if_plan before updating a file.",
+            ));
+        }
+        let dst = Location::open(
+            scope,
+            output.unwrap_or(req.resource()),
+            !update || output.is_some(),
+        )?;
+        let old = if update {
+            let path = if output.is_some() {
+                scope.resolve(req.resource(), false)?
+            } else {
+                if !dst.path.try_exists()? {
+                    return Err(Fault::conflict());
+                }
+                dst.path.clone()
+            };
+            let (file, stamp) = scope.open_stamped(&path)?;
+            if output.is_none() {
+                platform::validate(&file)?;
+            }
+            Some(Original { path, file, stamp })
+        } else {
+            None
+        };
+        let backup = req
+            .s("backup")
+            .map(|name| Location::open(scope, name, true))
+            .transpose()?;
+        let mut dst = Self {
+            req,
+            scope,
+            dst,
+            old,
+            backup,
+            dry,
+        };
+        if let Some(expected) = req.s("if_version") {
+            let version = dst
+                .old
+                .as_ref()
+                .ok_or_else(Fault::conflict)?
+                .stamp
+                .version();
+            if version != expected && !member_check(&mut dst, expected)? {
+                return Err(Fault::conflict());
+            }
+        }
+        Ok(dst)
+    }
+    pub(super) fn directory(self, mut receipt: Value, budget: Budget) -> Result<Value> {
+        if self.req.s("if_plan").is_some() {
+            return Err(Fault::arg("Directory creation has no content plan."));
+        }
+        receipt["kind"] = "directory".into();
+        if self.dry {
+            receipt["dry_run"] = true.into();
+            receipt["committed"] = false.into();
+        }
+        ensure_budget(budget, &receipt)?;
+        self.dst.confirm(self.scope)?;
+        if !self.dry {
+            fs::create_dir(&self.dst.path)?;
+        }
+        Ok(receipt)
+    }
+    pub(super) fn result(&self, exact_size: Option<u64>) -> Result<Stage> {
+        if exact_size
+            .zip(self.req.num("expect_bytes"))
+            .is_some_and(|(n, expected)| n != expected)
+        {
+            return Err(Fault::data("Result length differs from expect_bytes."));
+        }
+        // A size change proves the result is different. Only hash it for a
+        // content plan. A same-size replacement may still be a no-op.
+        let existing = self.old.as_ref().filter(|_| self.req.s("output").is_none());
+        let hashing = self.dry
+            || self.req.s("if_plan").is_some()
+            || existing.is_some_and(|old| exact_size.is_none_or(|n| n == old.stamp.len))
+                && self.req.s("mode") != Some("append");
+        Ok(Stage {
+            temp: if self.dry {
+                None
+            } else {
+                Some(self.dst.temp(existing)?)
+            },
+            written: 0,
+            digest: hashing.then(Sha256::new),
+            exact_size,
+        })
+    }
+    pub(super) fn original(&mut self) -> Result<(&mut File, u64)> {
+        let old = self.old.as_mut().ok_or_else(Fault::conflict)?;
+        old.file.rewind()?;
+        Ok((&mut old.file, old.stamp.len))
+    }
+    pub(super) fn append_prefix(
+        &mut self,
+        out: &mut Stage,
+        text: Option<crate::encoding::Encoding>,
+    ) -> Result<()> {
+        let old = self.old.as_mut().ok_or_else(Fault::conflict)?;
+        old.file.rewind()?;
+        let mut input = (&old.file).take(old.stamp.len);
+        let copied = if let Some(enc) = text {
+            super::copy_text(&mut input, out, enc)?
+        } else {
+            io::copy(&mut input, out)?
+        };
+        if copied != old.stamp.len {
+            return Err(Fault::conflict());
+        }
+        Ok(())
+    }
+    fn check(&self) -> Result<()> {
+        self.dst.confirm(self.scope)?;
+        if let Some(old) = &self.old {
+            old.check(self.scope)?;
+        }
+        Ok(())
+    }
+    pub(super) fn finish(
+        mut self,
+        mut out: Stage,
+        mut receipt: Value,
+        budget: Budget,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<Value> {
+        out.flush()?;
+        let req = self.req;
+        let size = out.written;
+        if out.exact_size.is_some_and(|n| n != size) {
+            return Err(Fault::conflict());
+        }
+        if req.num("expect_bytes").is_some_and(|n| n != size) {
+            return Err(Fault::data("Result length differs from expect_bytes."));
+        }
+        let plan = self.dry || req.s("if_plan").is_some();
+        let replacing = self.old.is_some() && req.s("output").is_none();
+        let after = out.digest.map(|d| <[u8; 32]>::from(d.finalize()));
+        let mut before = None;
+        let mut changed = true;
+        if let Some(old) = &mut self.old {
+            if plan || replacing && old.stamp.len == size && after.is_some() {
+                before = Some(old.digest()?);
+            }
+            if replacing {
+                changed = size != old.stamp.len || before != after;
+                receipt["previous_version"] = old.stamp.version().into();
+                receipt["previous_bytes"] = old.stamp.len.into();
+                receipt["changed"] = changed.into();
+            } else {
+                receipt["source"] =
+                    json!({"resource":req.resource(),"version":old.stamp.version()});
+                receipt["resource"] = self.dst.name.into();
+            }
+        }
+        if plan {
+            // Both content digests and the original identity are bound. Different
+            // budgets, transport framing and whether snippets were shown are not.
+            let token = scope::tag(
+                json!([
+                    "SpanPaw/plan/v1",
+                    req.op.name(),
+                    self.scope.relative(&self.dst.path)?,
+                    scope::identity(&self.dst.parent)?,
+                    self.backup
+                        .as_ref()
+                        .map(|b| scope::identity(&b.parent))
+                        .transpose()?,
+                    receipt["mode"],
+                    receipt["previous_version"],
+                    req.s("backup"),
+                    receipt["source"],
+                    before,
+                    after
+                ])
+                .to_string(),
+            );
+            if req.s("if_plan").is_some_and(|p| p != token) {
+                return Err(Fault::new(
+                    "PLAN_CONFLICT",
+                    "The file or planned output differs from the preview. Preview again.",
+                    4,
+                ));
+            }
+            if self.dry {
+                receipt["plan"] = token.into();
+                receipt["dry_run"] = true.into();
+            }
+        }
+        if self.dry || !changed {
+            receipt["committed"] = false.into();
+            receipt["result_bytes"] = size.into();
+            receipt["bytes_written"] = 0.into();
+            if !changed {
+                receipt["version"] = receipt["previous_version"].clone();
+            }
+            if self.dry && changed {
+                if let Some(backup) = &self.backup {
+                    receipt["planned_backup"] = backup.name.into();
+                }
+            }
+            // Trim optional locations first, keeping the plan, total and an
+            // explicit count of any omitted changes. Never truncate a patch.
+            while !budget.fits(&receipt) {
+                let Some(items) = receipt.get_mut("changes").and_then(Value::as_array_mut) else {
+                    return Err(Fault::budget());
+                };
+                if items.len() <= 1 {
+                    return Err(Fault::budget());
+                }
+                items.pop();
+                receipt["changes_omitted"] =
+                    (receipt["changes_omitted"].as_u64().unwrap_or(0) + 1).into();
+            }
+            verify()?;
+            self.check()?;
+            return Ok(receipt);
+        }
+        let staged = Staged::close(
+            self.scope,
+            out.temp.expect("non-preview stage"),
+            size,
+            self.old.as_ref().filter(|_| replacing),
+        )?;
+        receipt["version"] = staged.stamp.version().into();
+        receipt["bytes_written"] = size.into();
+        if let Some(backup) = &self.backup {
+            receipt["backup"] = backup.name.into();
+        }
+        // A budget refusal is still reversible here, including the backup.
+        ensure_budget(budget, &receipt)?;
+        let _lock = if let Some(old) = self.old.as_ref().filter(|_| replacing) {
+            let lock = platform::lock(&self.dst.path)?;
+            if scope::version(&lock)? != old.stamp.version() {
+                return Err(Fault::conflict());
+            }
+            platform::validate(&lock)?;
+            Some(lock)
+        } else {
+            None
+        };
+        verify()?;
+        self.check()?;
+        if let Some(old) = &mut self.old {
+            if req.s("if_plan").is_some() && Some(old.digest()?) != before {
+                return Err(Fault::conflict());
+            }
+        }
+        if let (Some(backup), Some(old)) = (&self.backup, &mut self.old) {
+            let mut file = backup.temp(Some(old))?;
+            old.file.rewind()?;
+            let copied = io::copy(&mut (&old.file).take(old.stamp.len), &mut file)?;
+            if copied != old.stamp.len {
+                return Err(Fault::conflict());
+            }
+            let copy = Staged::close(self.scope, file, copied, Some(old))?;
+            // A backup has a new file identity. Return that exact version so
+            // undo can guard both inputs without trusting a later inspection.
+            receipt["backup_version"] = copy.stamp.version().into();
+            ensure_budget(budget, &receipt)?;
+            self.check()?;
+            copy.install(self.scope, backup, false).map_err(|mut e| {
+                if e.code == "COMMIT_UNKNOWN" {
+                    e.backup = Some(backup.name.to_owned());
+                }
+                e
+            })?;
+        }
+        // Once created, never delete a backup on a later commit failure.
+        self.check()
+            .and_then(|()| staged.install(self.scope, &self.dst, replacing))
+            .map_err(|mut e| {
+                if let Some(b) = self.backup {
+                    e.backup = Some(b.name.to_owned());
+                }
+                e
+            })?;
+        Ok(receipt)
+    }
+}

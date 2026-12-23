@@ -1,7 +1,8 @@
 """Verify Codex discovery in an extracted portable SpanPaw package.
 
 Uses an isolated project and settings folder. By default checks discovery only.
-Use --exercise to call five read-only tools in an ephemeral thread. No model turn is sent.
+Use --exercise for all five read-only tools or --exercise-edits to verify approved
+changes to disposable copies in a separate profile. No model turn is sent.
 Requires Python 3.11+ and a trusted local Codex CLI with app-server support.
 """
 
@@ -132,7 +133,105 @@ def exercise_sample(request, project):
             "image": [image["width"], image["height"]]}
 
 
-def check(app, codex, home, exercise=False):
+def exercise_edits(request, project):
+    """Exercise the opt-in grant with disposable data, including refusal paths."""
+    started = request(20, "thread/start", {"cwd": str(project), "ephemeral": True})
+
+    def call(number, name, args, error=None):
+        reply = request(number, "mcpServer/tool/call", {
+            "threadId": started["thread"]["id"], "server": "spanpaw",
+            "tool": name, "arguments": args,
+        })
+        data = reply.get("structuredContent", {})
+        if error:
+            require(reply.get("isError") and data.get("error", {}).get("code") == error
+                    and data.get("committed") is False, f"Expected {error}")
+        else:
+            require(not reply.get("isError") and data.get("state") == "done", f"{name} failed")
+        return data
+
+    source = "traffic.jsonl"
+    original = (project / source).read_bytes()
+    target = "out/sample.jsonl"
+    backup = "out/before.jsonl"
+    copied = call(21, "io_write", {"resource": target, "from": source})
+    require(copied["committed"] and (project / target).read_bytes() == original, "Copy failed")
+    patch = {"resource": target, "where": ["request === 20"], "path": "/http/status",
+             "json": "200", "backup": backup}
+    call(22, "io_edit", dict(patch, resource=source, dry_run=True), "ACCESS_DENIED")
+    preview = call(23, "io_edit", dict(patch, dry_run=True, show_changes=True))
+    hit, = preview["changes"]
+    require(hit["before"] == "503" and hit["after"] == "200" and not preview["committed"]
+            and not (project / backup).exists(), "Incorrect preview")
+    call(24, "io_edit", dict(patch, if_plan=preview["plan"], json="201"), "PLAN_CONFLICT")
+    done = call(25, "io_edit", dict(patch, if_plan=preview["plan"]))
+    expected = original[:hit["start"]] + b"200" + original[hit["end"]:]
+    require(done["committed"] and (project / target).read_bytes() == expected
+            and (project / backup).read_bytes() == original, "Unexpected changed bytes")
+    call(26, "io_write", {"resource": target, "mode": "append", "text": "stale",
+                           "if_version": copied["version"]}, "VERSION_CONFLICT")
+    restored = call(27, "io_write", {"resource": target, "mode": "replace", "from": done["backup"],
+                                     "if_source_version": done["backup_version"],
+                                     "if_version": done["version"]})
+    require(restored["committed"] and (project / source).read_bytes() == original
+            and (project / target).read_bytes() == original, "Restore mismatch")
+    # These calls use the actual stdio server, with a separate read-only source
+    # and writable copies. Only changed positions are sent back to the client.
+    sheet = {"resource": "incident.zip", "member": "reports/traffic.xlsx",
+             "sheet": "Requests", "cells": "C22", "json": "200", "output": "out/fixed.zip"}
+    planned = call(28, "io_edit", dict(sheet, dry_run=True, show_changes=True))
+    change, = planned["changes"]
+    require(not planned["committed"] and change["before"] == 503 and change["after"] == 200
+            and not (project / sheet["output"]).exists(), "ZIP member preview mismatch")
+    saved = call(29, "io_edit", dict(sheet, if_plan=planned["plan"]))
+    require(saved["committed"] and saved.get("recalculation_required"), "Worksheet guard mismatch")
+    def status(number, name):
+        data = call(number, "io_read", {"resource": name, "member": sheet["member"],
+                                        "sheet": sheet["sheet"], "cells": "C22"})
+        return data["items"][0]["value"]["C"]
+
+    require(status(30, sheet["output"]) == 200 and status(31, sheet["resource"]) == 503,
+            "Wrong workbook cell or original archive changed")
+    doc = "out/brief.docx"
+    draft = call(32, "io_write", {"resource": doc, "text": "检查结果\n待确认"})
+    patch = {"resource": doc, "paragraphs": "2", "old": "待确认", "new": "已确认"}
+    call(33, "io_edit", dict(patch, if_version=draft["version"]))
+    revised = call(34, "io_read", {"resource": doc, "paragraphs": "2"})
+    require(revised["items"][0]["value"] == "已确认", "Word edit mismatch")
+    for number, ext, section, key in [(35, "pdf", "pages", "1"), (38, "pptx", "slides", "2")]:
+        path = f"out/note.{ext}"
+        body = "总计 503" if ext == "pdf" else "第一页\f总计 503"
+        fresh = call(number, "io_write", {"resource": path, "text": body})
+        call(number+1, "io_edit", {"resource": path, section: key, "old": "503", "new": "200",
+                                   "if_version": fresh["version"]})
+        updated = call(number+2, "io_read", {"resource": path, section: key})
+        require("总计 200" in updated["items"][0]["value"], f"Incorrect {ext} text")
+    tile = call(41, "io_write", {"resource": "out/tile.png", "json": '{"size":[8,6]}'})
+    call(42, "io_edit", {"resource": "out/tile.png", "if_version": tile["version"],
+                         "json": '{"crop":[0,0,5,4],"rotate":90}', "output": "out/crop.webp"})
+    pixel = call(43, "io_inspect", {"resource": "out/crop.webp"})
+    require((pixel["width"], pixel["height"]) == (4, 5), "Unexpected crop size")
+    gz = call(44, "io_edit", {"resource": "traffic.jsonl.gz", "where": ["request === 20"],
+                              "path": "/http/status", "json": "200", "output": "out/result.jsonl.gz"})
+    require(gz["member"] == "traffic.jsonl" and gz["change_count"] == 1, "gzip edit mismatch")
+    require((project / "out/result.jsonl.gz").is_file(), "Missing gzip output")
+    hints = call(45, "io_inspect", {"resource": sheet["resource"], "member": sheet["member"],
+                                      "edit_hints": True})
+    template = hints["edit_hint"]["preview"]
+    require(template["cells"] == "A1" and template["if_version"] == hints["version"]
+            and template["member"] == sheet["member"] and template["dry_run"]
+            and hints["archive_version"] != hints["version"], "Bad member hint")
+    matched = call(46, "io_edit", dict(sheet, output="out/from-hint.zip",
+                                       if_version=template["if_version"], dry_run=True))
+    require(not matched["committed"] and matched["changes"][0]["cell"] == "C22"
+            and not (project / "out/from-hint.zip").exists(), "Member version did not bind")
+    return {"native": ["docx", "pdf", "pptx", "xlsx", "zip", "gzip", "png", "webp"],
+            "member_hint": True,
+            "row": hit["row"], "edits": preview["change_count"], "restored_bytes": len(original),
+            "blocked": ["ACCESS_DENIED", "PLAN_CONFLICT", "VERSION_CONFLICT"]}
+
+
+def check(app, codex, home, exercise=False, edits=False):
     exe = (app / ("spanpaw.exe" if os.name == "nt" else "spanpaw")).resolve(strict=True)
     project = home / "project"
     project.mkdir()
@@ -149,14 +248,19 @@ def check(app, codex, home, exercise=False):
     product = subprocess.check_output([exe, "--version"], cwd=home, env=env, timeout=15).decode().strip()
     require(product.startswith("spanpaw "), "Unexpected program version")
     tools = "inspect,read,query,search,diff"
+    grant = []
+    if edits:
+        (project / "out").mkdir()
+        tools += ",write,edit"
+        grant = ["--write-root", "out", "--allow-edit"]
     config = subprocess.check_output(
-        [exe, "mcp", "--root", project, "--tools", tools, "--print-config", "--client", "codex"],
+        [exe, "mcp", "--root", project, *grant, "--tools", tools, "--print-config", "--client", "codex"],
         cwd=home, env=env, timeout=15)
     server = tomllib.loads(config.decode())["mcp_servers"]["spanpaw"]
     require(Path(server["command"]).samefile(exe), "Unexpected binary path")
-    require(len(server["args"]) == 5 and server["args"][:2] == ["mcp", "--root"]
+    require(len(server["args"]) == 5 + len(grant) and server["args"][:2] == ["mcp", "--root"]
             and Path(server["args"][2]).samefile(project), "Unexpected read root")
-    require(server["args"][-2:] == ["--tools", tools], "Profile changed")
+    require(server["args"][3:] == [*grant, "--tools", tools], "Profile changed")
     config_dir = Path(env["CODEX_HOME"])
     config_dir.mkdir()
     (config_dir / "config.toml").write_bytes(config)
@@ -214,6 +318,8 @@ def check(app, codex, home, exercise=False):
                   "scope": found[0]["scope"], "tools": sorted(entry["tools"])}
         if exercise:
             report["sample"] = exercise_sample(request, project)
+        if edits:
+            report["edits"] = exercise_edits(request, project)
         print(json.dumps(report))
     finally:
         proc.stdin.close()
@@ -233,10 +339,12 @@ if __name__ == "__main__":
     parser.add_argument("--temp-dir", type=Path)
     parser.add_argument("--exercise", action="store_true",
                         help="Check all five read-only tools on mixed files via Codex")
+    parser.add_argument("--exercise-edits", action="store_true",
+                        help="Test guarded edits and undo in a disposable output folder via Codex")
     args = parser.parse_args()
     binary = shutil.which(args.codex)
     if not binary:
         parser.error("Cannot find the Codex CLI")
     with tempfile.TemporaryDirectory(dir=args.temp_dir, prefix="spanpaw-client-") as folder:
         check(args.app.resolve(strict=True), Path(binary).resolve(strict=True), Path(folder).resolve(),
-              exercise=args.exercise)
+              exercise=args.exercise, edits=args.exercise_edits)

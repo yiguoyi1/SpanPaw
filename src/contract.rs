@@ -14,10 +14,11 @@ pub enum Op {
     Query,
     Diff,
     Write,
+    Edit,
 }
 use Op::*;
 
-pub const OPS: [Op; 7] = [Inspect, Read, Sample, Search, Query, Diff, Write];
+pub const OPS: [Op; 8] = [Inspect, Read, Sample, Search, Query, Diff, Write, Edit];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Type {
@@ -26,6 +27,7 @@ pub enum Type {
     Switch,
     Conditions,
     Fields,
+    Edits,
 }
 pub struct Field {
     pub key: &'static str,
@@ -55,6 +57,7 @@ impl Op {
             Query => "query",
             Diff => "diff",
             Write => "write",
+            Edit => "edit",
         }
     }
     pub fn description(self) -> &'static str {
@@ -65,7 +68,8 @@ impl Op {
             Search => "Find text in lines, records, PDF, DOCX, PPTX or XLSX. Return matches, positions or counts",
             Query => "Filter XLSX, CSV, TSV, JSONL or JSON arrays of objects. Supports UTF-16, field selection, source offsets and token budgets",
             Diff => "Compare two files by line or byte position. Return only differences within the response budget",
-            Write => "Create a file or directory. Copy exact ranges, filtered records or matching lines. Filters require one match by default and copy all original fields",
+            Write => "Create files, directories, documents and archive members. Copy exact ranges or records. Preview, append or replace with a version guard",
+            Edit => "Edit text, JSON, records, bytes, Office documents, PDF text, images or archive members. Preview with --dry-run. Save a copy with --output or update via --if-plan or --if-version",
         }
     }
     pub fn find(name: &str) -> Option<Op> {
@@ -98,9 +102,33 @@ impl Op {
                 "Optional per-reply cap (o200k_base). Small pages can increase total tokens"
             ),
         ];
+        if matches!(self, Edit | Write) {
+            v.push(field!("member","member",String,"ZIP member or exact gzip name. Offset and record selectors apply to the unpacked data"));
+        }
+        if self == Edit {
+            v.extend(update_fields());
+            v.extend(edit_fields());
+            v.extend(document_fields());
+            v.extend([
+                field!("field","field",String,"With where, replace one CSV/TSV column by exact name"),
+                field!("where","where",Conditions,"Match one record by default. Repeat for AND. Use path inside a JSONL row or JSON array element"),
+                field!("pointers","pointers",Switch,"Resolve /field paths in JSON conditions"),
+                field!("array","array",String,"JSON Pointer to an array of objects for where"),
+                field!("as","as",String,"Source format: csv, tsv, jsonl, json, docx, xlsx, pptx or pdf"),
+                field!("no_header","no-header",Switch,"CSV/TSV without a header. Address fields as col1, col2, ..."),
+                field!("delimiter","delimiter",String,"Custom CSV/TSV field separator, or tab"),
+                field!("output","output",String,"Create the edited result at an unused path. The source remains unchanged"),
+                field!("edits","edits",Edits,"1..64 changes against one original file. CLI accepts a JSON array or - for stdin"),
+                field!("show_changes","show-changes",Switch,"Include short before/after values in dry_run only. May disclose sensitive text"),
+                field!("max_input_bytes","max-input-bytes",Number,"Limit the total replacement bytes after encoding"),
+                field!("max_scan_bytes","max-scan-bytes",Number,"Refuse files larger than this many source bytes"),
+                field!("expect_bytes","expect-bytes",Number,"Expected final file size in bytes"),
+            ]);
+            return v;
+        }
         if matches!(self, Read | Sample | Query | Search | Inspect) {
             v.push(field!("member","member",String,"Exact ZIP entry name, or the gzip name returned by inspect. Offsets refer to the decompressed file."));
-            v.push(field!("sheet","sheet",String,"XLSX worksheet name. Defaults to the first visible sheet. Inspect requires --fields."));
+            v.push(field!("sheet","sheet",String,"XLSX worksheet name. Defaults to the first visible worksheet. Inspect requires --fields."));
         }
         if matches!(self, Read | Search) {
             v.push(field!(
@@ -150,6 +178,12 @@ impl Op {
             v.push(field!("delimiter","delimiter",String,"CSV/TSV field separator: one ASCII punctuation character except double quote, or tab."));
         }
         if self == Inspect {
+            v.push(field!(
+                "edit_hints",
+                "edit-hints",
+                Switch,
+                "Include a format-specific dry-run template for a local file or member"
+            ));
             v.extend([
                 field!(
                     "fields",
@@ -325,7 +359,9 @@ impl Op {
         if self == Write {
             v.extend([
                 field!("from", "from", String, "File to copy. With where or contains, copy exactly one full matching record or line by default"),
-                field!("as","as",String,"Format of records or document: csv, tsv, jsonl or json"),
+                field!("as","as",String,"Record source or document to generate. Use docx, xlsx, pptx or pdf with text or a UTF-8 file source"),
+                field!("json","json",String,"XLSX rows as a JSON matrix. CLI accepts - for UTF-8 stdin. For static images use an object with size [w,h], optional background #RRGGBB and rects"),
+                field!("sheet","sheet",String,"Name the worksheet to create or append to"),
                 field!("expect_matches","expect-matches",Number,"Require this many matches before creating the file (default 1)"),
                 field!("all_matches","all-matches",Switch,"Save every matching range in source order. At least one is required"),
                 field!("report_fields","report-fields",Fields,"With one where match, return only these fields in the receipt. The saved file retains ALL fields"),
@@ -335,8 +371,9 @@ impl Op {
                     "text",
                     "text",
                     String,
-                    "Write literal UTF-8 text without an added newline"
+                    "Text, DOCX paragraphs, PPTX slides or PDF pages (form feed separates slides/pages), or literal XLSX TSV"
                 ),
+                field!("bom","bom",Switch,"With text, add a UTF-8 or UTF-16 byte order mark when creating or replacing"),
                 field!("base64", "base64", String, "Write decoded Base64 bytes"),
                 field!(
                     "kind",
@@ -363,23 +400,9 @@ impl Op {
                     "Require this exact output file size before publication"
                 ),
             ]);
-            if mcp {
-                v.push(field!("mode", "mode", String, "Create a new path under the permitted output root. Existing paths are never overwritten."));
-            } else {
-                v.extend([
-                    field!(
-                        "mode",
-                        "mode",
-                        String,
-                        "create (default) or replace (requires an atomic conditional backend)"
-                    ),
-                    field!(
-                        "if_version",
-                        "if-version",
-                        String,
-                        "Expected destination version for conditional replacement"
-                    ),
-                ]);
+            v.push(field!("mode", "mode", String, "create (default), replace or append. Updates need --if-version or a preview's --if-plan"));
+            v.extend(update_fields());
+            if !mcp {
                 v.push(field!(
                     "receipt",
                     "receipt",
@@ -392,6 +415,95 @@ impl Op {
     }
 }
 
+pub fn document_fields() -> [Field; 5] {
+    [
+        field!("paragraphs","paragraphs",String,"Word paragraph number or range. Use text for one paragraph, or old and new for literal replacement"),
+        field!("slides","slides",String,"PowerPoint slide number or range for old and new"),
+        field!("pages","pages",String,"PDF page number or range for a text-layer replacement"),
+        field!("sheet","sheet",String,"Excel worksheet, first visible by default"),
+        field!("cells","cells",String,"Excel A1 address or rectangle. Use text, json or delete"),
+    ]
+}
+
+pub fn edit_fields() -> [Field; 11] {
+    [
+        field!(
+            "old",
+            "old",
+            String,
+            "Exact nonempty literal. Must occur once unless expect_matches is set"
+        ),
+        field!(
+            "new",
+            "new",
+            String,
+            "Replacement for old. An empty string removes it"
+        ),
+        field!(
+            "expect_matches",
+            "expect-matches",
+            Number,
+            "Exact number of literal or record matches required (default 1)"
+        ),
+        field!(
+            "lines",
+            "lines",
+            String,
+            "One-based inclusive line range. Keep the BOM and the last selected line ending"
+        ),
+        field!(
+            "insert",
+            "insert",
+            String,
+            "Insert text before or after a line range or one Word paragraph"
+        ),
+        field!(
+            "bytes",
+            "bytes",
+            String,
+            "Zero-based START:END, end excluded. Equal offsets insert bytes"
+        ),
+        field!(
+            "path",
+            "path",
+            String,
+            "Existing RFC 6901 JSON Pointer. Replace its value only"
+        ),
+        field!(
+            "json",
+            "json",
+            String,
+            "JSON Pointer value, XLSX scalar or matrix, or image transform object (CLI accepts - for UTF-8 stdin). Image options (crop [x,y,w,h], rotate, flip, resize [w,h], max_edge, rects, quality)"
+        ),
+        field!(
+            "text",
+            "text",
+            String,
+            "Line or paragraph body, raw UTF-8 bytes, literal cell or JSON string at path"
+        ),
+        field!(
+            "base64",
+            "base64",
+            String,
+            "Replacement bytes in standard padded Base64"
+        ),
+        field!(
+            "delete",
+            "delete",
+            Switch,
+            "Remove lines including terminators, remove bytes or clear XLSX cells"
+        ),
+    ]
+}
+fn update_fields() -> [Field; 4] {
+    [
+        field!("if_version","if-version",String,"Require the reviewed version of the existing file"),
+        field!("dry_run","dry-run",Switch,"Validate without publishing. Returns the planned size and a content-bound plan"),
+        field!("if_plan","if-plan",String,"Only publish the same result for the same file and contents as the preview"),
+        field!("backup","backup",String,"Before changing a file, save its original bytes to an unused path under the write root"),
+    ]
+}
+
 #[derive(Debug, Clone)]
 pub struct Request {
     pub op: Op,
@@ -401,7 +513,7 @@ pub struct Request {
 impl Request {
     pub fn parse(op: Op, mut args: Map<String, Value>, mcp: bool) -> Result<Self> {
         if let Some(range) = args.remove("range") {
-            if !mcp || matches!(op, Inspect | Write) {
+            if !mcp || matches!(op, Inspect | Write | Edit) {
                 return Err(Fault::arg("Unexpected range."));
             }
             let range = range
@@ -447,7 +559,7 @@ impl Request {
                 Type::String => v.is_string(),
                 Type::Number => v.is_u64(),
                 Type::Switch => v.is_boolean(),
-                Type::Conditions => v.is_array(),
+                Type::Conditions | Type::Edits => v.is_array(),
                 Type::Fields => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
             };
             if !ok {
@@ -468,6 +580,10 @@ impl Request {
             }
         }
         for key in [
+            "dry_run",
+            "show_changes",
+            "bom",
+            "delete",
             "all_matches",
             "reverse",
             "full",
@@ -475,6 +591,7 @@ impl Request {
             "include_header",
             "no_header",
             "fields",
+            "edit_hints",
             "offsets",
             "first",
             "pointers",
@@ -488,6 +605,9 @@ impl Request {
             }
         }
         if op == Inspect {
+            if args.contains_key("edit_hints") && args.contains_key("fields") {
+                return Err(Fault::arg("Use fields or edit_hints separately."));
+            }
             if !args.contains_key("fields")
                 && (args.contains_key("sample_rows") || args.contains_key("max_scan_bytes"))
             {
@@ -579,7 +699,9 @@ impl Request {
         {
             return Err(Fault::arg("Use packed only with byte differences."));
         }
-        crate::office::validate(&req)?;
+        if !matches!(op, Write | Edit) {
+            crate::office::validate(&req)?;
+        }
         if req.args.contains_key("ocr")
             && (req.args.contains_key("full")
                 || req.s("as").is_some()
@@ -625,19 +747,22 @@ impl Request {
         }
         if encoding.is_some()
             && (req.s("bytes").is_some()
-                || matches!(req.s("view"), Some("bytes" | "entries"))
+                || req.s("view") == Some("bytes")
                 || req.s("as") == Some("binary")
                 || op == Write
+                    && req.s("text").is_none()
                     && (req.s("from").is_none()
                         || req.s("lines").is_none() && !req.selected_copy())
                 || op == Diff && req.s("lines").is_none() && req.s("view") != Some("lines"))
         {
             return Err(Fault::arg(
-                "Encoding applies only to text views and line transfers.",
+                "Encoding applies only to text views, text input and line transfers.",
             ));
         }
         if let Some(kind) = req.s("as") {
-            if !matches!(kind, "csv" | "tsv" | "jsonl" | "json" | "binary" | "text") {
+            if !matches!(kind, "csv" | "tsv" | "jsonl" | "json" | "binary" | "text")
+                && !(matches!(op, Write | Edit) && matches!(kind, "docx" | "xlsx" | "pptx" | "pdf"))
+            {
                 return Err(Fault::arg("Unknown format override."));
             }
         }
@@ -783,7 +908,7 @@ impl Span {
         start: 0,
         end: u64::MAX,
     };
-    fn bytes(s: &str) -> Result<Self> {
+    pub(crate) fn bytes(s: &str) -> Result<Self> {
         let (a, b) = s
             .split_once(':')
             .ok_or_else(|| Fault::arg("Use START:END for bytes."))?;
@@ -794,7 +919,7 @@ impl Span {
         }
         Ok(Self { start, end })
     }
-    fn one_based(s: &str) -> Result<Self> {
+    pub(crate) fn one_based(s: &str) -> Result<Self> {
         let (a, b) = s.split_once('-').unwrap_or((s, s));
         let first = natural(a)?;
         let end = natural(b)?;

@@ -18,8 +18,10 @@ const PROTOCOL: &str = "io.modelcontextprotocol/protocolVersion";
 const CLIENT_CAPS: &str = "io.modelcontextprotocol/clientCapabilities";
 const CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
 
-fn instructions(write_root: Option<&str>) -> String {
-    let policy = if let Some(path) = write_root {
+fn instructions(write_root: Option<&str>, allow_edit: bool) -> String {
+    let policy = if let Some(path) = write_root.filter(|_| allow_edit) {
+        format!("Updates limited to {}. Preview with dry_run, then provide if_plan or a reviewed if_version. Check committed before retrying.",json!(path))
+    } else if let Some(path) = write_root {
         format!(
             "Create only under {}. Check all fields may be shared before copying a record.",
             json!(path)
@@ -45,7 +47,7 @@ fn complete(mut result: Value, cacheable: bool) -> Value {
     result
 }
 
-fn describe(op: Op, write_root: Option<&str>) -> Value {
+fn describe(op: Op, write_root: Option<&str>, allow_edit: bool) -> Value {
     // The schema already advertises the available selectors and limits.
     let mut description = match op {
         Op::Inspect => "Identify files, image dimensions or data fields.",
@@ -53,7 +55,9 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
         Op::Search => "Find text in lines, records or documents.",
         Op::Query => "Filter XLSX, CSV/TSV, JSONL or JSON object arrays.",
         Op::Diff => "Compare bytes or lines.",
-        Op::Write => "Create a file or directory. Filters require one match by default and copy all original fields",
+        Op::Edit=>"Edit text, bytes, records, JSON, DOCX paragraphs, PPTX slides, PDF text or XLSX cells. Preview dry_run then if_plan or if_version",
+        Op::Write if allow_edit=>"Create. Append/replace via if_version or if_plan",
+        Op::Write => "Create files or directories. Filters copy records",
         Op::Sample => op.description(),
     }.to_owned();
     let mut props = Map::new();
@@ -64,14 +68,18 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
         json!({"type":"string","minLength":1})
     };
     props.insert("resource".into(), resources);
-    if op == Op::Write {
+    if matches!(op, Op::Write | Op::Edit) {
         let root = write_root.expect("validated write grant");
         let example = if root == "." {
             "result.bin".to_owned()
         } else {
             format!("{root}/result.bin")
         };
-        description.push_str(&format!(". Only create under {}.", json!(root)));
+        if allow_edit {
+            description.push_str(&format!(". Write only under {}.", json!(root)));
+        } else {
+            description.push_str(&format!(". Only create under {}.", json!(root)));
+        }
         props["resource"]["examples"] = json!([example]);
     }
     if op == Op::Diff {
@@ -84,7 +92,7 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
     if op == Op::Search {
         required.push("contains");
     }
-    if !matches!(op, Op::Inspect | Op::Write) {
+    if !matches!(op, Op::Inspect | Op::Write | Op::Edit) {
         let mut range = json!({"type":"object","properties":{
             "first":{"type":"integer","minimum":1},"last":{"type":"integer","minimum":1}},
             "additionalProperties":false,"minProperties":2,"maxProperties":2});
@@ -97,10 +105,31 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
         props.insert("range".into(), range);
     }
     for f in op.fields(true) {
+        if !allow_edit && matches!(f.key, "if_version" | "backup" | "edit_hints") {
+            continue;
+        }
         let mut schema = match f.ty {
             Type::String => json!({"type":"string"}),
             Type::Number => json!({"type":"integer","minimum":0}),
             Type::Switch => json!({"type":"boolean"}),
+            Type::Edits => {
+                let fields = crate::contract::edit_fields()
+                    .into_iter()
+                    .chain(crate::contract::document_fields())
+                    .map(|field| {
+                        let def = match field.ty {
+                            Type::String if field.key == "insert" => {
+                                json!({"type":"string","enum":["before","after"]})
+                            }
+                            Type::Switch => json!({"type":"boolean"}),
+                            Type::Number => json!({"type":"integer","minimum":1,"maximum":4096}),
+                            _ => json!({"type":"string"}),
+                        };
+                        (field.key.to_owned(), def)
+                    })
+                    .collect::<Map<String, Value>>();
+                json!({"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":fields,"additionalProperties":false,"minProperties":2}})
+            }
             Type::Fields => {
                 json!({"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true})
             }
@@ -142,10 +171,12 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
                     _ => json!(["lines", "bytes", "records", "node", "entries"]),
                 }
             }
-            "as" if matches!(op, Op::Write | Op::Query) => {
-                schema["enum"] = json!(["csv", "tsv", "jsonl", "json"])
+            "as" if matches!(op, Op::Write | Op::Edit) => {
+                schema["enum"] =
+                    json!(["csv", "tsv", "jsonl", "json", "docx", "xlsx", "pptx", "pdf"])
             }
-            "where" if op == Op::Write => schema["minItems"] = 1.into(),
+            "as" if op == Op::Query => schema["enum"] = json!(["csv", "tsv", "jsonl", "json"]),
+            "where" if matches!(op, Op::Write | Op::Edit) => schema["minItems"] = 1.into(),
             "max_edge" => {
                 schema["minimum"] = 1.into();
                 schema["maximum"] = 8192.into();
@@ -166,7 +197,9 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
                     "windows-1252"
                 ])
             }
+            "insert" => schema["enum"] = json!(["before", "after"]),
             "kind" => schema["enum"] = json!(["file", "directory"]),
+            "mode" if allow_edit => schema["enum"] = json!(["create", "replace", "append"]),
             "mode" => schema["enum"] = json!(["create"]),
             "context" => {
                 schema["minimum"] = 1.into();
@@ -187,6 +220,23 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
             // Enums already enumerate their legal values. Keep the schema
             // useful to clients without duplicating every CLI help string.
             "view" | "kind" | "mode" | "as" | "encoding" | "limit" | "select" => "",
+            "if_plan" | "expect_bytes" | "from" | "insert" | "field" | "expect_matches" => "",
+            "paragraphs" | "slides" | "pages" | "sheet" if op == Op::Edit => "",
+            "sheet" if op == Op::Write => "",
+            "dry_run" if op == Op::Edit => "",
+            "text" if op == Op::Write => "Text, DOCX, PPTX, PDF or XLSX (TSV).",
+            "text" => "Literal.",
+            "if_source_version" | "base64" | "include_header" | "if_version" | "new" => "",
+            "dry_run" => "Preview only. Returns plan.",
+            "backup" => "Original to new path.",
+            "bom" => "UTF marker with text.",
+            "json" if op == Op::Write => "XLSX matrix or image {size:[w,h],background}.",
+            "json" => "Value, XLSX matrix or image {crop:[x,y,w,h],rotate,resize:[w,h],rects}.",
+            "delete" => "Lines, bytes or cells.",
+            "old" => "Exact literal, unique by default.",
+            "output" => "New path, leaves source intact.",
+            "show_changes" => "Preview snippets.",
+            "path" if op == Op::Edit => "Existing JSON Pointer.",
             "full" => "Original file. Join text or decode data_b64 per page until done.",
             "max_edge" => "Image preview, max pixels per side.",
             "ocr" => "Local image/PDF OCR.",
@@ -196,6 +246,7 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
             "sheet" => "XLSX name.",
             "member" => "ZIP/gzip name.",
             "cells" => "XLSX A1:C8.",
+            "edit_hints" => "Preview template.",
             "fields" => "Names and types. CSV/TSV header assumed.",
             "no_header" => "col1, col2, ...",
             "delimiter" => "",
@@ -203,8 +254,9 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
             "cursor" => "Pass next.",
             "compact" => "",
             "packed" => "Group sparse bytes by absolute offset.",
+            "where" if op != Op::Query => "AND, JSON === typed.",
             "where" => "AND. = != text, < > decimal, JSON === !== typed.",
-            "array" => "JSON Pointer to an object array (default root).",
+            "array" => "Object array pointer (default root).",
             "pointers" => "JSON /http/status paths. Dots stay literal.",
             "count" => "Check exact.",
             "count_by" => "Count per scalar, highest first.",
@@ -213,23 +265,22 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
             "reverse" => "Newest first, from_end ≥ 1.",
             "offsets" => "Bytes [start,end).",
             "lines" => "1-based 2-5.",
-            "rows" if op == Op::Write => "CSV/TSV/JSONL range like 2-5.",
+            "rows" if op == Op::Write => "Records 2-5.",
             "rows" => "1-3.",
-            "bytes" => "START:END, zero-based, exclusive end.",
+            "bytes" => "0-based [START:END).",
             "snippet" => "Characters around hit.",
             "context" => "Lines around first.",
             "contains" => "Literal.",
-            "max_input_bytes" => "Inline input also limited to 64 KiB.",
+            "max_tokens" | "max_input_bytes" if matches!(op, Op::Edit | Op::Write) => "",
+            "max_input_bytes" => "64 KiB inline.",
             "max_tokens" => "o200k_base",
             "max_bytes" if op == Op::Read => "JSON + LF (8192, full/batch 32768, image 4 MiB).",
             "max_bytes" => "",
             "max_scan_bytes" => "",
-            "from" => "Source path.",
-            "path" if op == Op::Write => "Copy one raw JSON Pointer value.",
+            "path" if op == Op::Write => "Raw JSON Pointer value.",
             "all_matches" => "Copy all matches, minimum one.",
-            "expect_matches" => "Required matches (1).",
-            "include_header" => "Also save CSV/TSV header.",
-            "report_fields" => "One match. Restricts receipt only, never saved bytes.",
+            "edits" => "Original positions.",
+            "report_fields" => "Receipt only, saves whole row.",
             _ => f.help,
         };
         if !help.is_empty() {
@@ -239,7 +290,7 @@ fn describe(op: Op, write_root: Option<&str>) -> Value {
     }
     json!({"name":format!("io_{}",op.name()),"description":description,
         "inputSchema":{"type":"object","required":required,"additionalProperties":false,"properties":props},
-        "annotations":{"readOnlyHint":op!=Op::Write,"destructiveHint":false,"openWorldHint":false}})
+        "annotations":{"readOnlyHint":!matches!(op,Op::Write|Op::Edit),"destructiveHint":allow_edit && matches!(op,Op::Edit|Op::Write),"openWorldHint":false}})
 }
 enum Response {
     Json(Value),
@@ -352,19 +403,25 @@ impl Session {
                 let name = name.trim();
                 let op=Op::find(name.strip_prefix("io_").unwrap_or(name))
                     .filter(|&op|op!=Op::Sample && !tools.contains(&op))
-                    .ok_or_else(||Fault::arg("Expected distinct tool names: inspect, read, search, query, diff, write."))?;
+                    .ok_or_else(||Fault::arg("Expected distinct tool names: inspect, read, search, query, diff, write, edit."))?;
                 tools.push(op);
             }
-            if tools.contains(&Op::Write) != write_root.is_some() {
+            if tools.contains(&Op::Edit) && !scope.allow_edit {
                 return Err(Fault::arg(
-                    "When selecting tools, enable write and --write-root together.",
+                    "The edit tool requires --allow-edit and --write-root.",
+                ));
+            }
+            if (tools.contains(&Op::Write) || tools.contains(&Op::Edit)) != write_root.is_some() {
+                return Err(Fault::arg(
+                    "When selecting tools, enable write or edit with --write-root.",
                 ));
             }
         } else {
-            tools.extend(
-                OPS.into_iter()
-                    .filter(|op| *op != Op::Sample && (*op != Op::Write || write_root.is_some())),
-            );
+            tools.extend(OPS.into_iter().filter(|op| {
+                *op != Op::Sample
+                    && (*op != Op::Write || write_root.is_some())
+                    && (*op != Op::Edit || scope.allow_edit && write_root.is_some())
+            }));
         }
         Ok(Self {
             scope,
@@ -401,7 +458,7 @@ impl Session {
                 "supportedVersions":supported_versions(),
                 "capabilities":{"tools":{}},
                 "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"spanpaw","version":VERSION}},
-                "instructions":instructions(self.write_root.as_deref())
+                "instructions":instructions(self.write_root.as_deref(),self.scope.allow_edit)
             }),
             "initialize" if !modern => {
                 let Some(requested) = params["protocolVersion"].as_str() else {
@@ -415,12 +472,12 @@ impl Session {
                 self.legacy_initialized = true;
                 json!({"protocolVersion":protocol,"capabilities":{"tools":{"listChanged":false}},
                     "serverInfo":{"name":"spanpaw","version":VERSION},
-                    "instructions":instructions(self.write_root.as_deref())})
+                    "instructions":instructions(self.write_root.as_deref(),self.scope.allow_edit)})
             }
             "ping" if !modern => json!({}),
             _ if !modern && !self.legacy_initialized => return invalid(),
             "tools/list" => {
-                json!({"tools":self.tools.iter().map(|&op|describe(op,self.write_root.as_deref())).collect::<Vec<_>>()})
+                json!({"tools":self.tools.iter().map(|&op|describe(op,self.write_root.as_deref(),self.scope.allow_edit)).collect::<Vec<_>>()})
             }
             "tools/call" => {
                 let Some(name) = params["name"].as_str().and_then(|s| s.strip_prefix("io_")) else {
@@ -499,6 +556,20 @@ fn run(mut session: Session, mut reader: impl BufRead, mut out: impl Write) -> i
             Some(protocol_error(&Value::Null, -32600, "Input exceeds 1 MiB"))
         } else {
             match crate::query::json_value(&buf, "MCP request") {
+                Ok(msg)
+                    if msg["method"] == "tools/call"
+                        && matches!(
+                            msg["params"]["name"].as_str(),
+                            Some("io_edit" | "io_write")
+                        )
+                        && !crate::query::unique::valid(&buf) =>
+                {
+                    Some(protocol_error(
+                        &Value::Null,
+                        -32600,
+                        "Ambiguous write request",
+                    ))
+                }
                 Ok(msg) => session.handle(msg),
                 Err(_) => Some(protocol_error(&Value::Null, -32700, "Parse error")),
             }
@@ -519,6 +590,7 @@ pub fn print_config(
     write_root: Option<&str>,
     tools: Option<&str>,
     structured_only: bool,
+    allow_edit: bool,
     client: Option<&str>,
 ) -> io::Result<()> {
     fn path_text(path: &std::path::Path) -> io::Result<&str> {
@@ -534,6 +606,9 @@ pub fn print_config(
     let mut args = vec!["mcp", "--root", path_text(&root)?];
     if let Some(subdir) = write_root {
         args.extend(["--write-root", subdir]);
+    }
+    if allow_edit {
+        args.push("--allow-edit");
     }
     if let Some(names) = tools {
         args.extend(["--tools", names]);

@@ -1,15 +1,15 @@
-//! Linear text for a conservative subset of Word's Office Math (OMML).
+//! Linear text for a conservative subset of Office Math (OMML).
 //! Never join a numerator to its denominator, or silently drop a structure
 //! whose visual meaning we cannot preserve.
 use quick_xml::{events::BytesStart, name::ResolveResult};
 
-pub(super) fn is_math(ns: &ResolveResult<'_>) -> bool {
+pub(crate) fn is_math(ns: &ResolveResult<'_>) -> bool {
     matches!(ns, ResolveResult::Bound(name) if matches!(name.0,
         b"http://schemas.openxmlformats.org/officeDocument/2006/math" |
         b"http://purl.oclc.org/ooxml/officeDocument/math"))
 }
 
-pub(super) enum Action {
+pub(crate) enum Action {
     Continue,
     Text,
     Skip,
@@ -23,18 +23,18 @@ enum Part {
 }
 
 #[derive(Default)]
-pub(super) struct Math {
+pub(crate) struct Math {
     stack: Vec<(usize, Part)>,
     start: usize,
     unsupported: bool,
 }
 
 impl Math {
-    pub(super) fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         !self.stack.is_empty()
     }
 
-    pub(super) fn open(&mut self, e: &BytesStart, depth: usize, text: &mut String) -> Action {
+    pub(crate) fn open(&mut self, e: &BytesStart, depth: usize, text: &mut String) -> Action {
         let name = e.local_name();
         let key = name.as_ref();
         let Some((_, parent)) = self.stack.last_mut() else {
@@ -88,7 +88,7 @@ impl Math {
     }
 
     /// Return true only when this closing tag finishes an omitted equation.
-    pub(super) fn close(&mut self, depth: usize, text: &mut String) -> bool {
+    pub(crate) fn close(&mut self, depth: usize, text: &mut String) -> bool {
         if !matches!(self.stack.last(), Some((d, _)) if *d == depth) {
             return false;
         }

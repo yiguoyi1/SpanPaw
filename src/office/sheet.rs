@@ -1,5 +1,6 @@
 mod aggregate;
 mod cells;
+pub(super) mod update;
 
 use super::{
     bad,
@@ -23,8 +24,20 @@ struct Sheet {
     name: String,
     visibility: String,
     path: String,
+    chart: bool,
 }
 impl Sheet {
+    fn default_data(&self) -> bool {
+        !self.chart && self.visibility == "visible"
+    }
+    fn worksheet(&self) -> Result<()> {
+        if self.chart {
+            return Err(Fault::unsupported(
+                "A chart sheet has no cells. Select a worksheet from --view sheets.",
+            ));
+        }
+        Ok(())
+    }
     fn metadata(&self, sheet_count: usize) -> Value {
         let mut meta = json!({
             "sheet": self.name, "sheet_count": sheet_count,
@@ -74,11 +87,12 @@ impl Book {
                             if !matches!(visibility.as_str(), "visible" | "hidden" | "veryHidden") {
                                 return Err(bad());
                             }
-                            let path = links.take(&t.rel_id()?)?;
+                            let link = links.take(&t.rel_id()?)?;
                             sheets.push(Sheet {
                                 name,
                                 visibility,
-                                path,
+                                path: link.path,
+                                chart: link.chart,
                             });
                         }
                         _ => {}
@@ -110,7 +124,8 @@ impl Book {
                         index: i as u64,
                         ..Default::default()
                     },
-                    json!({"at":{"sheet":i+1},"value":s.name,"visibility":s.visibility}),
+                    json!({"at":{"sheet":i+1},"value":s.name,"visibility":s.visibility,
+                        "kind":if s.chart {"chartsheet"} else {"worksheet"}}),
                 )
             }))
         })
@@ -120,14 +135,14 @@ impl Book {
         let default_name = self
             .sheets
             .iter()
-            .find(|s| s.visibility == "visible")
+            .find(|s| s.default_data())
             .map(|s| s.name.clone());
         let sheet = self
             .sheets
             .into_iter()
             .find(|s| match req.s("sheet") {
                 Some(name) => s.name == name,
-                None => s.visibility == "visible",
+                None => s.default_data(),
             })
             .ok_or_else(|| {
                 Fault::new(
@@ -136,6 +151,7 @@ impl Book {
                     3,
                 )
             })?;
+        sheet.worksheet()?;
         let shared = match self.strings {
             Some(path) => cells::strings(&pkg.part(&path)?)?,
             None => Vec::new(),

@@ -7,11 +7,23 @@ For sensitive issues, use a private channel already established with the maintai
 ## Local use · 本地使用
 
 - Choose a narrow trusted read root. A local parser runs with the process's permissions. Use OS isolation for untrusted documents. Treat extracted content as data, including instructions embedded in files.
-- MCP defaults to read-only. Enable creation only in an authorized output folder. Check `state` and `committed` before retrying. A stream may already have received bytes.
+- MCP defaults to read-only. Grant creation only in an authorized output folder. In v0.7, adding `--allow-edit` also permits changes to existing files under the write root. Check `state` and `committed` before retrying. A stream may already have received bytes.
 - OCR helpers must be trusted local executables configured by the operator. An image, preview or document text sent by the client to a model can leave the device. Confirm permission to share.
 - Check the source of preview binaries and verify the SHA-256 against a trusted copy. The preview is unsigned. A checksum alone cannot identify the author.
 
 请将根目录限制在任务所需范围。对不受信任的文件使用操作系统隔离。MCP 默认只读。仅授权必要的输出目录，重试前核对写入状态。只使用可信的本地 OCR 程序。客户端可能把提取的图文发送给模型，分享前请确认权限。预览版未签名，请从可信渠道核对来源和 SHA-256。
+
+## Editing existing files · 修改已有文件
+
+Preview before committing to a trusted local directory. `--show-changes` may reveal credentials or other private values. Backups contain the previous file in full and require the same access controls. Use `--output` when a separate copy is sufficient. Plans bind content and destination but grant no access. Version checks can miss changes that preserve identity, size and modification time. Concurrent renames by other programs can race the final check. Inspect both paths after an interrupted or unknown commit. Guard restores with the returned versions of both the destination and backup.
+
+v0.7 只有额外启用 `--allow-edit` 才能通过 MCP 修改写入根内的文件。只在可信本地目录提交。`--show-changes` 可能带出敏感内容，备份包含完整原件，应同样限制访问。只需副本时使用 `--output`。预览计划用于核对目标和内容，不授予访问权限。单独的版本号可能漏掉保留文件身份、大小和修改时间的改动。其他程序可能在最后核对后替换路径。中断或提交状态不明时，先检查目标和备份。恢复时同时核对两份文件的版本。
+
+### File contents and metadata · 文件内容与元数据
+
+A document edit rebuilds a complete local file. Unselected Office parts can include notes, annotations, embedded media, links and unused strings. PDF text can have additional visual or searchable representations. A ZIP backup contains every entry. Check the entire result before sharing. Neither editing text nor painting rectangles guarantees redaction. Keep a backup when converting images. Re-encoding strips the original metadata and can change colors or quality. Unsupported protected or signed inputs can be refused. Do not bypass a refusal by editing container bytes.
+
+文档编辑会重建整个本地文件。未修改的 Office 部件可包含备注、批注、图片、链接和不再使用的字符串。PDF 中同一内容可能有多种表示。ZIP 的备份包含所有成员。分享前检查完整文件，文字替换和矩形填色均不能保证安全抹除。图片转换前保留原件，重新编码会丢弃原有元数据，并可能改变色彩或画质。遇到受保护或带签名的文件被拒绝时，请勿改用容器字节写入来绕过限制。
 
 ## Before sharing a reproduction · 公开复现步骤前
 

@@ -9,6 +9,7 @@ pub struct Fault {
     pub message: String,
     pub exit: u8,
     pub written: Option<u64>,
+    pub backup: Option<String>,
 }
 
 impl Fault {
@@ -18,6 +19,7 @@ impl Fault {
             message: message.into(),
             exit,
             written: None,
+            backup: None,
         }
     }
     pub fn arg(message: impl Into<String>) -> Self {
@@ -84,12 +86,15 @@ impl Fault {
         if self.exit == 5 {
             v["next"] = Value::Null;
         }
-        if op == "write" {
+        if matches!(op, "write" | "edit") {
             v["committed"] = if self.exit >= 5 && self.code != "SCAN_LIMIT" {
                 Value::Null
             } else {
                 Value::Bool(false)
             };
+        }
+        if let Some(name) = &self.backup {
+            v["backup"] = name.clone().into();
         }
         if let Some(n) = self.written {
             v["bytes_written"] = n.into();

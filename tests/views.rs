@@ -618,24 +618,25 @@ fn publication_rejects_empty_and_short_ranges_and_honors_versions() {
     let inspected = run(r, &["inspect", "dest"]);
     assert_eq!(got["version"], inspected["version"]);
     assert_eq!(got["source"]["version"], version);
-    assert_eq!(
-        error(
-            r,
-            &[
-                "write",
-                "dest",
-                "--from",
-                "in",
-                "--mode",
-                "replace",
-                "--if-version",
-                inspected["version"].as_str().unwrap()
-            ],
-            3
-        ),
-        "UNSUPPORTED"
+    let update = run(
+        r,
+        &[
+            "write",
+            "dest",
+            "--from",
+            "in",
+            "--mode",
+            "replace",
+            "--if-version",
+            inspected["version"].as_str().unwrap(),
+        ],
     );
-    assert_eq!(fs::read(r.join("dest")).unwrap(), b"b\r\nc");
+    assert_eq!(update["committed"], true);
+    assert_eq!(
+        fs::read(r.join("dest")).unwrap(),
+        fs::read(r.join("in")).unwrap()
+    );
+    assert_eq!(update["version"], run(r, &["inspect", "dest"])["version"]);
     assert_eq!(
         error(
             r,

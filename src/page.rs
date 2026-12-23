@@ -148,6 +148,16 @@ enum End {
     Partial,
 }
 
+/// A bounded lookahead window. Document readers discover omissions as they
+/// scan. Attach those annotations before doing the final budget/fragment fit.
+pub(crate) struct Collected {
+    first: Option<Item>,
+    count: usize,
+    positions: Vec<(Pos, usize)>,
+    items: Window,
+    end: End,
+}
+
 impl Page {
     pub fn new(
         req: &Request,
@@ -343,8 +353,15 @@ impl Page {
     /// to the next page. Never speculatively read beyond a stream's item limit.
     pub fn collect<T: Into<Item>>(
         &self,
-        mut next: impl FnMut() -> Result<Option<(Pos, T)>>,
+        next: impl FnMut() -> Result<Option<(Pos, T)>>,
     ) -> Result<Payload> {
+        self.finish(self.gather(next)?)
+    }
+
+    pub(crate) fn gather<T: Into<Item>>(
+        &self,
+        mut next: impl FnMut() -> Result<Option<(Pos, T)>>,
+    ) -> Result<Collected> {
         let mut first = None;
         let mut count = 0;
         let mut positions = Vec::new();
@@ -405,6 +422,24 @@ impl Page {
                 }
             }
         };
+        Ok(Collected {
+            first,
+            count,
+            positions,
+            items,
+            end,
+        })
+    }
+
+    pub(crate) fn finish(&self, collected: Collected) -> Result<Payload> {
+        let Collected {
+            first,
+            count,
+            positions,
+            items,
+            end,
+        } = collected;
+        let offset = self.resume.map_or(0, |p| p.fragment);
         let Some(first) = first else {
             if self.resume.is_some() && matches!(end, End::Done) {
                 return Err(Fault::stale());

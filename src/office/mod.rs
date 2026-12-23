@@ -1,5 +1,6 @@
 //! Logical reads for spreadsheets and presentations. Package offsets are
 //! intentionally absent, since the data can span several compressed parts.
+pub(crate) mod change;
 mod package;
 mod sheet;
 mod slides;

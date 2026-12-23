@@ -156,7 +156,8 @@ impl<'a> Reverse<'a> {
                 break;
             }
         }
-        self.encoding.decode(raw, self.position())?;
+        self.input
+            .decode_line(self.encoding, raw, self.position())?;
         if raw.len() > MAX_RECORD {
             return Err(source::record_limit(self.position()));
         }

@@ -1,12 +1,38 @@
-# SpanPaw 0.6.1 user guide
+# SpanPaw 0.7.0 user guide
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.en.md) · [Tool comparisons](tool-comparison.md)
 
 A shared Rust core handles local files, directories and standard streams. The CLI runs one operation per invocation. The MCP server handles requests sequentially in a resident process. The executable needs no model key, external service or Python installation.
 
+**Version**　These examples use [v0.7.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0). Check that `spanpaw --version` prints `spanpaw 0.7.0`. Update the MCP executable path or reinstall the MCPB, then restart the service. See [editing and undo](#guarded-edits) before writing.
+
+<a id="v070-checks"></a>
+
+## Verify the 15 fixes in v0.7.0
+
+Check `state` and `exact` first. Omission fields point to positions in the selection that need review in the original. A `partial` count reports only confirmed matches, with CLI exit 5. Check these fields even when the count is zero.
+
+| Report | How to interpret the result |
+| --- | --- |
+| [#6](https://github.com/yiguoyi1/SpanPaw/issues/6) | **PDF encodings**　`ToUnicode` takes precedence. Marked content with `ActualText` contributes its replacement text once. That logical replacement cannot be edited as a paint operation. |
+| [#7](https://github.com/yiguoyi1/SpanPaw/issues/7) | **PDF placement**　Positions, orientation and glyph widths inform line breaks and spaces across text objects. `12` above `34` remains separate. Adjacent `RESULT 12` and `48` on one line can match as a phrase. Small tracking gaps between Han characters and ASCII letters or digits in Word PDFs need no extra space. Typed spaces remain. Spacing depends on font metrics and positions, so check complex columns visually. |
+| [#8](https://github.com/yiguoyi1/SpanPaw/issues/8) | **PDF forms**　Read visible text, choices and supported check states. Where a value is missing, the reader tries the appearance stream. `form_fields` counts fields read. Passwords stay out of the text. Check `form_omissions.pages` for unsupported visible fields. Form filling is unsupported. |
+| [#9](https://github.com/yiguoyi1/SpanPaw/issues/9) | **Word symbols**　Read common Symbol and Wingdings characters. Unmapped symbols leave a U+FFFC placeholder. Check `symbol_omissions.paragraphs`. |
+| [#10](https://github.com/yiguoyi1/SpanPaw/issues/10) | **Word pronunciation guides**　Read the base characters and skip phonetic annotations so a search for “长沙” can match the original word. |
+| [#11](https://github.com/yiguoyi1/SpanPaw/issues/11) | **Excel numbers**　Long decimal and scientific floating-point values use a short round-tripping representation. Both `rate = 0.07` and `rate <= 0.07` match `7.0000000000000007E-2`. Integer literals and decimal comparisons for CSV and JSON retain their precision. |
+| [#12](https://github.com/yiguoyi1/SpanPaw/issues/12) | **Excel chart sheets**　`read book.xlsx --view sheets` distinguishes `kind: worksheet` and `kind: chartsheet`. Reads and edits default to the first visible worksheet. Chart sheets can be listed but have no addressable cells. |
+| [#13](https://github.com/yiguoyi1/SpanPaw/issues/13) | **Excel shared formulas**　Relative references shift to the requested cell. Absolute references stay fixed, even if you read only one cell in the filled range. Results use saved caches. Recalculate edits in a spreadsheet application. |
+| [#14](https://github.com/yiguoyi1/SpanPaw/issues/14) | **Slide equations**　Read supported Office Math without duplicating the fallback layer. Check `math_omissions.slides` for slides that need review in the original. |
+| [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP names**　For unmarked entries, `name_encoding_inferred: true` signals a guess. For known GBK names, verify with `search pack.zip --view entries --encoding gbk --contains 报告 --count`. With `--member`, `--encoding` applies to the member contents. |
+| [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **UTF-16 without a BOM**　Default text search flags NUL bytes. Specify `--encoding utf-16le` or `utf-16be` for a known byte order. Use explicit `--encoding utf-8` for intentional NULs in UTF-8. |
+| [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK tables**　CSV and TSV field decoding errors suggest checking the encoding. Confirm it before adding `--encoding gbk`. The `--as csv` option selects a format only. |
+| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **Leading hyphens**　Pass `--contains "--- FAIL"` or `--text "-5"` directly. For text identical to a switch use `--text=--dry-run`. Add a separate `--dry-run` for a preview. |
+| [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **Standard output**　`write - --from input.txt --lines 1 --encoding gbk --receipt` checks the receipt budget before writing any payload bytes. For other errors, check the receiver before retrying. A pipe cannot recall delivered bytes. |
+| [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　Word geometry helps join adjacent Han characters while retaining spaces between English words and wider column gaps. In `实验报告编号 73122` the Chinese phrase stays together. Results depend on image quality and installed languages. |
+
 ## Check units, identifiers and equations
 
-The [v0.6.1 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1) includes these fixes. Run `spanpaw --version` and check for `spanpaw 0.6.1`. Update the MCP executable path or reinstall the MCPB, then restart the server. Read affected documents again.
+v0.7.0 also includes these v0.6.1 fixes. Read previously affected files again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.
@@ -148,7 +174,7 @@ With the repository as the MCP read root, each line below is a separate set of `
 .\spanpaw.exe query examples/traffic.jsonl.gz --pointers --where "/http/status >= 500" --count
 ```
 
-- **XLSX** starts with the first visible sheet. A completed result covers that sheet. Check `sheet` and `sheets_not_scanned`. To search a workbook, list sheets and choose each relevant name with `--sheet` in a separate request. In the sample, `error_rate` occurs on row 1 of `Services` and is absent from `Requests`. Keep `--sheet` out of mixed-format batches. `--cells` accepts A1 coordinates, omits empty cells and keeps column letters. Field queries need unique nonempty text headers in row 1. `at.row` and `--rows` use physical worksheet row numbers, including the header position. `--first` stops at the first hit. It does not establish uniqueness. Formulas use only cached values, which may be missing or stale. Dates may appear as serial numbers. Worksheet limits are 500,000 cells, 32 MiB of values and 8 MiB per cell.
+- **XLSX** starts with the first visible worksheet. A completed result covers that sheet. Check `sheet` and `sheets_not_scanned`. To search a workbook, list sheets and choose each relevant name with `--sheet` in a separate request. In the sample, `error_rate` occurs on row 1 of `Services` and is absent from `Requests`. Keep `--sheet` out of mixed-format batches. `--cells` accepts A1 coordinates, omits empty cells and keeps column letters. Field queries need unique nonempty text headers in row 1. `at.row` and `--rows` use physical worksheet row numbers, including the header position. `--first` stops at the first hit. It does not establish uniqueness. Formulas use only cached values, which may be missing or stale. Dates may appear as serial numbers. Worksheet limits are 500,000 cells, 32 MiB of values and 8 MiB per cell.
 - **PPTX** follows presentation order including hidden slides. `--slides` accepts one number or an inclusive interval. Only slide text and tables are extracted. Layout, charts and notes are outside this view. Logical positions do not provide original byte coordinates. XLSX and PPTX files and individual XML parts are limited to 32 MiB each, with up to 64 MiB of XML in total.
 - **ZIP** lists members with a `readable` flag. Search the archive to match names. Specify `--member` to process one exact entry. Only regular unencrypted stored or deflated members are supported. JAR, WHL and EPUB are ZIP containers here. One level is expanded in memory without writing paths to disk. For `.gz`, `inspect` returns the member name. `query` and `search` open it automatically. Pass the member explicitly to inspect its inner format or read the expanded bytes.
 - **Coordinates and limits.** Member offsets refer to uncompressed member bytes. Never apply them to the container. Without `--member`, `--full` and `--bytes` read the original archive. ZIP has a 32,768-entry ceiling. Both input and each expanded member are limited to 32 MiB. Scan caps include the outer read and member expansion. Use `write --from` to copy the entire archive.
@@ -299,7 +325,7 @@ The CLI creates a bookmark only on `state=more` and refuses to overwrite an exis
 
 ## Writes and streams
 
-Provide exactly one of `--from`, `--text` and `--base64` when creating a file. `--kind directory` takes no content and requires an existing parent. Files are staged in the target directory, checked and published with exclusive creation. This adapter supports creation only. `--mode replace --if-version V` reports `VERSION_CONFLICT` on a mismatch and `UNSUPPORTED` on a match. There is no deletion, append, multi-file transaction or power-loss durability guarantee.
+`write` defaults to creating a new file. Choose one of `--from`, `--text` or `--base64`. `--kind directory` takes no content and requires an existing parent. Files are staged in the target directory, checked and published with exclusive creation. An existing file requires an explicit update mode and a version or preview guard.
 
 ```powershell
 .\spanpaw.exe write note.txt --text 'hello'
@@ -319,6 +345,150 @@ assert subprocess.check_output(["./spanpaw.exe", "write", "-", "--from", "captur
 
 Stdin writes default to a 64 MiB cap. Set `--max-input-bytes` to change it and `--expect-bytes` to enforce an exact length. A destination of `-` sends only raw data to stdout. Failure receipts go to stderr. `--receipt` adds a success receipt there. Raw output cannot be recalled, so `--if-source-version` and `--expect-bytes` are rejected for this destination. SpanPaw checks the success receipt budget before emitting data. A BOM alone does not count as a line. A blank line keeps its BOM and line ending when copied.
 
+<a id="guarded-edits"></a>
+
+## Change a setting and undo it from the same receipt
+
+These PowerShell examples use the v0.7.0 portable kit. For a source checkout, run `cargo build --release --locked` and set `$sp` to `'.\target\release\spanpaw.exe'`. Choose unused names for `scratch.json` and `scratch.bak` each time.
+
+### 1. Preview a change on a copy
+
+The slash in the key `reports/daily` is written as `~1` in a JSON Pointer. Change the string `"artifacts"` to `"archived"`. The first step creates a scratch file. Preview leaves that file untouched and creates no backup.
+
+```powershell
+$sp = '.\spanpaw.exe'
+$copy = & $sp write scratch.json --from examples/settings.json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$copy.committed) { throw 'Choose an unused file name' }
+
+$change = @('edit', 'scratch.json', '--path', '/paths/reports~1daily',
+            '--text', 'archived', '--backup', 'scratch.bak', '--if-version', $copy.version)
+$preview = & $sp @change --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Inspect the source again' }
+$preview.changes
+```
+
+### 2. Apply the reviewed change
+
+`--dry-run` reports locations and sizes by default. Only request `--show-changes` when it is safe to share short fragments of the old and new values. A preview writes no staging file. Permissions, space or filesystem limits can still prevent a commit. The example selects original bytes `[148, 159)`. The file goes from 163 to 162 bytes.
+
+```powershell
+$done = & $sp @change --if-plan $preview.plan | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$done.committed) { throw 'Check the receipt and both files' }
+& $sp read scratch.json --path /paths/reports~1daily
+```
+
+### 3. Restore and verify
+
+`version` identifies the updated file. `backup_version` identifies the backup that was actually saved. Guard both sides of the restore. If either file has changed, review the difference before accepting another version.
+
+```powershell
+$undo = @('write', 'scratch.json', '--mode', 'replace', '--from', $done.backup,
+          '--if-version', $done.version, '--if-source-version', $done.backup_version)
+$restored = & $sp @undo | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions' }
+(Get-FileHash scratch.json).Hash -eq (Get-FileHash examples/settings.json).Hash
+```
+
+Expect `True`. Restoration retains the backup and restores the original bytes. File identity and timestamps can change. To deliver an edited copy directly, use `edit --output candidate.json`. This requires an unused destination and excludes `--backup`.
+
+### Choose a selector
+
+| Intent | Options and behavior |
+| --- | --- |
+| Append or replace | `write --mode append` and `--mode replace` require existing files. `--text` adds no implicit newline and honors an existing BOM. Specify `--encoding` for unmarked legacy text. `--bom` applies to UTF-8 or UTF-16 creation and replacement. `--from` and `--base64` supply raw bytes. Filtered exports only create files |
+| Exact text | `edit --old TEXT --new TEXT` requires one literal match. Use `--expect-matches N` for a known count. An empty replacement removes the literal. Overlapping matches fail |
+| Lines and bytes | `--lines 3-5 --text BODY` uses inclusive one-based lines and preserves the last selected line ending. Add `--insert before` or `--insert after` to insert around the range and keep those lines. `--bytes 4:8` is zero-based and excludes the end. Equal bounds insert. Supply `--base64` or raw UTF-8 `--text` for bytes. `--delete` removes selected lines including their terminators or the selected byte range |
+| JSON value | `--path /a/0 --json 45` writes a number. `--text 45` writes a string. Paths must exist and be unambiguous. Whitespace, numeric literals and bytes outside the selected tokens stay intact |
+| Records | Repeated `--where` conditions must all match. For CSV or TSV use `--field` with `--text`. Quoting handles delimiters, quotes and multiline fields. Use `--no-header` for names like `col1`. For JSONL or object arrays use a row-relative `--path`. Select a nested array with `--array`. Use `===` to distinguish numbers from strings. A wrong count or malformed tail stops the edit |
+| Several edits to one file | `--edits -` reads a UTF-8 JSON array from stdin. Inline arrays also work. Every position refers to the original. Combine literal and line edits, or use only bytes or only JSON paths. Use record conditions separately. Limit 64 steps and 4,096 ranges in total. Overlap or a shared start rejects the batch |
+
+These examples only preview. Scripts can send UTF-8 bytes to `--edits -` to avoid shell quoting and encoding changes.
+
+```powershell
+& $sp write scratch.json --mode append --text "`n" --dry-run
+& $sp edit examples/build.log --lines 3 --insert before --text 'review here' --dry-run
+& $sp edit examples/build.log --lines 3-5 --delete --dry-run
+& $sp edit examples/diagnostic.bin --bytes 4:4 --base64 AP8= --dry-run
+& $sp edit examples/traffic.jsonl --where 'request === 20' --path /http/status --json 200 --dry-run
+$steps = '[{"path":"/targets/0/name","text":"local"},{"path":"/targets/1/features","json":"[]"}]'
+$steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
+```
+
+### Guards, receipts and limits
+
+- `--if-version` checks the reviewed file identity, length and modification time. For content checks, keep the `plan` from `--dry-run`. Repeat with the same target, input and backup path, drop the preview flags and add `--if-plan`. Both guards may be combined. A plan checks the destination, original and expected result. It grants no permissions. Resend any stdin input.
+- Previews list up to 8 locations. `changes_omitted` counts omitted locations. Each side has up to 96 characters or 96 raw bytes encoded as Base64. `truncated` marks shortened snippets. A tight response budget may reduce this list. If the receipt still cannot fit, `BUDGET_TOO_SMALL` stops the operation before publication.
+- Check `committed`. An unchanged in-place result reports `changed:false` and `committed:false` and skips the backup. `bytes_written` covers the complete published file. `--expect-bytes` checks the final size. `--max-input-bytes` limits incoming write content or total encoded edit replacements. `edit --max-scan-bytes` caps the original file size.
+- For `VERSION_CONFLICT`, `PLAN_CONFLICT`, `MATCH_COUNT` or `OVERLAP` inspect the current file and selection. After `COMMIT_UNKNOWN` or an interruption, inspect the target and backup. A published backup is retained even if the last step fails.
+- Use trusted local directories. Every update stages the full result beside the destination, including appends. Allow additional space for any backup. Version checks and locking coordinate SpanPaw writers. Other programs can still rename paths between the final check and publication. There is no multi-file transaction, power-loss guarantee or file removal operation. For read-only, multiply linked or special files, use a new output path.
+- Structured JSON edits require the source and result to fit within 32 MiB each. Encoded replacements also have a combined 32 MiB limit. Structured records have an 8 MiB limit. `--edits -` accepts up to 1 MiB. Extracted positions in PDFs, Office files, images and archives cannot address original file bytes.
+- Run `python -B tools/check_edits.py .\spanpaw.exe --stress` to [verify](../tools/check_edits.py) recovery, encodings, block boundaries and binary edits in a temporary directory.
+
+### Documents, images and archives
+
+Read the relevant range first. Use `inspect PATH --edit-hints` or pass `edit_hints:true` to an authorized `io_inspect` to get a content-free preview template. Substitute the intended selector and values. Start with `--dry-run`. Add `--show-changes` only when snippets are safe to share. Review the plan, remove both preview switches and pass the returned `plan` via `--if-plan`. Keep all other selectors and paths identical. The template does not establish access, font support or file protection status.
+
+#### Create and append
+
+```powershell
+& $sp write brief.docx --text "Review`nEarlier conclusion"
+& $sp write summary.pdf --text "Delivery`nStatus 200`fAppendix"
+& $sp write plan.pptx --text "This week`nScope`fReview`nResults"
+'[[ "id","ok","cost" ],[ "001",true,12.5 ]]' | & $sp write tasks.xlsx --sheet Tasks --json -
+```
+
+- `--text` builds a document using the target extension. For a UTF-8 text source or stdin, specify `--as docx`, `xlsx`, `pptx` or `pdf` explicitly, as in `write brief.docx --as docx --from brief.txt`. With no `--as`, `--from` preserves bytes for a whole-file copy or restore. `--mode replace` replaces the entire file, discarding prior layout and metadata.
+- `--mode append` adds DOCX paragraphs, slides, new PDF pages or rows after existing sheet data. Guard an in-place update with a version or a reviewed plan. In PowerShell double quotes, `` `n `` inserts a newline, `` `t `` a tab and `` `f `` a form feed. A form feed separates slides or PDF pages.
+- In XLSX, `--text` splits rows on newlines and cells on tabs. All input cells are literal text. `--json` takes an array of arrays of strings, numbers, booleans or `null`. Quote identifiers and numbers with more than 15 significant digits. CLI `--json -` reads up to 8 MiB of UTF-8 JSON with an optional BOM from stdin. MCP accepts JSON source in the `json` string field, limits inline content to 64 KiB and has no standard streams.
+- Native creation covers DOCX, XLSX, PPTX and PDF. Legacy DOC, XLS, PPT, macro-enabled documents and OpenDocument conversion are unsupported. Renaming the extension does not convert files.
+
+#### Locate and edit
+
+```powershell
+& $sp edit examples/incident.docx --paragraphs 14 --old web --new frontend --output review.docx --dry-run
+& $sp edit examples/incident.pptx --slides 2 --old web --new frontend --output review.pptx --dry-run
+& $sp edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --output review.pdf --dry-run
+'[[200,21]]' | & $sp edit examples/traffic.xlsx --sheet Requests --cells C22:D22 --json - --output review.xlsx --dry-run
+```
+
+| Format | Selection and preservation |
+| --- | --- |
+| Word | `--paragraphs` follows main-story numbering from `read`, including table paragraphs. `--old/--new` can span ordinary formatted runs in a paragraph. Replace a paragraph with `--paragraphs 2 --text ...`, or insert with `--insert before` or `after`. Unrelated parts remain intact. Fields, revisions, equations, headers, footers and text boxes are outside ordinary body editing. |
+| PowerPoint | `--slides` follows presentation order. Replace text within a single paragraph in a shape or table. Existing shapes stay in place. New slides use a text box and appending requires an internal slide layout. |
+| Excel | Defaults to the first visible worksheet. `--cells` accepts a single cell or A1 rectangle. Use `--text` for literal `=1+1`, `--json 200` for a number, `--delete` to clear contents or `--old/--new` for string matches. Matrices must match the rectangle exactly. The cell style stays. Only the upper-left cell of a merged range is writable. Formula cells and protected regions are blocked. |
+| PDF | Limit `--old/--new` to `--pages`. Supports a subset of standard Latin fonts, common Chinese in generated documents and some embedded fonts with a reversible mapping. Scanned text, signatures, encryption, linearization, text inside shared forms and missing glyphs can block edits. Existing pages do not reflow. Check the result in a viewer. New Chinese PDFs rely on reader support for Chinese fonts. |
+
+`--old` requires exactly one match across the selection by default. Set `--expect-matches N` for a known exact count. A document batch supports up to 64 `--edits` against one original. Overlaps, count mismatches or failed steps prevent publication. Word paragraphs, slides and PDF pages start at 1. `text_byte` is a UTF-8 offset within extracted text.
+
+Regular Excel formulas remain intact. Data changes invalidate cached formula results across sheets. When `recalculation_required:true` is present, recalculate and save with a spreadsheet application. Missing caches read as null until then. Updates stop on array or data-table formulas whose results cannot be invalidated safely. Edit at most 4,096 target cells or create/append up to 100,000 cells per operation. Appending rows does not expand named ranges, tables or formula ranges.
+
+#### Still images
+
+```powershell
+'{"size":[320,180],"background":"#f5f4fb"}' | & $sp write tile.png --json -
+'{"crop":[10,10,200,120],"rotate":90,"max_edge":160,"rects":[[0,0,30,16,"#2c416a"]]}' |
+  & $sp edit tile.png --json - --output crop.webp --dry-run
+```
+
+PNG, JPEG, WebP, BMP and still GIF use the top-left of the EXIF-oriented image as the origin. Operations run in order. Crop with `[x,y,width,height]`, rotate clockwise by `90/180/270`, flip `horizontal/vertical`, resize and paint. Choose exact `resize:[width,height]` or proportional downscaling with `max_edge`. `rects` are applied in order using `#RRGGBB` or `#RRGGBBAA`. The default canvas is white.
+
+The output extension determines encoding. JPEG `quality` accepts 1 to 100 and defaults to 90. JPEG is lossy and GIF has a limited palette. No direct conversion of transparent pixels to JPEG or partially transparent pixels to GIF. Animated files and channels above 8 bits are unsupported. Re-encoding drops embedded EXIF, thumbnails and color profiles. Limits are 16,384 pixels per side, 16,777,216 pixels total, 1,024 rectangles and 64 KiB of image instructions.
+
+#### Archives
+
+```powershell
+& $sp inspect examples/incident.zip --member reports/traffic.xlsx --edit-hints
+& $sp edit examples/incident.zip --member reports/traffic.xlsx --cells C22 --json 200 --output checked.zip --dry-run
+& $sp edit examples/traffic.jsonl.gz --where 'request === 20' --path /http/status --json 200 --output checked.jsonl.gz --dry-run
+```
+
+- Specify the exact relative ZIP name with `--member` and forward slashes. `write` creates a ZIP with one entry. `--mode append` adds a new name only. With `--member`, `--mode replace` replaces an existing entry only. `edit` can target text, fields, JSON, Office files or still images one archive level deep. Unsafe paths, duplicates, symlinks and encrypted members are blocked.
+- Rewritten ZIP entries and Office parts keep comment text, compression method, valid ZIP modification times and ordinary permission bits. Legacy names may become UTF-8 and custom extra fields may be lost. Save a separate copy if the original container bytes matter.
+- For `.gz`, text writes and logical edits address the expanded data. `write --from` copies source bytes verbatim by default. To compress the input also give the uncompressed name, as in `write report.txt.gz --member report.txt --from report.txt`. Append rebuilds one gzip stream and does not preserve the old gzip headers. Omit `--member` when targeting outer bytes with `--bytes`.
+- `offset_basis:"member"` indicates member-relative coordinates. An edit accepts the outer version or the most recent read version for this exact member. The backup and the commit receipt's `version` refer to the entire archive. Other entries retain their contents while the archive itself is rebuilt. `--max-scan-bytes` covers the archive and the member's expanded bytes.
+- Each native input, output and expanded member is limited to 32 MiB. Office XML has a 32 MiB per-part and 64 MiB aggregate cap. These tools cannot guarantee erasure. Old content may survive in other parts, shared strings, comments or backups.
+- In a portable kit run `python -B tools/check_document_edits.py $sp`. Install python-docx, openpyxl, python-pptx, pypdf, pypdfium2 and Pillow and add `--independent` to verify parsing, formulas, pixels and unchanged PDF page rendering.
+
 ## MCP setup
 
 **Installed the desktop bundle?** It reads only the folder you selected. For clients that use `mcpServers`, run the following command in the folder containing `spanpaw.exe` and `examples`.
@@ -335,9 +505,11 @@ The default configuration exposes five read-only tools. Choose only folders and 
 
 The portable ZIP includes `.agents/skills/query-local-files` for Codex project discovery and a visible `skills` directory for manual installation. Only use a trusted copy. From the unpacked kit, `python -B tools/check_codex.py .` verifies discovery in a temporary project with isolated settings. It needs Python 3.11+ and a local Codex CLI. It does not send a model turn.
 
+**Test edits in the v0.7.0 portable kit.** Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
+
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
-`--tools inspect,query` restricts both listing and dispatch. When using an explicit list with writes, name `write` and set `--write-root` together. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+`--tools inspect,query` restricts both listing and dispatch. With an explicit list, pair `--write-root` with `write` or `edit`. The `edit` tool also requires `--allow-edit`. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
 ```json
 {"name":"io_query","arguments":{"resource":"traffic.jsonl","where":["/http/status >= 500"],"pointers":true,"count_by":"service","limit":2,"compact":true}}
@@ -345,13 +517,27 @@ Add `--exercise` to call all five read-only tools explicitly through Codex in an
 
 To enable creation, make `examples/out`, add `--write-root out` to the command, regenerate the configuration and restart the server.
 
-MCP requires paths relative to the read root and rejects `-`. When enabled, `io_write` can create only under the permitted subtree. Inline input has a 64 KiB decoded limit. Use `from` for larger file sources. This is an example `tools/call` parameter object.
+MCP requires paths relative to the read root and rejects `-`. With `--write-root` alone, `io_write` can only create under the permitted subtree. Inline input has a 64 KiB decoded limit. Use `from` for larger file sources. This is an example `tools/call` parameter object.
 
 ```json
 {"name":"io_read","arguments":{"resource":"build.log","view":"lines","range":{"first":3,"last":5},"max_bytes":512}}
 ```
 
 Read `structuredContent` when available. The compatibility text block contains the same compact JSON. The budget covers one SpanPaw payload. MCP framing and the duplicate text block consume additional context. For `io_query`, use arguments such as `"where":[{"field":"ms","op":">=","value":200}],"select":["service","ms"]`.
+
+### Allow edits in a specific directory
+
+Without a write root MCP is read-only. `--write-root out` alone allows `io_write` to create files and directories. Adding `--allow-edit` permits append and replace via `io_write` and makes `io_edit` available. The following example assumes `examples/out` exists, limits the tools to inspection and editing, and prints configuration to the terminal.
+
+```powershell
+.\spanpaw.exe mcp --root examples --write-root out --allow-edit --tools inspect,edit --print-config
+```
+
+```json
+{"name":"io_edit","arguments":{"resource":"jobs.csv","where":["job = build-cli"],"field":"status","text":"reviewed","output":"out/reviewed.csv","dry_run":true,"show_changes":true}}
+```
+
+After review, keep `resource`, `output`, the condition and the replacement. Remove `dry_run` and `show_changes` and send the returned `plan` as `if_plan`. A source can be anywhere under the read root. Saved copies, backups and any target modified in place must be under the write root. Each call edits one file. Supply a JSON array directly in `edits` for batches. The inline limit is 64 KiB of edit strings, or the replacement value for a record edit. The MCPB remains read-only.
 
 With permission to create files, use one tool call to save a filtered record. `resource` is relative to the read root.
 
@@ -377,7 +563,8 @@ The first scan still pays for reading the data. Repeating a search can require a
 - `search` → `io_search`　Find a literal string
 - `query` → `io_query`　Filter and count XLSX, CSV, TSV, JSONL and JSON object arrays
 - `diff` → `io_diff`　Compare lines or bytes by position
-- `write` → `io_write`　Create files or directories and copy bytes
+- `write` → `io_write`　Create a file or directory, copy bytes, or append or replace with an edit grant
+- `edit` → `io_edit`　Preview and edit one file in place or save a new copy
 
 For `state=more`, pass `next` back as `cursor`. A `partial` result is incomplete. MCP framing adds to the context used.
 

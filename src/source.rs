@@ -1,6 +1,6 @@
 //! Bounded sequential data, range seeking and source version checks.
 use crate::{
-    contract::Request,
+    contract::{Op, Request},
     encoding::Encoding,
     error::{Fault, Result},
     scope::{self, Scope},
@@ -392,12 +392,19 @@ impl Input {
         }
         Ok(bytes)
     }
+    pub fn decode_line(&self, enc: Encoding, out: &mut Vec<u8>, offset: u64) -> Result<()> {
+        if self.hint.is_none() && enc == Encoding::Utf8 && memchr::memchr(0, out).is_some() {
+            return Err(ambiguous_text());
+        }
+        enc.decode(out, offset)
+    }
     pub fn line(&mut self, out: &mut Vec<u8>) -> Result<bool> {
         let offset = self.pos;
         if !self.raw_line(out)? {
             return Ok(false);
         }
-        self.encoding()?.decode(out, offset)?;
+        let enc = self.encoding()?;
+        self.decode_line(enc, out, offset)?;
         if out.len() > MAX_RECORD {
             return Err(record_limit(offset));
         }
@@ -454,19 +461,14 @@ impl Input {
     }
 
     pub fn format(&mut self, name: &str, req: &Request) -> Result<&'static str> {
-        let kind = self.detect_format(name, req.s("as"), req.args.contains_key("full"))?;
+        let kind = self.detect_format(name, req)?;
         if req.table_options() && !matches!(kind, "csv" | "tsv") {
             return Err(Fault::arg("Delimiter and no_header require CSV or TSV. Use --as csv or --as tsv for other names or stdin."));
         }
         Ok(kind)
     }
-    fn detect_format(
-        &mut self,
-        name: &str,
-        forced: Option<&str>,
-        full: bool,
-    ) -> Result<&'static str> {
-        if let Some(s) = forced {
+    fn detect_format(&mut self, name: &str, req: &Request) -> Result<&'static str> {
+        if let Some(s) = req.s("as") {
             return Ok(match s {
                 "csv" => "csv",
                 "tsv" => "tsv",
@@ -476,6 +478,7 @@ impl Input {
                 _ => "binary",
             });
         }
+        let full = req.args.contains_key("full");
         if self.is_pipe() && !full {
             return Ok(if self.hint.is_some() {
                 "text"
@@ -492,13 +495,32 @@ impl Input {
         let size = self.len;
         let explicit = self.hint.is_some();
         let sample = self.fill()?;
-        if !explicit
-            && enc == Encoding::Utf8
-            && (sample.contains(&0)
-                || std::str::from_utf8(sample)
-                    .is_err_and(|e| e.error_len().is_some() || Some(sample.len() as u64) == size))
-        {
-            return Ok("binary");
+        if !explicit && enc == Encoding::Utf8 {
+            // Only a text record request needs encoding diagnostics. An
+            // XLSX inspected for fields is still a binary package here.
+            let records = req.op == Op::Query
+                || req.s("view") == Some("records")
+                || req.args.contains_key("fields")
+                    && matches!(ext.as_str(), "csv" | "tsv" | "jsonl" | "ndjson" | "json")
+                || req.args.contains_key("where")
+                || req.s("rows").is_some()
+                || req.table_options();
+            if memchr::memchr(0, sample).is_some() {
+                return if records {
+                    Err(ambiguous_text())
+                } else {
+                    Ok("binary")
+                };
+            }
+            if let Err(e) = std::str::from_utf8(sample) {
+                if e.error_len().is_some() || Some(sample.len() as u64) == size {
+                    return if records {
+                        Err(bad_text_at_byte(e.valid_up_to() as u64))
+                    } else {
+                        Ok("binary")
+                    };
+                }
+            }
         }
         Ok(match ext.as_str() {
             "csv" => "csv",
@@ -540,5 +562,15 @@ pub fn text(bytes: &[u8], at: u64) -> Result<&str> {
 }
 
 pub fn invalid_utf8(at: u64) -> Fault {
-    Fault::data(format!("Invalid UTF-8 at item {at}. Use the bytes view."))
+    Fault::data(format!(
+        "Invalid UTF-8 at item {at}. Specify the encoding (e.g. --encoding gbk) or use bytes."
+    ))
+}
+pub fn bad_text_at_byte(at: u64) -> Fault {
+    Fault::data(format!(
+        "Invalid UTF-8 at byte {at}. Specify the encoding (e.g. --encoding gbk) or use bytes."
+    ))
+}
+fn ambiguous_text() -> Fault {
+    Fault::data("NUL in unmarked text. For UTF-16 use --encoding utf-16le or --encoding utf-16be. Otherwise specify the encoding or read bytes.")
 }

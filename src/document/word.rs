@@ -1,6 +1,7 @@
 //! Only the main Word story is read. Relationships, external entities,
 //! macros, field instructions and deleted text are never evaluated.
 use super::math::{is_math, Action, Math};
+pub(crate) use super::symbol::word_char;
 use crate::{
     error::{Fault, Result},
     source::{MAX_DOCUMENT, MAX_RECORD},
@@ -8,7 +9,7 @@ use crate::{
 use quick_xml::{
     events::Event,
     name::{NamespaceResolver, ResolveResult},
-    Reader,
+    Reader, XmlVersion,
 };
 use std::io::Read;
 
@@ -22,7 +23,40 @@ fn is_word(ns: &ResolveResult<'_>) -> bool {
         b"http://purl.oclc.org/ooxml/wordprocessingml/main"))
 }
 
-pub fn scan(data: &[u8], visit: impl FnMut(usize, &str, bool)) -> Result<usize> {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Omissions {
+    pub math: bool,
+    pub symbol: bool,
+}
+
+fn symbol(
+    e: &quick_xml::events::BytesStart<'_>,
+    resolver: &NamespaceResolver,
+) -> Result<Option<char>> {
+    let (mut font, mut code) = (None, None);
+    for attr in e.attributes() {
+        let attr = attr.map_err(|_| bad())?;
+        let (ns, key) = resolver.resolve_attribute(attr.key);
+        if !is_word(&ns) {
+            continue;
+        }
+        let slot = match key.as_ref() {
+            b"font" => &mut font,
+            b"char" => &mut code,
+            _ => continue,
+        };
+        *slot = Some(
+            attr.normalized_value(XmlVersion::Implicit1_0)
+                .map_err(|_| bad())?,
+        );
+    }
+    Ok(match (font, code) {
+        (Some(font), Some(code)) => word_char(&font, &code),
+        _ => None,
+    })
+}
+
+pub fn scan(data: &[u8], visit: impl FnMut(usize, &str, Omissions)) -> Result<usize> {
     let mut zip = crate::archive::open_zip(data)?;
     let main = zip.by_name("word/document.xml").map_err(|_| bad())?;
     if !main.is_file() {
@@ -46,7 +80,7 @@ pub fn scan(data: &[u8], visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
     parse(&xml, visit)
 }
 
-fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> {
+pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -> Result<usize> {
     let mut reader = Reader::from_reader(xml);
     let mut namespaces = NamespaceResolver::default();
     let mut scopes = Vec::new();
@@ -54,12 +88,13 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
     let mut count = 0;
     let mut text = String::new();
     let mut math = Math::default();
-    let mut math_omitted = false;
+    let mut omissions = Omissions::default();
     let (mut depth, mut skip) = (0usize, 0usize);
     // Record the opening depth. The reader checks matched end tags, so
     // closing a run never needs a second namespace lookup.
     let (mut body, mut seen, mut closed) = (false, false, false);
-    let (mut paragraph, mut run, mut inside) = (0usize, 0usize, 0usize);
+    let (mut paragraph, mut inside) = (0usize, 0usize);
+    let mut runs = Vec::new();
     loop {
         let event = reader.read_event().map_err(|_| bad())?;
         match event {
@@ -114,6 +149,8 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
                         | b"cr"
                         | b"noBreakHyphen"
                         | b"softHyphen"
+                        | b"rt"
+                        | b"sym"
                 ) || !is_word(&namespaces.resolve_element(e.name()).0)
                 {
                     continue;
@@ -124,17 +161,25 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
                         seen = true;
                     }
                     b"body" => return Err(bad()),
-                    b"del" | b"moveFrom" | b"txbxContent" => skip = depth,
+                    b"del" | b"moveFrom" | b"txbxContent" | b"rt" => skip = depth,
                     b"p" if body => {
                         if paragraph != 0 {
                             return Err(bad());
                         }
                         paragraph = depth;
                     }
-                    b"r" if paragraph != 0 => run = depth,
+                    b"r" if paragraph != 0 => runs.push(depth),
+                    b"sym" if runs.last() == Some(&(depth - 1)) => {
+                        if let Some(ch) = symbol(&e, &namespaces)? {
+                            text.push(ch);
+                        } else {
+                            omissions.symbol = true;
+                            text.push('\u{fffc}');
+                        }
+                    }
                     b"t" if paragraph != 0 => inside = depth,
                     // w:tabs/w:tab declares a tab stop. Only a run's child emits text.
-                    b"tab" | b"ptab" if run != 0 && depth == run + 1 => text.push('\t'),
+                    b"tab" | b"ptab" if runs.last() == Some(&(depth - 1)) => text.push('\t'),
                     b"br" | b"cr" if paragraph != 0 => text.push('\n'),
                     b"noBreakHyphen" if paragraph != 0 => text.push('\u{2011}'),
                     b"softHyphen" if paragraph != 0 => text.push('\u{ad}'),
@@ -143,7 +188,7 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
             }
             Event::End(_) => {
                 if math.active() {
-                    math_omitted |= math.close(depth, &mut text);
+                    omissions.math |= math.close(depth, &mut text);
                 }
                 if scopes.last() == Some(&depth) {
                     scopes.pop();
@@ -152,8 +197,8 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
                 if skip == depth {
                     skip = 0;
                 }
-                if run == depth {
-                    run = 0;
+                if runs.last() == Some(&depth) {
+                    runs.pop();
                 }
                 if inside == depth {
                     inside = 0;
@@ -162,8 +207,8 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> 
                     if count >= 200_000 {
                         return Err(Fault::limit("DOCX exceeds 200000 paragraphs."));
                     }
-                    visit(count, &text, math_omitted);
-                    math_omitted = false;
+                    visit(count, &text, omissions);
+                    omissions = Omissions::default();
                     count += 1;
                     text.clear();
                     paragraph = 0;

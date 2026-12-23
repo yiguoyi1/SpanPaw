@@ -66,6 +66,13 @@ const EXAMPLES: &str = concat!(
     example!(r#"query examples/gallery.jsonl --where "done === false" --select en --limit 2 --compact --save-next page2.spanpaw"#),
     example!("next page2.spanpaw"),
     example!(r#"write failed.txt --from examples/jobs.csv --where "status = failed" --report-fields job,code"#),
+    "\nPreview document changes without writing\n",
+    example!("edit examples/incident.docx --paragraphs 14 --old web --new frontend --dry-run --show-changes"),
+    example!("edit examples/incident.pptx --slides 2 --old web --new frontend --dry-run"),
+    example!("edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --dry-run"),
+    example!("edit examples/incident.zip --member reports/traffic.xlsx --cells C22 --json 200 --dry-run"),
+    "\nPreview a single table change without writing:\n",
+    example!(r#"edit examples/jobs.csv --where "job = build-cli" --field status --text reviewed --dry-run --show-changes"#),
     "\nPrint a read-only client configuration:\n",
     example!("mcp --root examples --print-config --client codex"),
     "\nUse '-' for stdin or raw output. Filtered copies save every original field. Use --locations for positions only.",
@@ -99,7 +106,10 @@ fn cli() -> Command {
         for field in op.fields(false) {
             let mut arg = Arg::new(field.key).long(field.long).help(field.help);
             // Base64url identifiers can start with a dash. They are one opaque argument.
-            if matches!(field.key, "cursor" | "if_version" | "if_source_version") {
+            if matches!(
+                field.key,
+                "cursor" | "if_version" | "if_source_version" | "if_plan"
+            ) {
                 arg = arg.allow_hyphen_values(true);
             }
             match field.ty {
@@ -140,6 +150,8 @@ fn cli() -> Command {
                     .requires("print_config")
                     .help("Config format for --print-config (default mcpServers JSON)"),
             )
+            .arg(Arg::new("allow_edit").long("allow-edit").action(ArgAction::SetTrue).requires("write_root")
+                .help("Allow guarded changes to existing files under --write-root. Without this, writes only create new paths"))
             .arg(
                 Arg::new("write_root")
                     .long("write-root")
@@ -151,6 +163,16 @@ fn cli() -> Command {
 
 fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
     let mut args = Map::new();
+    if matches!(op, Op::Write | Op::Edit)
+        && opts.get_one::<String>("json").is_some_and(|v| v == "-")
+        && ["from", "edits", "text", "base64"]
+            .iter()
+            .any(|k| opts.try_contains_id(k).unwrap_or(false))
+    {
+        return Err(Fault::arg(
+            "Use one source with --json - and omit from, edits, text and base64.",
+        ));
+    }
     for k in ["resource", "other"] {
         if let Ok(Some(values)) = opts.try_get_many::<String>(k) {
             let mut paths = values.cloned().map(Value::String);
@@ -181,7 +203,11 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
                 let Some(s) = opts.get_one::<String>(f.key) else {
                     continue;
                 };
-                if f.ty == Type::Number {
+                if f.ty == Type::Edits {
+                    transfer::edit::cli_edits(s)?
+                } else if f.key == "json" && s == "-" {
+                    transfer::edit::cli_json()?.into()
+                } else if f.ty == Type::Number {
                     contract::natural(s)?.into()
                 } else {
                     s.clone().into()
@@ -210,6 +236,7 @@ fn dispatch(op: Op, args: Map<String, Value>, scope: &Scope) -> Reply {
         }
         let body = match op {
             Op::Inspect => budget.pack(inspect::inspect(&req, scope, budget)?)?,
+            Op::Edit => budget.pack(transfer::edit::run(&req, scope, budget)?)?,
             Op::Write => {
                 let receipt = transfer::write(&req, scope, budget)?;
                 // Pure raw mode already delivered its data without a JSON receipt.
@@ -257,8 +284,62 @@ fn output(value: Option<Payload>, exit: u8, raw: bool, receipt: bool) -> u8 {
 fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(run())
 }
+// Treat a leading dash in a free-form value like --option=-value, but
+// preserve real flags. Blindly allowing hyphens could turn a missing value
+// before --dry-run into an actual write. The equals form is always literal.
+fn literal_args(app: &Command) -> Vec<std::ffi::OsString> {
+    let mut args = std::env::args_os().peekable();
+    let mut result = Vec::with_capacity(args.len());
+    while let Some(mut key) = args.next() {
+        if key == "--" {
+            result.push(key);
+            result.extend(args);
+            break;
+        }
+        if matches!(
+            key.to_str(),
+            Some(
+                "--contains"
+                    | "--text"
+                    | "--old"
+                    | "--new"
+                    | "--json"
+                    | "--where"
+                    | "--select"
+                    | "--count-by"
+                    | "--report-fields"
+                    | "--path"
+                    | "--sheet"
+                    | "--field"
+                    | "--member"
+                    | "--delimiter"
+                    | "--from"
+                    | "--output"
+                    | "--backup"
+                    | "--save-next"
+            )
+        ) && args.peek().and_then(|s| s.to_str()).is_some_and(|value| {
+            value.starts_with('-')
+                && value.len() > 1
+                && !matches!(value, "--" | "-h" | "-V" | "--help" | "--version")
+                && !value.strip_prefix("--").is_some_and(|tail| {
+                    let name = tail.split('=').next().unwrap_or(tail);
+                    std::iter::once(app)
+                        .chain(app.get_subcommands())
+                        .any(|cmd| cmd.get_arguments().any(|arg| arg.get_long() == Some(name)))
+                })
+        }) {
+            key.push("=");
+            key.push(args.next().expect("peeked value"));
+        }
+        result.push(key);
+    }
+    result
+}
 fn run() -> u8 {
-    let matches = match cli().try_get_matches() {
+    let app = cli();
+    let args = literal_args(&app);
+    let matches = match app.try_get_matches_from(args) {
         Ok(m) => m,
         Err(e)
             if e.exit_code() == 0
@@ -292,12 +373,22 @@ fn run() -> u8 {
         let write_root = m.get_one::<String>("write_root").map(String::as_str);
         let tools = m.get_one::<String>("tools").map(String::as_str);
         let structured_only = m.get_flag("structured_only");
-        let server = Scope::open(&root, true, write_root)
-            .and_then(|scope| mcp::Session::new(scope, tools, structured_only));
+        let allow_edit = m.get_flag("allow_edit");
+        let server = Scope::open(&root, true, write_root).and_then(|mut scope| {
+            scope.allow_edit = allow_edit;
+            mcp::Session::new(scope, tools, structured_only)
+        });
         match server {
             Ok(_) if m.get_flag("print_config") => {
                 let client = m.get_one::<String>("client").map(String::as_str);
-                return match mcp::print_config(&root, write_root, tools, structured_only, client) {
+                return match mcp::print_config(
+                    &root,
+                    write_root,
+                    tools,
+                    structured_only,
+                    allow_edit,
+                    client,
+                ) {
                     Ok(()) => 0,
                     Err(e) => {
                         eprintln!("Cannot print the MCP configuration: {e}");

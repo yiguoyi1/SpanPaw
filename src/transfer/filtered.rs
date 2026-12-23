@@ -32,7 +32,10 @@ pub(super) fn validate(req: &Request) -> Result<()> {
         }
         return Ok(());
     }
-    if req.raw() || matches!(req.s("from"), None | Some("-")) || req.s("mode") == Some("replace") {
+    if req.raw()
+        || matches!(req.s("from"), None | Some("-"))
+        || req.s("mode").is_some_and(|m| m != "create")
+    {
         return Err(Fault::arg(
             "Selected copies require a local file source and a new file destination.",
         ));

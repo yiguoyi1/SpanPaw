@@ -14,10 +14,15 @@ pub(super) enum Ns {
     Sheet,
     Presentation,
     Drawing,
+    Math,
+    Compatibility,
     Package,
     Other,
 }
 fn ns_of(ns: ResolveResult<'_>) -> Ns {
+    if crate::document::math::is_math(&ns) {
+        return Ns::Math;
+    }
     let ResolveResult::Bound(name) = ns else {
         return Ns::Other;
     };
@@ -30,6 +35,7 @@ fn ns_of(ns: ResolveResult<'_>) -> Ns {
         | b"http://purl.oclc.org/ooxml/drawingml/main" => Ns::Drawing,
         b"http://schemas.openxmlformats.org/package/2006/relationships"
         | b"http://purl.oclc.org/ooxml/package/relationships" => Ns::Package,
+        b"http://schemas.openxmlformats.org/markup-compatibility/2006" => Ns::Compatibility,
         _ => Ns::Other,
     }
 }
@@ -37,7 +43,7 @@ fn ns_of(ns: ResolveResult<'_>) -> Ns {
 pub(super) struct Tag<'a> {
     pub ns: Ns,
     pub name: &'a [u8],
-    start: &'a BytesStart<'a>,
+    pub(super) start: &'a BytesStart<'a>,
     resolver: &'a NamespaceResolver,
 }
 impl<'a> Tag<'a> {

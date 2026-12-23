@@ -4,6 +4,7 @@ mod json_filter;
 mod literal;
 mod pointer;
 mod predicate;
+pub(crate) mod unique;
 pub(crate) mod worksheet;
 use crate::{
     checkpoints::Layout,
@@ -172,6 +173,7 @@ pub struct Records {
     scanned: bool,
     matched: bool,
     metadata_only: bool,
+    editing: bool,
     first_only: bool,
     query: bool,
     buf: Vec<u8>,
@@ -303,9 +305,13 @@ impl Records {
             pointers,
             scanned: false,
             matched: false,
-            metadata_only: req.metadata_only(),
+            metadata_only: req.op == crate::contract::Op::Edit || req.metadata_only(),
+            editing: req.op == crate::contract::Op::Edit,
             first_only: req.args.contains_key("first"),
-            query: req.op == crate::contract::Op::Query || req.filtered_write(),
+            query: matches!(
+                req.op,
+                crate::contract::Op::Query | crate::contract::Op::Edit
+            ) || req.filtered_write(),
             buf: Vec::new(),
         })
     }
@@ -354,7 +360,7 @@ impl Records {
         }
         self.scanned |= selected;
         if !self.pointers {
-            match json_filter::decision(&self.buf, selected, &mut self.filters) {
+            match json_filter::decision(&self.buf, selected, &mut self.filters, self.editing) {
                 Some(false) => return Ok(Record::Skip),
                 Some(true) if self.metadata_only && needle.is_none() => {
                     return Ok(Record::Item(Value::Null))
@@ -363,6 +369,9 @@ impl Records {
             }
         }
         let record = json_value(&self.buf, &format!("row {row}"))?;
+        if self.editing {
+            document::check_filters(crate::source::text(&self.buf, 0)?, &self.filters)?;
+        }
         if !selected || needle.is_some_and(|n| !contains_scalar(&record, n)) {
             return Ok(Record::Skip);
         }

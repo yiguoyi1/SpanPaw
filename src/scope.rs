@@ -11,6 +11,7 @@ pub struct Scope {
     root: PathBuf,
     writable: Option<PathBuf>,
     pub mcp: bool,
+    pub allow_edit: bool,
     pub checkpoints: crate::checkpoints::Cache,
     pub extraction: crate::extraction::Cache,
     root_id: [u8; 16],
@@ -283,6 +284,7 @@ impl Scope {
             root,
             writable: None,
             mcp,
+            allow_edit: !mcp,
             checkpoints: Default::default(),
             extraction: crate::extraction::Cache::new(
                 mcp && std::env::var_os("SPANPAW_NO_CACHE").is_none(),
@@ -409,6 +411,7 @@ impl Scope {
             root: self.root.clone(),
             writable: self.writable.clone(),
             mcp: self.mcp,
+            allow_edit: self.allow_edit,
             root_id: self.root_id,
             checkpoints: Default::default(),
             extraction: crate::extraction::Cache::new(false),

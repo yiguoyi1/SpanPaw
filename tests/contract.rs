@@ -496,3 +496,80 @@ fn denies_remote_paths_escapes_and_tiny_write_receipts() {
     assert!(o.stdout.len() <= 8);
     assert!(!r.join("copy").exists());
 }
+
+#[test]
+fn hyphen_literals_work_without_consuming_real_options() {
+    let w = workspace();
+    let d = w.path();
+    fs::write(
+        d.join("test.log"),
+        "--- FAIL: TestA\nexit status -1\n--my-flag\n",
+    )
+    .unwrap();
+    for value in ["--- FAIL", "-1", "--my-flag"] {
+        let row = run(
+            d,
+            &[
+                "search",
+                "test.log",
+                "--contains",
+                value,
+                "--count",
+                "--compact",
+            ],
+        );
+        assert_eq!(row["count"], 1);
+    }
+    assert_eq!(
+        run(d, &["search", "test.log", "--contains=-1", "--count"])["count"],
+        1
+    );
+    run(d, &["write", "minus.txt", "--text", "-5"]);
+    run(
+        d,
+        &[
+            "edit",
+            "minus.txt",
+            "--old",
+            "-5",
+            "--new",
+            "-7",
+            "--output",
+            "minus2.txt",
+        ],
+    );
+    assert_eq!(fs::read(d.join("minus2.txt")).unwrap(), b"-7");
+    run(d, &["write", "literal", "--text=--dry-run"]);
+    assert_eq!(fs::read(d.join("literal")).unwrap(), b"--dry-run");
+    for switch in ["--dry-run", "--receipt", "--max-bytes=10", "--help"] {
+        let out = cmd(d, &["write", "bad", "--text", switch])
+            .output()
+            .unwrap();
+        assert!(!out.status.success() || switch == "--help");
+        assert!(!d.join("bad").exists());
+    }
+    fs::write(d.join("keys.csv"), "-id,score\none,7\n").unwrap();
+    let v = run(
+        d,
+        &[
+            "query",
+            "keys.csv",
+            "--where",
+            "-id = one",
+            "--select",
+            "-id",
+        ],
+    );
+    assert_eq!(v["items"][0]["value"]["-id"], "one");
+    fs::write(d.join("num.json"), r#"{"x":0}"#).unwrap();
+    run(
+        d,
+        &[
+            "edit", "num.json", "--path", "/x", "--json", "-2.5", "--output", "neg.json",
+        ],
+    );
+    assert_eq!(
+        fs::read_to_string(d.join("neg.json")).unwrap().trim(),
+        r#"{"x":-2.5}"#
+    );
+}

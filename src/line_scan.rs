@@ -167,8 +167,14 @@ fn utf8_prefix(bytes: &[u8], limit: u64, validate: bool) -> (usize, u64) {
     }
     // The original UTF-8 reader checks only lines in the requested range.
     if validate {
-        if let Err(bad) = simdutf8::compat::from_utf8(prefix) {
-            let valid = &prefix[..bad.valid_up_to()];
+        // Keep a NUL-bearing line for the decoder. Unmarked UTF-16 often
+        // passes UTF-8 validation, including in parallel and pipe scans.
+        let checked = &prefix[..memchr::memchr(0, prefix).unwrap_or(prefix.len())];
+        let valid = match simdutf8::compat::from_utf8(checked) {
+            Ok(_) => checked,
+            Err(bad) => &checked[..bad.valid_up_to()],
+        };
+        if valid.len() != prefix.len() {
             let len = memrchr(b'\n', valid).map_or(0, |i| i + 1);
             return (len, memchr_iter(b'\n', valid).count() as u64);
         }

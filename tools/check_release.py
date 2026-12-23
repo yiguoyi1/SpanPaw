@@ -59,8 +59,25 @@ def check_example_tables(root):
                 raise ValueError(f"Missing JSON byte comparison in {name}")
 
 
+def development(version):
+    return re.fullmatch(r"(\d+\.\d+\.\d+)-dev\.\d+", version)
+
+
 def check_downloads(root, repository, version):
     base = f"{repository}/releases"
+    # Local development kits keep both front pages on the same published
+    # release. A real release must link every artifact at its own version.
+    if dev := development(version):
+        home = (root / "README.md").read_text("utf8")
+        match = re.search(re.escape(base) + r'/tag/v(\d+\.\d+\.\d+)(?=[")])', home)
+        if not match or tuple(map(int, match[1].split("."))) >= tuple(map(int, dev[1].split("."))):
+            raise ValueError("Expected a published version preceding the development kit")
+        for name in ("README.md", "README.en.md"):
+            page = (root / name).read_text("utf8")
+            if (f"v{version}" not in page or f"{base}/download/v{version}" in page
+                    or f"{base}/tag/v{version}" in page):
+                raise ValueError(f"Missing development note or unpublished link in {name}")
+        version = match[1]
     stem = f"SpanPaw-v{version}"
     kit = f"{stem}-windows-x86_64"
     for name in ("README.md", "README.en.md"):
@@ -368,7 +385,7 @@ def check(portable, temp, rebuilt=None):
                  "examples/workflow-v0.4.1.json", "examples/cli-tasks-v0.4.0.json", "examples/traffic.jsonl",
                  "tools/check_multiformat.py", "tools/check_vision.py", "tools/office_cases.py",
                  "tools/render_evidence.py", "tools/readme_charts.py", "tools/check_handoff.py",
-                 "tools/check_examples.py",
+                 "tools/check_examples.py", "tools/check_edits.py", "tools/check_document_edits.py",
                  "examples/handoff-v0.6.0.json", "examples/multiformat-v0.6.0.json",
                  "examples/edge-cases-v0.6.0.json", "examples/scanned-tickets.pdf", "examples/windows-jobs.csv",
                  "examples/bounded-400-v0.6.0.json", "examples/cli-tasks-v0.6.0.json",
@@ -401,6 +418,22 @@ def check(portable, temp, rebuilt=None):
     full_report = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_full_read.py", exe], cwd=app, timeout=90))
     assert full_report["files"] == 6 and full_report["cli_mcp_pairs"] >= 6
+    edit = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_edits.py", exe, "--temp-dir", temp],
+        cwd=app, timeout=90))
+    assert edit == {
+        "source_bytes": 1048658, "removed_bytes": 4, "inserted_bytes": 2, "row": 2,
+        "stale_retry": "VERSION_CONFLICT",
+        "restored_sha256": "c406c5292d17e1f009edd7828b06f89ee9dd680c933bc3aba08ddf97037390f9",
+    }
+    documents = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_document_edits.py", exe, "--temp-dir", temp],
+        cwd=app, timeout=90))
+    assert documents["unchanged_office_parts"] == 76
+    assert set(documents["preview_bytes"]) == {
+        "review.docx", "review.xlsx", "review.pptx", "review.pdf", "review.jsonl.gz", "review.zip",
+    }
+    assert all(0 < size <= 512 for size in documents["preview_bytes"].values())
     for script, report in [("check_handoff", "handoff"), ("check_examples", "edge-cases")]:
         result = json.loads(subprocess.check_output(
             [sys.executable, "-B", f"tools/{script}.py", exe, "--temp-dir", temp],
@@ -454,14 +487,18 @@ def check(portable, temp, rebuilt=None):
                   for s in [cfg["command"], *cfg["args"]]]
     assert rpc(invocation, temp) == version
     if portable.name.endswith("-windows-x86_64.zip"):
-        meta = json.loads((portable.parent / "server.json").read_bytes())
-        assert meta["version"] == version
-        assert meta["name"] == "io.github.yiguoyi1/spanpaw"
-        assert meta["repository"]["url"] == package["repository"]
         check_downloads(app, package["repository"], version)
-        pkg, = meta["packages"]
-        assert pkg["identifier"] == f"{package['repository']}/releases/download/v{version}/{bundle.name}"
-        assert pkg["fileSha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest()
+        descriptor = portable.parent / "server.json"
+        if development(version):
+            assert not descriptor.exists(), "Local development kits must omit registry links"
+        else:
+            meta = json.loads(descriptor.read_bytes())
+            assert meta["version"] == version
+            assert meta["name"] == "io.github.yiguoyi1/spanpaw"
+            assert meta["repository"]["url"] == package["repository"]
+            pkg, = meta["packages"]
+            assert pkg["identifier"] == f"{package['repository']}/releases/download/v{version}/{bundle.name}"
+            assert pkg["fileSha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest()
     source = portable.with_name(f"SpanPaw-v{version}-source.zip")
     if source.exists():
         check_source(source, version)

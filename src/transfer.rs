@@ -1,21 +1,21 @@
-//! Byte-preserving transfers. Creation is exclusive, with no fallback to overwrite.
+//! Byte-preserving transfers. Creation is exclusive, updates are explicit.
+mod container;
+pub(crate) mod edit;
 mod filtered;
+mod publish;
+pub(crate) mod structured;
 use crate::{
     budget::Budget,
     contract::{Request, Span},
     encoding::Encoding,
     error::{Fault, Result},
     line_scan::{raw_prefix, LineScan},
-    scope::{self, Scope},
+    scope::Scope,
     source::{Input, Scan},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use std::{
-    fs,
-    io::{self, Write},
-    path::Path,
-};
+use std::io::{self, Read, Write};
 
 const PIPE_DEFAULT: u64 = 64 * 1024 * 1024;
 const INLINE_MAX: usize = 64 * 1024;
@@ -61,7 +61,7 @@ enum Source {
     Stream(Box<Input>),
 }
 impl Source {
-    fn new(req: &Request, scope: &Scope) -> Result<Self> {
+    fn new(req: &Request, scope: &Scope, settings: (Encoding, bool)) -> Result<Self> {
         if let Some(path) = req.s("from") {
             if path == "-" && req.s("if_source_version").is_some() {
                 return Err(Fault::arg("Standard input has no version."));
@@ -90,7 +90,18 @@ impl Source {
             return Err(Fault::arg("Ranges and source versions require --from."));
         }
         let data = if let Some(s) = req.s("text") {
-            s.as_bytes().to_vec()
+            let (enc, bom) = settings;
+            let mut data = if bom {
+                enc.encode("\u{feff}")?
+            } else {
+                Vec::new()
+            };
+            if data.is_empty() {
+                data = enc.encode(s)?;
+            } else {
+                data.extend(enc.encode(s)?);
+            }
+            data
         } else {
             STANDARD
                 .decode(req.s("base64").unwrap_or_default())
@@ -137,7 +148,9 @@ impl Source {
             Self::Stream(s) => s,
         };
         if input.is_pipe() {
-            sink.max = req.num("max_input_bytes").unwrap_or(PIPE_DEFAULT);
+            sink.max = sink
+                .max
+                .min(req.num("max_input_bytes").unwrap_or(PIPE_DEFAULT));
         }
         let selection = req.selection()?;
         if let Some(("lines", span)) = selection {
@@ -239,17 +252,6 @@ fn ensure_budget(budget: Budget, receipt: &Value) -> Result<()> {
     }
 }
 
-fn confirm_parent(scope: &Scope, req: &Request, target: &Path, parent: &fs::File) -> Result<()> {
-    let current = scope.resolve(req.resource(), true)?;
-    if current != target
-        || scope::identity(parent)?
-            != scope::identity(&scope.open_dir(target.parent().ok_or_else(Fault::denied)?)?)?
-    {
-        return Err(Fault::denied());
-    }
-    Ok(())
-}
-
 fn raw(
     req: &Request,
     scope: &Scope,
@@ -279,11 +281,13 @@ fn raw(
         if req.s("lines").is_some() {
             // A pipe can reveal its encoding only after reading the BOM.
             // Test every possible label before emitting irreversible bytes.
-            for enc in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
-                if req.encoding.is_none_or(|hint| hint == enc) {
-                    receipt["source"]["encoding"] = enc.name().into();
-                    ensure_budget(budget, &receipt)?;
-                }
+            let candidates = match &req.encoding {
+                Some(hint) => std::slice::from_ref(hint),
+                None => &[Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be][..],
+            };
+            for enc in candidates {
+                receipt["source"]["encoding"] = enc.name().into();
+                ensure_budget(budget, &receipt)?;
             }
         } else {
             ensure_budget(budget, &receipt)?;
@@ -315,24 +319,46 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     if !scope.allows_write() {
         return Err(Fault::denied());
     }
+    if let Some(name) = container::selected(req)? {
+        return container::write(req, scope, budget, name);
+    }
+    if structured::is_picture(req) {
+        return structured::picture(req, scope, budget);
+    }
+    if req.s("text").is_some() && crate::image::change::supported(req.resource()) {
+        return Err(Fault::arg(
+            "Use image JSON to create a canvas or from/base64 for an exact copy.",
+        ));
+    }
+    if let Some(format) = structured::write_format(req)? {
+        return structured::write(req, scope, budget, format);
+    }
     filtered::validate(req)?;
     let directory = match req.s("kind").unwrap_or("file") {
         "file" => false,
         "directory" => true,
         _ => return Err(Fault::arg("Expected kind file or directory.")),
     };
-    let replace = match req.s("mode").unwrap_or("create") {
-        "create" => false,
-        "replace" => true,
-        _ => return Err(Fault::arg("Expected mode create or replace.")),
-    };
+    let mode = req.s("mode").unwrap_or("create");
+    if !matches!(mode, "create" | "replace" | "append") {
+        return Err(Fault::arg("Expected mode create, append or replace."));
+    }
+    let update = mode != "create";
+    if req.args.contains_key("bom") && (req.s("text").is_none() || mode == "append") {
+        return Err(Fault::arg(
+            "Use bom with text when creating or replacing a file.",
+        ));
+    }
+    if update && !scope.allow_edit {
+        return Err(Fault::denied());
+    }
     let count = ["from", "text", "base64"]
         .iter()
         .filter(|k| req.s(k).is_some())
         .count();
     if directory {
         if count != 0
-            || replace
+            || update
             || req.raw()
             || [
                 "bytes",
@@ -353,63 +379,62 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     } else if count != 1 {
         return Err(Fault::arg("Choose exactly one of from, text and base64."));
     }
-    if replace != req.s("if_version").is_some() {
-        return Err(Fault::arg("Use --mode replace together with --if-version."));
+    if req.raw()
+        && (update
+            || ["if_version", "dry_run", "backup", "if_plan"]
+                .iter()
+                .any(|k| req.args.contains_key(*k)))
+    {
+        return Err(Fault::arg("Raw output cannot preview, append or replace."));
     }
-    if replace && (req.raw() || req.s("from") == Some("-")) {
-        return Err(Fault::arg("A stream cannot be used for replacement."));
+    if scope.mcp
+        && !scope.allow_edit
+        && (req.s("if_version").is_some() || req.s("backup").is_some())
+    {
+        return Err(Fault::denied());
     }
     if !req.raw() && req.args.contains_key("receipt") {
         return Err(Fault::arg("--receipt is only for raw stdout."));
     }
-    let mut receipt = json!({"v":1,"op":"write","state":"done","mode":"create","resource":req.resource(),"committed":true});
+    let mut receipt = json!({"v":1,"op":"write","state":"done","mode":mode,"resource":req.resource(),"committed":true});
     if req.raw() {
         if req.s("if_source_version").is_some() || req.num("expect_bytes").is_some() {
             return Err(Fault::arg(
                 "Raw output cannot enforce expected length or source version.",
             ));
         }
-        let source = Source::new(req, scope)?;
+        let source = Source::new(req, scope, text_settings(req, &[])?)?;
         receipt["source"] = source.describe(req);
         return raw(req, scope, budget, source, receipt);
     }
-    let target = scope.resolve(req.resource(), true)?;
-    let parent_path = target.parent().ok_or_else(Fault::denied)?;
-    let parent = scope.open_dir(parent_path)?;
-    if replace {
-        if !target.try_exists()? {
-            return Err(Fault::conflict());
-        }
-        let current = scope.open_file(&target)?;
-        if Some(scope::version(&current)?.as_str()) != req.s("if_version") {
-            return Err(Fault::conflict());
-        }
-        return Err(Fault::unsupported(
-            "This adapter cannot atomically replace by version. Create a new destination.",
-        ));
-    }
-    if target.try_exists()? {
-        return Err(Fault::exists());
-    }
+    let mut dst = publish::Destination::open(req, scope, update)?;
     if directory {
-        receipt["kind"] = "directory".into();
-        ensure_budget(budget, &receipt)?;
-        confirm_parent(scope, req, &target, &parent)?;
-        fs::create_dir(&target)?;
-        return Ok(receipt);
+        return dst.directory(receipt, budget);
     }
-    let mut source = Source::new(req, scope)?;
+    let settings = if update && req.s("text").is_some() {
+        let (file, len) = dst.original()?;
+        let mut prefix = [0u8; 3];
+        let head = &mut prefix[..len.min(3) as usize];
+        file.read_exact(head)?;
+        text_settings(req, head)?
+    } else {
+        text_settings(req, &[])?
+    };
+    if req.s("text").is_some() && (update || req.encoding.is_some() || settings.1) {
+        receipt["encoding"] = settings.0.name().into();
+    }
+    let mut source = Source::new(req, scope, settings)?;
     receipt["source"] = source.describe(req);
     receipt["bytes_written"] = 0.into();
     receipt["version"] = Value::Null;
     ensure_budget(budget, &receipt)?;
-    let mut tmp = tempfile::Builder::new()
-        .prefix(".spanpaw-")
-        .tempfile_in(parent_path)?;
-    let id = scope::identity(tmp.as_file())?;
+    let mut out = dst.result(None)?;
+    if mode == "append" {
+        dst.append_prefix(&mut out, req.s("text").map(|_| settings.0))?;
+    }
     let written = {
         let mut sink = Sink {
-            writer: tmp.as_file_mut(),
+            writer: &mut out,
             written: 0,
             max: req.num("max_input_bytes").unwrap_or(u64::MAX),
         };
@@ -433,36 +458,66 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
         }
         sink.written
     };
-    if req.num("expect_bytes").is_some_and(|n| n != written) {
-        return Err(Fault::data("Input length differs from expect_bytes."));
+    if update {
+        receipt["input_bytes"] = written.into();
     }
-    // Closing the writer first makes the final modification time visible on Windows.
-    let staged = tmp.into_temp_path();
-    let handle = scope.open_file(&staged)?;
-    if scope::identity(&handle)? != id || handle.metadata()?.len() != written {
-        return Err(Fault::conflict());
-    }
-    let version = scope::version(&handle)?;
-    receipt["bytes_written"] = written.into();
     receipt["source"] = source.describe(req);
-    receipt["version"] = version.clone().into();
-    ensure_budget(budget, &receipt)?;
-    source.verify(scope)?;
-    confirm_parent(scope, req, &target, &parent)?;
-    if scope::identity(&scope.open_file(&staged)?)? != id {
-        return Err(Fault::conflict());
+    dst.finish(out, receipt, budget, || source.verify(scope))
+}
+
+fn text_settings(req: &Request, head: &[u8]) -> Result<(Encoding, bool)> {
+    let enc = Encoding::detect(head, req.encoding)?;
+    let marker = req.args.contains_key("bom")
+        || req.s("mode") == Some("replace") && Encoding::marker(head).is_some();
+    if marker && enc.legacy().is_some() {
+        return Err(Fault::arg("A BOM requires UTF-8, UTF-16LE or UTF-16BE."));
     }
-    staged
-        .persist_noclobber(&target)
-        .map_err(|e| Fault::from(e.error))?;
-    if scope
-        .open_file(&target)
-        .and_then(|f| scope::version(&f))
-        .ok()
-        .as_ref()
-        != Some(&version)
-    {
-        return Err(Fault::unknown());
+    Ok((enc, marker))
+}
+
+/// Validate during the copy. In particular, a short trailing code unit in a
+/// UTF-16 log must not be silently combined with the first appended byte.
+fn copy_text(input: &mut impl Read, out: &mut impl Write, enc: Encoding) -> Result<u64> {
+    use encoding_rs::DecoderResult;
+    let codec = match enc {
+        Encoding::Utf8 => encoding_rs::UTF_8,
+        Encoding::Utf16Le => encoding_rs::UTF_16LE,
+        Encoding::Utf16Be => encoding_rs::UTF_16BE,
+        _ => enc.legacy().expect("legacy codec"),
+    };
+    let invalid = || {
+        Fault::data(format!(
+            "Existing bytes are not {} text. Check encoding or append raw bytes.",
+            enc.name()
+        ))
+    };
+    let mut decoder = codec.new_decoder_without_bom_handling();
+    let mut buf = vec![0u8; crate::source::BLOCK];
+    let mut text = vec![0u8; crate::source::BLOCK];
+    let mut total = 0;
+    loop {
+        let n = match input.read(&mut buf) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            r => r?,
+        };
+        let mut chunk = &buf[..n];
+        loop {
+            let (state, consumed, produced) =
+                decoder.decode_to_utf8_without_replacement(chunk, &mut text, n == 0);
+            if memchr::memchr(0, &text[..produced]).is_some() {
+                return Err(invalid());
+            }
+            chunk = &chunk[consumed..];
+            match state {
+                DecoderResult::InputEmpty => break,
+                DecoderResult::OutputFull => continue,
+                DecoderResult::Malformed(..) => return Err(invalid()),
+            }
+        }
+        if n == 0 {
+            return Ok(total);
+        }
+        out.write_all(&buf[..n])?;
+        total += n as u64;
     }
-    Ok(receipt)
 }

@@ -789,3 +789,84 @@ fn jpeg_header_after_large_application_segments_is_still_detected_without_image_
     assert_eq!(info["height"], 11);
     assert!(info.get("data_b64").is_none());
 }
+
+#[test]
+fn word_inserted_symbols_and_ruby_are_main_text_not_phonetics() {
+    let dir = workspace();
+    let d = dir.path();
+    let bytes = word(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:y="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+      <w:p><w:r><w:t>Pore size 5 </w:t></w:r><w:r><w:sym y:font="Symbol" y:char="F06D"/></w:r><w:r><w:t>m</w:t></w:r></w:p>
+      <w:p><w:r><w:sym w:font="Wingdings 2" w:char="F052"/><w:t>同意 </w:t>
+         <w:sym w:font="Wingdings 2" w:char="F0A3"/><w:t>不同意</w:t></w:r></w:p>
+      <w:p><w:r><w:t>请到</w:t><w:ruby><w:rt><w:r><w:t>cháng</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>长</w:t></w:r></w:rubyBase></w:ruby>
+         <w:ruby><w:rt><w:r><w:t>shā</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>沙</w:t></w:r></w:rubyBase></w:ruby><w:t>报到</w:t></w:r></w:p>
+      <w:p><w:r><w:t>请到长沙报到</w:t></w:r></w:p>
+      <w:p><w:r><w:sym w:font="Symbol" w:char="0061"/><w:sym w:font="Symbol" w:char="f0b1"/></w:r></w:p>
+      </w:body></w:document>"#,
+    );
+    fs::write(d.join("sym.docx"), bytes).unwrap();
+    let v = run(d, &["read", "sym.docx"]);
+    for (i, s) in [
+        "Pore size 5 μm",
+        "☑同意 ☐不同意",
+        "请到长沙报到",
+        "请到长沙报到",
+        "α±",
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(v["items"][i]["value"], *s);
+    }
+    for (needle, n) in [
+        ("5 m", 0),
+        ("5 μm", 1),
+        ("长沙", 2),
+        ("cháng", 0),
+        ("☑同意", 1),
+    ] {
+        let count = run(d, &["search", "sym.docx", "--contains", needle, "--count"]);
+        assert_eq!(count["count"], n);
+        assert_eq!(count["exact"], true);
+        let m = call(
+            d,
+            "search",
+            json!({"resource":"sym.docx","contains":needle,"count":true}),
+        );
+        assert_eq!(m["structuredContent"], count);
+    }
+}
+
+#[test]
+fn word_unmapped_symbols_do_not_fabricate_a_match_or_prove_absence() {
+    let dir = workspace();
+    let d = dir.path();
+    let bytes = word(
+        r#"<w:document xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/main"><w:body>
+      <w:p><w:r><w:t>safe</w:t></w:r></w:p>
+      <w:p><w:r><w:t>12</w:t><w:sym w:font="Mystery" w:char="F06D"/><w:t>34</w:t></w:r></w:p>
+      <w:p><w:r><w:sym w:font="Symbol" w:char="F000"/></w:r></w:p>
+      <w:p><w:del><w:r><w:sym w:font="Unknown" w:char="FF00"/></w:r></w:del></w:p>
+      </w:body></w:document>"#,
+    );
+    fs::write(d.join("unknown.docx"), bytes).unwrap();
+    let v = run(d, &["read", "unknown.docx"]);
+    assert_eq!(v["items"][1]["value"], "12\u{fffc}34");
+    assert_eq!(v["items"][1]["symbol_omitted"], true);
+    assert_eq!(v["symbol_omissions"], json!({"total":2,"paragraphs":[2,3]}));
+    let count = decode(
+        &pipe(
+            d,
+            &["search", "unknown.docx", "--contains", "1234", "--count"],
+            b"",
+        ),
+        5,
+    );
+    assert_eq!(count["count"], 0);
+    assert_eq!(count["exact"], false);
+    assert!(run(d, &["read", "unknown.docx", "--paragraphs", "1"])
+        .get("symbol_omissions")
+        .is_none());
+}

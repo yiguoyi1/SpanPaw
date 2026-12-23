@@ -25,6 +25,10 @@
 /failed.txt
 /failed.csv
 /reviewed.txt
+/reviewed.csv
+/scratch.json
+/scratch.bak
+/candidate.json
 /job.csv
 /case.jsonl
 /approved.jsonl

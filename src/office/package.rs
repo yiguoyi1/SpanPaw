@@ -23,6 +23,15 @@ impl<'a> Package<'a> {
             remaining: MAX_DOCUMENT * 2,
         })
     }
+    pub fn has(&self, name: &str) -> bool {
+        self.archive.index_for_name(name).is_some()
+    }
+    pub fn names_lowercase(&self) -> std::collections::HashSet<String> {
+        self.archive
+            .file_names()
+            .map(str::to_ascii_lowercase)
+            .collect()
+    }
     pub fn part(&mut self, name: &str) -> Result<Vec<u8>> {
         self.decode_part(name, false, Ok)
     }
@@ -108,7 +117,8 @@ impl<'a> Package<'a> {
                 };
                 if !matches!(
                     (kind, suffix),
-                    (Kind::Sheets, "worksheet" | "sharedStrings") | (Kind::Slides, "slide")
+                    (Kind::Sheets, "worksheet" | "chartsheet" | "sharedStrings")
+                        | (Kind::Slides, "slide")
                 ) {
                     return Ok(());
                 }
@@ -132,7 +142,16 @@ impl<'a> Package<'a> {
                     if paths.len() >= 10_000 {
                         return Err(Fault::limit("Too many slides or worksheets."));
                     }
-                    if paths.insert(tag.required(b"Id")?, name).is_some() {
+                    if paths
+                        .insert(
+                            tag.required(b"Id")?,
+                            PartLink {
+                                path: name,
+                                chart: suffix == "chartsheet",
+                            },
+                        )
+                        .is_some()
+                    {
                         return Err(bad());
                     }
                 }
@@ -148,12 +167,16 @@ pub(super) enum Kind {
     Sheets,
     Slides,
 }
+pub(super) struct PartLink {
+    pub path: String,
+    pub chart: bool,
+}
 pub(super) struct Links {
-    paths: HashMap<String, String>,
+    paths: HashMap<String, PartLink>,
     pub strings: Option<String>,
 }
 impl Links {
-    pub fn take(&mut self, id: &str) -> Result<String> {
+    pub fn take(&mut self, id: &str) -> Result<PartLink> {
         self.paths.remove(id).ok_or_else(bad)
     }
 }

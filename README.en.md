@@ -4,13 +4,13 @@
 <p align="center"><sub>Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders.</sub></p>
 
 <p align="center">
-  <strong>Give your agent an answer it can verify.</strong><br>
+  <strong>Find the evidence. Preview the change. Keep the original.</strong><br>
   SpanPaw is a local file tool for AI agents.<br>
-  Search, read in full or save exact copies.
+  Search across formats, read in full within a budget and edit a workbook inside a ZIP.
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1">v0.6.1 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SHA256SUMS">SHA-256</a><br>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0">v0.7.0 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SHA256SUMS">SHA-256</a><br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust, CLI and MCP, works offline"><br>
   <a href="README.md">中文</a> · <strong>English</strong><br>
   <a href="#quick-start">Quick start</a> · <a href="#six-tasks-you-can-try">Examples</a> · <a href="#connect-via-mcp">MCP</a> · <a href="#benchmarks">Results</a>
@@ -62,6 +62,113 @@ The snippet shows one item from the response. The kit includes synthetic data an
 The worksheet starts with a header and the log starts with data. Log line 21 is therefore sheet row 22.
 
 </details>
+
+## Review one cell before you change it
+
+**Try it in v0.7.0** · Open PowerShell in the extracted `SpanPaw` folder. First review the proposed change and plan. Save the copy only after checking them.
+
+Mark the `build-cli` job as `reviewed` and keep the original report as evidence. The agent supplies a row condition, a column and a value. The table stays local.
+
+```powershell
+$sp = '.\spanpaw.exe'
+$change = @('edit', 'examples/jobs.csv', '--where', 'job = build-cli',
+            '--field', 'status', '--text', 'reviewed', '--output', 'reviewed.csv')
+$preview = & $sp @change --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
+$preview.changes
+```
+
+| Match | Original bytes | Change | Bytes written by preview |
+| --- | --- | --- | --- |
+| `status` in data row 2 | `[56, 62)` | `failed` → `reviewed` | **0** |
+
+After review, run this line to create a 464-byte `reviewed.csv`. The source stays at 462 bytes. The call stops if the destination exists, the match count differs from one, or the source or proposed result differs from the preview.
+
+```powershell
+& $sp @change --if-plan $preview.plan
+```
+
+| Task | What the agent can use |
+| --- | --- |
+| Change a nested JSON value | `edit examples/settings.json --path /paths/reports~1daily --text archived --dry-run` keeps unrelated numeric literals, indentation and spaces intact |
+| Insert around a line | `--lines 3 --insert before --text TODO` puts a new line before line 3. Use `after` for the other side. No need to echo the anchor line |
+| Apply several text changes | All selectors in `--edits` refer to the original file. Overlap stops the whole batch |
+| Append or replace a file | `write --mode append` or `replace`. In-place changes require a preview's `--if-plan` or a reviewed `--if-version`. Add `--backup` to keep the previous bytes |
+| Limit client access | MCP starts read-only. `--write-root out` grants creation only. Add `--allow-edit` to permit updates there |
+
+**How much of the source changes?** The [reproducible check](tools/check_edits.py) changes `ms` from `1.00` to `45` for numeric ID `2` in a 1,048,658-byte JSON file. A second record uses the string ID `"2"`.
+
+| Check | Python `json.loads` → assign → default `json.dumps` | SpanPaw `--array /jobs --where 'id === 2' --path /ms --json 45` |
+| --- | --- | --- |
+| Data after parsing again | Same | Same |
+| Unselected `ms` literal | `1.0` | `1.00` |
+| Original bytes outside the change | Reserialization also changes whitespace and line endings | Byte-identical, including BOM and CRLF |
+
+**Can the agent undo a change?** A stale retry returned `VERSION_CONFLICT`. Restoring from backup with both versions from the receipt reproduced every original byte. The model never needs the whole file. Local publication still stages the complete result, so allow disk space for it. [Preview, apply and restore](docs/guide.md#guarded-edits)
+
+## Change a cell inside a ZIP and keep the original
+
+Suppose a retest of request 20 succeeded. Make a demo copy with status 200. Point the agent at `Requests!C22` in `reports/traffic.xlsx`. SpanPaw works on that member in memory. No extraction directory is needed.
+
+```powershell
+$patch = @('edit', 'examples/incident.zip', '--member', 'reports/traffic.xlsx',
+           '--sheet', 'Requests', '--cells', 'C22', '--json', '200',
+           '--output', 'review.zip')
+$preview = & $sp @patch --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
+$preview.changes
+```
+
+| Review before committing | Result for this example |
+| --- | --- |
+| Target | The number in `Requests!C22` changes from **503 to 200**. It stays numeric. |
+| Dependent cells | **9 formulas** on `Services` stay intact. The copy drops stale caches and reports `recalculation_required: true`. |
+| Original | Preview creates no output. After commit the source ZIP and the contents of all other members are unchanged. |
+
+After review, run the following commands. Use an unused name for `review.zip`. In an independent test on the same workbook, the total error count across three services fell from 6 to 5 after Excel recalculated the formulas.
+
+```powershell
+& $sp @patch --if-plan $preview.plan
+if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+& $sp read review.zip --member reports/traffic.xlsx --sheet Requests --cells C22
+```
+
+### Use the same preview and commit steps across formats
+
+Run these in the PowerShell session above. Choose `--output` for a separate copy or add `--backup` for an in-place change. Review the target before removing `--dry-run`.
+
+| Task | Try a preview |
+| --- | --- |
+| Update a service name inside a Word table | `& $sp edit examples/incident.docx --paragraphs 14 --old web --new frontend --dry-run` |
+| Edit a table on slide 2 | `& $sp edit examples/incident.pptx --slides 2 --old web --new frontend --dry-run` |
+| Change actual PDF text on page 1 | `& $sp edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --dry-run` |
+| Change only request 20 in a gzip log | `& $sp edit examples/traffic.jsonl.gz --where 'request === 20' --path /http/status --json 200 --dry-run` |
+| Create a sheet while keeping leading zeros | `` & $sp write tasks.xlsx --sheet Tasks --text "ID`tStatus`n001`tDone" --dry-run `` |
+| Find the right selector | `& $sp inspect examples/incident.docx --edit-hints` returns an `io_edit` preview template with the current version. |
+
+Still images support cropping, rotation, resizing and rectangle fills. Send these arguments to `io_edit` to preview a WebP copy with a 480-pixel long edge. This requires a write grant for `out` and `--allow-edit`.
+
+```json
+{"resource":"examples/brand/spanpaw-cover.png","json":"{\"max_edge\":480}","output":"out/preview.webp","dry_run":true}
+```
+
+**Reproduce the checks** with `python -B tools/check_document_edits.py $sp`. The six preview responses here measured **337–491 bytes** without source snippets. Across three Office samples, 76 untouched parts remained byte-identical. Add `--independent` to open results with other libraries and compare rendered pixels on the untouched PDF page.
+
+**Limits**　PDF edits need an editable text layer and supported glyphs. Check page layout after replacement. A spreadsheet application recalculates formulas. Image re-encoding drops the original metadata. Originals, backups and unused strings can retain old content. These operations are unsuitable for secure redaction.
+
+## Does zero matches mean it is absent?
+
+A PDF prints `12` above `34`. Elsewhere it draws `RESULT 12` and `48` in separate runs on the same line. Searching for `1234` should miss and `RESULT 1248` should match. SpanPaw uses text positions and glyph widths to distinguish these cases. Both are regression tests.
+
+| What can go wrong | What you can verify in v0.7.0 |
+| --- | --- |
+| Chinese text in PDFs printed from Edge, fillable forms | `ToUnicode` and `ActualText` recover the phrase “第一份中文文件”. A test form matched on one page both before and after flattening |
+| Mixed Chinese and numeric text in Word PDFs | `共计1248件` matched in all four Word 16 exports. Control lines in SimSun, Microsoft YaHei and DengXian retained the typed spaces in `共计 1248 件` |
+| Word symbols, pronunciation guides and slide equations | `5 μm` keeps its unit, “长沙” stays searchable and `37.5±0.08 mg/L` keeps its value. Unsupported symbols and equations flag the paragraph or slide |
+| Excel decimals, chart sheets and filled formulas | `rate = 0.07` finds a value saved as `7.0000000000000007E-2`. List chart sheets and check how references move as a formula fills across cells |
+| Older text encodings, ZIP names and scanned pages | Open common GBK entry names, get an encoding hint for NULs in unmarked UTF-16, and read adjacent Han characters such as “实验报告编号” together with Windows OCR |
+
+When you see `state: partial` or `exact: false`, check for omitted content or an encoding hint before treating `count: 0` as evidence of absence. [What changed across 15 reports and where the limits are](docs/guide.md#v070-checks)
 
 ## Two valid 53-byte records. Which one did you approve?
 
@@ -227,14 +334,14 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 ## Quick start
 
-**0.6.1 preview** · One Windows x64 executable, about 8.1 MiB with its tokenizer · [MITNC-1.0](LICENSE)
+**0.7.0 preview** · One Windows x64 executable, about 9.35 MiB with its tokenizer · [MITNC-1.0](LICENSE)
 
-> **Upgrading from v0.6.0?** v0.6.1 fixes PDF micro signs and embedded form text, escaped Excel IDs, Word tab stops and native Word equations. Check `math_omissions` for paragraphs that need review in the original document. Restart the MCP server after upgrading.
+> **Upgrading from v0.6** · Replace the binary or reinstall the MCPB and restart the server. Re-read files affected by encoding, form or formula issues. The MCPB stays read-only by default. Editing needs an explicit grant.
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.6.1-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.7.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -401,7 +508,7 @@ The `Requests` sheet has no `error_rate`. The first row of `Services` has it. Bo
 .\spanpaw.exe search examples/traffic.xlsx --sheet Services --contains error_rate --locations --compact
 ```
 
-Read `sheet` to see what was searched. Here `sheets_not_scanned: 1` means one sheet was outside the search. The default is the first visible sheet. For workbook-wide questions, list sheets and search each relevant one. Send requests with `--sheet` to the Excel file separately.
+Read `sheet` to see what was searched. Here `sheets_not_scanned: 1` means one sheet was outside the search. The default is the first visible worksheet. For workbook-wide questions, list sheets and search each relevant one. Send requests with `--sheet` to the Excel file separately.
 
 ### Can you recover line 3 when line 2 is malformed?
 
@@ -474,7 +581,7 @@ For a short text file, a single JSON value, recursive code search or a table joi
 
 ## Benchmarks
 
-The performance and token figures below come from the bundled v0.6.0 measurements. See the [v0.6.1 release notes](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1) for the document fixes and their verification.
+The performance and token figures below come from the bundled v0.6.0 measurements. See the [v0.7.0 release notes](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0) for editing and extraction fixes.
 
 **Read each pair independently. Lower is better.** These charts measure latency, peak working set or output length. Each pair uses the same input and independently checked answers.
 
@@ -592,7 +699,7 @@ For logs and tables a separate position index is available. The index holds posi
 | --- | --- | --- |
 | PDF | `--pages 2-4` for the text layer, `search --locations` for matching pages, `read --ocr` for scans. | An empty text layer may hide an image. Layout and reading order can differ. |
 | Word `.docx` | Select paragraphs in the main story, including table cells. | Headers, footnotes, comments and text boxes are outside this view. |
-| Excel `.xlsx` | `--view sheets` lists sheets. `--cells A22:D22` reads cells. `query` filters, projects and groups. | Defaults to the first visible sheet. Use unique field names in row 1. Formulas use cached values. Dates can appear as serial numbers. |
+| Excel `.xlsx` | `--view sheets` lists sheets. `--cells A22:D22` reads cells. `query` filters, projects and groups. | Defaults to the first visible worksheet. Use unique field names in row 1. Formulas use cached values. Dates can appear as serial numbers. |
 | PowerPoint `.pptx` | `--slides 2-3` reads slide text and tables in presentation order. Search returns slide numbers. | Hidden slides are flagged. No chart or layout reconstruction or speaker notes. |
 | ZIP, JAR, WHL, EPUB | `read` lists entries, `search` matches names and `--member` selects one entry to read or query. | One level of regular stored or deflated entries. EPUB is handled as a container. |
 | `.gz` | Query `.jsonl.gz` or `.csv.gz` and search compressed logs directly. | Member positions refer to expanded bytes. `--full` without a member reads the original archive. |
@@ -796,7 +903,7 @@ MCP marks the last three states with `isError`. For `BUDGET_TOO_SMALL`, select f
 
 The CLI defaults to the current directory. Use `--root` to narrow it. Choose a trusted local folder. Path checks reject escapes and links, but the root is no substitute for OS isolation. File versions use identity, size and modification time, so some changes can go undetected.
 
-Writes are create-only. MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structured input is capped at 32 MiB per PDF, Office file, image, JSON document or archive. Individual Office XML parts allow 32 MiB, with 64 MiB of XML per XLSX/PPTX request. ZIP allows 32,768 entries and 32 MiB per expanded member. A line, record, page, paragraph or cell can carry up to 8 MiB. Use `read --full` for long sources.
+v0.7.0 supports guarded appends, replacements and edits. It can also edit Office and PDF text, XLSX cells, still images, individual ZIP members and gzip content. MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structured input is capped at 32 MiB per PDF, Office file, image, JSON document or archive. Individual Office XML parts allow 32 MiB, with 64 MiB of XML per XLSX/PPTX request. ZIP allows 32,768 entries and 32 MiB per expanded member. A line, record, page, paragraph or cell can carry up to 8 MiB. Use `read --full` for long sources.
 
 <details>
 <summary><strong>Find the latest error with one line of context on each side</strong></summary>
@@ -1130,7 +1237,7 @@ This match has `first: true` and `state=done`. There may be more matches. Use `-
 
 [Codex TOML](https://developers.openai.com/codex/config-reference) uses `mcp_servers`, [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) uses `servers` and [Claude](https://code.claude.com/docs/en/mcp) uses `mcpServers`. Omitting `--client` prints `mcpServers`. We loaded the configuration in an isolated Codex environment and checked the JSON structure of the two other formats. Two Python MCP clients exercised direct discovery and the initialize handshake.
 
-**Expose only what the task needs.** The default server offers five read-only tools. Add `--tools inspect,query` to `mcp` to offer field discovery and queries. With `--tools query`, the measured `tools/list` response fell from **2,492** to **612** tokens. The server rejects calls to unlisted tools.
+**Expose only what the task needs.** The default server offers five read-only tools. Add `--tools inspect,query` to `mcp` to offer field discovery and queries. On the public build with `--tools query`, the measured `tools/list` response fell from **2,492** to **612** tokens. The server rejects calls to unlisted tools.
 
 | CLI command and purpose | MCP tool |
 | --- | --- |
@@ -1150,6 +1257,10 @@ Expect six failures, with three for api, two for worker and one in other. The cl
 **Help agents discover the tools.** The portable ZIP contains the [query-local-files skill](skills/query-local-files/SKILL.md) and a project copy in `.agents/skills/`. Open the trusted folder in Codex, then configure MCP or supply a trusted `spanpaw` CLI.
 
 An isolated Codex CLI 0.177.4 session found the skill and handled explicit calls to all five read-only tools. To repeat this test with Python 3.11+ and Codex CLI installed, run `python -B tools/check_codex.py . --exercise` inside the extracted kit. This checks discovery and execution. It does not measure how often a model chooses SpanPaw.
+
+**Test edits in the v0.7.0 portable kit.** This check also covers Word, Excel, slides, PDF, images and compressed data. Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
+
+For inspection and editing alone, add `--tools inspect,edit` to `--write-root out --allow-edit`. The complete MCP `tools/list` reply measured 1,218 tokens with that selection and 4,080 with all seven tools. This measures discovery only, using `o200k_base`, protocol `2026-07-28` and request ID `1`. It excludes file contents.
 
 <details>
 <summary><strong>Example tool call and the cost of structuredContent</strong></summary>

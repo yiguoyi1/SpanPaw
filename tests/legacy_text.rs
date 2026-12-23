@@ -238,3 +238,158 @@ fn mcp_accepts_gbk_for_a_real_two_byte_fixture() {
         "{v}"
     );
 }
+
+#[test]
+fn stdout_lines_checks_receipt_before_emitting_any_legacy_bytes() {
+    let w = workspace();
+    for (enc, sample) in [
+        ("gbk", "甲乙丙"),
+        ("gb18030", "报告𠀀"),
+        ("windows-1252", "café €"),
+    ] {
+        let line = encoded(&format!("{sample}\n"), enc);
+        let input = [line.clone(), line.clone()].concat();
+        fs::write(w.path().join("in.txt"), &input).unwrap();
+        for src in ["in.txt", "-"] {
+            let args = [
+                "write",
+                "-",
+                "--from",
+                src,
+                "--lines",
+                "1",
+                "--encoding",
+                enc,
+                "--receipt",
+            ];
+            let bytes = if src == "-" { &input[..] } else { &[] };
+            for (key, cap) in [("--max-bytes", "120"), ("--max-tokens", "30")] {
+                let out = pipe(w.path(), &[&args[..], &[key, cap]].concat(), bytes);
+                assert_eq!(out.status.code(), Some(2));
+                assert!(out.stdout.is_empty(), "{enc} {src} {key}: {:?}", out.stdout);
+            }
+            let ok = pipe(w.path(), &args, bytes);
+            assert!(ok.status.success());
+            assert_eq!(ok.stdout, line);
+            let receipt: Value = serde_json::from_slice(&ok.stderr).unwrap();
+            assert_eq!(receipt["bytes_written"], line.len());
+            assert_eq!(receipt["source"]["encoding"], enc);
+        }
+    }
+}
+
+#[test]
+fn search_rejects_ambiguous_nul_streams_instead_of_proving_absence() {
+    let w = workspace();
+    let d = w.path();
+    for enc in ["utf-16le", "utf-16be"] {
+        let plain = "INFO start\r\nERROR disk full\r\n";
+        let wide = plain
+            .encode_utf16()
+            .flat_map(|c| {
+                if enc == "utf-16le" {
+                    c.to_le_bytes()
+                } else {
+                    c.to_be_bytes()
+                }
+            })
+            .collect::<Vec<_>>();
+        fs::write(d.join("log.txt"), &wide).unwrap();
+        assert_eq!(run(d, &["inspect", "log.txt"])["format"], "binary");
+        for opts in [
+            &["--count"][..],
+            &["--as", "text"],
+            &["--reverse"],
+            &["--context", "1", "--first"],
+            &["--view", "lines"],
+        ] {
+            let mut base = vec!["search", "log.txt", "--contains", "ERROR"];
+            base.extend_from_slice(opts);
+            let v = decode(&pipe(d, &base, b""), 3);
+            assert_eq!(v["error"]["code"], "INVALID_DATA");
+            assert!(
+                v["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--encoding utf-16le"),
+                "{v}"
+            );
+            assert_ne!(v["exact"], true);
+            base.extend(["--encoding", enc]);
+            let ok = run(d, &base);
+            assert!(
+                ok["count"] == 1 || !ok["items"].as_array().unwrap().is_empty(),
+                "{ok}"
+            );
+        }
+        let p = pipe(d, &["search", "-", "--contains", "ERROR", "--count"], &wide);
+        assert_ne!(decode(&p, 3)["exact"], true);
+    }
+    // A fast miss must still route the unmarked line to the checked decoder.
+    let late = [b"ok\n".repeat(30_000), b"E\0R\0R\0O\0R\0\n".to_vec()].concat();
+    fs::write(d.join("log.txt"), late).unwrap();
+    let args = ["search", "log.txt", "--contains", "ERROR", "--count"];
+    assert_ne!(decode(&pipe(d, &args, b""), 3)["exact"], true);
+    assert_eq!(
+        run(d, &[&args[..], &["--encoding", "utf-8"]].concat())["count"],
+        0
+    );
+}
+
+#[test]
+fn gbk_table_errors_distinguish_text_encoding_from_csv_syntax() {
+    let w = workspace();
+    let d = w.path();
+    for (file, fmt, sep) in [("jobs.csv", "csv", ","), ("jobs.tsv", "tsv", "\t")] {
+        for sample in [
+            "编号,状态\r\n001,已完成\r\n002,未完成\r\n",
+            "编号,状态\r\n002,\"未完成\"\r\n",
+            "\"编号\",状态\r\n002,未完成\r\n",
+        ] {
+            let data = encoded(&sample.replace(',', sep), "gbk");
+            fs::write(d.join(file), &data).unwrap();
+            for opts in [&[][..], &["--as", fmt]] {
+                let mut args = vec!["query", file, "--where", "状态 = 未完成"];
+                args.extend_from_slice(opts);
+                let err = decode(&pipe(d, &args, b""), 3);
+                let msg = err["error"]["message"].as_str().unwrap();
+                assert!(
+                    msg.contains("UTF-8") && msg.contains("--encoding gbk"),
+                    "{err}"
+                );
+                args.extend(["--encoding", "gbk"]);
+                assert_eq!(run(d, &args)["items"][0]["value"]["编号"], "002");
+            }
+        }
+    }
+    let bad = decode(
+        &pipe(
+            d,
+            &["query", "-", "--as", "csv"],
+            &encoded("id,value\n1,\"第一行\n第二行\"\n", "gbk"),
+        ),
+        3,
+    );
+    assert!(
+        bad["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--encoding gbk"),
+        "{bad}"
+    );
+    let syntax = decode(
+        &pipe(
+            d,
+            &["query", "-", "--as", "csv"],
+            b"id,name\n1,\"unclosed\n",
+        ),
+        3,
+    );
+    assert!(
+        syntax["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Malformed delimited"),
+        "{syntax}"
+    );
+}

@@ -256,6 +256,46 @@ async def verify(exe: Path, root: Path) -> None:
             await copy_multiline_record(session, root, enc)
             await compact_fragments(session, root, enc)
     await structured(exe, root, env)
+    await guarded_edit(exe, root, env)
+
+
+async def guarded_edit(exe: Path, root: Path, env: dict) -> None:
+    server = StdioServerParameters(command=str(exe), env=env, args=[
+        "mcp", "--root", str(root), "--write-root", "out", "--allow-edit",
+        "--tools", "inspect,edit,write"])
+    async with stdio_client(server) as streams:
+        async with ClientSession(*streams) as session:
+            await session.initialize()
+            tools = (await session.list_tools()).tools
+            assert {t.name for t in tools} == {"io_inspect", "io_edit", "io_write"}
+
+            async def call(name, args, error=False):
+                reply = await session.call_tool(name, args)
+                assert reply.isError == error, reply
+                assert json.loads(reply.content[0].text) == reply.structuredContent
+                return reply.structuredContent
+
+            target = "out/review.txt"
+            backup = "out/original.txt"
+            create = await call("io_write", {"resource": target, "text": "one\r\ntwo"})
+            edit = {"resource": target, "backup": backup,
+                    "edits": [{"old": "one", "new": "一"}, {"lines": "2", "text": "two!"}]}
+            draft = await call("io_edit", dict(edit, dry_run=True))
+            assert not draft["committed"] and draft["change_count"] == 2
+            assert "before" not in draft["changes"][0] and not (root / backup).exists()
+            done = await call("io_edit", dict(edit, if_plan=draft["plan"]))
+            assert done["committed"] and (root / target).read_bytes() == "一\r\ntwo!".encode()
+            update = {"resource": target, "mode": "append", "text": "!"}
+            stale = await call("io_write", dict(update, if_version=create["version"]), error=True)
+            assert stale["error"]["code"] == "VERSION_CONFLICT"
+            add = await call("io_write", dict(update, if_version=done["version"]))
+            assert (root / target).read_bytes() == "一\r\ntwo!!".encode()
+            restore = {"resource": target, "mode": "replace", "from": done["backup"],
+                       "if_version": add["version"], "if_source_version": done["backup_version"]}
+            restored = await call("io_write", restore)
+            assert restored["committed"]
+            assert (root / target).read_bytes() == (root / backup).read_bytes() == b"one\r\ntwo"
+            print("Verified two edits, append, stale refusal and byte-identical restore")
 
 
 if __name__ == "__main__":

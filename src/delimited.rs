@@ -110,7 +110,11 @@ impl Delimited {
         self.fields.clear();
         if memchr(b'"', &self.line).is_none() {
             let body = source::strip_eol(&self.line);
-            let data = std::str::from_utf8(body).map_err(|_| invalid(start))?;
+            let data = std::str::from_utf8(body).map_err(|e| {
+                source::bad_text_at_byte(
+                    input.position() - self.line.len() as u64 + e.valid_up_to() as u64,
+                )
+            })?;
             let mut pos = 0;
             for end in memchr_iter(sep, body) {
                 end_field(&mut self.fields, pos, end)?;
@@ -152,7 +156,9 @@ fn read_quoted(
     let mut cell = 0;
     let mut quoted = false;
     loop {
-        let text = std::str::from_utf8(line).map_err(|_| invalid(start))?;
+        let text = std::str::from_utf8(line).map_err(|e| {
+            source::bad_text_at_byte(input.position() - line.len() as u64 + e.valid_up_to() as u64)
+        })?;
         let end = source::strip_eol(line).len();
         let body = &line[..end];
         while at < end {

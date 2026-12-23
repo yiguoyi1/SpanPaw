@@ -80,11 +80,19 @@ pub fn directory(scope: &Scope, p: &Path, cap: Option<u64>) -> Result<(Vec<Entry
 }
 
 pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
+    let hints = req.args.contains_key("edit_hints");
+    if hints && !scope.allow_edit {
+        return Err(Fault::denied());
+    }
     let name = req.resource();
+    if hints && name == "-" {
+        return Err(Fault::arg("Edit hints require a local file."));
+    }
     let mut out = json!({"v":1,"op":"inspect","state":"done","resource":name,"version":null,"size_bytes":null});
     let resource = Resource::resolve(scope, name)?;
     if let Some(path) = resource.directory() {
-        if req.s("member").is_some()
+        if hints
+            || req.s("member").is_some()
             || req.table_options()
             || req.s("as").is_some()
             || req.encoding.is_some()
@@ -122,6 +130,9 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     let capacity = if small { 4096 } else { crate::source::BLOCK };
     let mut input =
         resource.buffered(Scan::new(req.num("max_scan_bytes")), req.encoding, capacity)?;
+    if hints && req.member().is_some() {
+        out["archive_version"] = json!(input.version);
+    }
     crate::archive::select(req, &mut input)?;
     req.describe_member(&mut out);
     let name = req.logical_name();
@@ -209,6 +220,33 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     };
     out["version"] = json!(input.version);
     out["size_bytes"] = json!(input.len);
+    if hints {
+        out["edit_hint"] = edit_hint(req, &out);
+    }
     input.verify(scope)?;
     Ok(out)
+}
+
+// A template, not a claim that a protected file, font or range is editable.
+// The caller chooses the target and values. Never supply a commit token.
+fn edit_hint(req: &Request, info: &Value) -> Value {
+    let (mut example,note)=match info["format"].as_str().unwrap_or("") {
+        "docx"=>(json!({"paragraphs":"1","text":"<text>"}),"One body paragraph. For a literal use old/new. Tables count by paragraph."),
+        "pptx"=>(json!({"slides":"1","old":"<source>","new":"<text>"}),"Literal slide text. Check the rendered layout."),
+        "pdf"=>(json!({"pages":"1","old":"<source>","new":"<text>"}),"Text layer only. Keep it short and verify the rendered page. Not for redaction."),
+        "xlsx"=>(json!({"cells":"A1","text":"<text>"}),"First visible sheet unless sheet is set. Use json for a scalar or matrix, delete to clear."),
+        "png"|"jpeg"|"gif"|"bmp"|"webp"=>(json!({"json":r#"{"crop":[0,0,1,1]}"#}),"Oriented pixels [x,y,w,h]. Still images only. Re-encoding drops metadata."),
+        "zip"=>return json!({"next":"List entries, then inspect the same resource with member and edit_hints."}),
+        "gzip"=>return json!({"next":"Inspect the uncompressed data with member and edit_hints.","member":info["member"]}),
+        "binary"=>return json!({"next":"Check exact byte offsets with read. Use bytes plus base64 only for an intentional raw edit."}),
+        "json"=>(json!({"path":"/<key>","json":"42"}),"Replace an existing JSON Pointer. Send the value as JSON source."),
+        _=>(json!({"old":"<source>","new":"<text>"}),"Exact match, unique by default. Also accepts a one-based lines range.")
+    };
+    example["resource"] = req.resource().into();
+    if let Some(member) = req.member() {
+        example["member"] = member.into();
+    }
+    example["dry_run"] = true.into();
+    example["if_version"] = info["version"].clone();
+    json!({"preview":example,"note":note,"apply":"Review, remove dry_run and add if_plan from the preview. Keep output or backup identical."})
 }

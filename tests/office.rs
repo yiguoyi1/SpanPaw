@@ -900,3 +900,186 @@ fn worksheet_first_preserves_projection_formulas_and_no_match_across_cli_and_mcp
     assert_eq!(replies[2], none);
     assert_eq!(replies[3], replies[0]);
 }
+
+#[test]
+fn slides_read_math_and_only_one_alternate_content_branch() {
+    let w = workspace();
+    let d = w.path();
+    let wrapped = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main"
+        xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><mc:Choice Requires="a14">
+        <a:p><a:r><a:t>Result = </a:t></a:r><a14:m><m:oMath><m:r><m:t>37.5±0.08</m:t></m:r></m:oMath></a14:m>
+        <a:r><a:t> mg/L</a:t></a:r></a:p>
+        <a:p><a14:m><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></a14:m></a:p>
+        </mc:Choice><mc:Fallback><a:p><a:r><a:t>fallback-image</a:t></a:r></a:p></mc:Fallback></mc:AlternateContent>"#;
+    presentation(d, "slides/slide7.xml", wrapped);
+    let r = run(d, &["read", "report.pptx"]);
+    assert_eq!(r["items"][0]["value"], "Result = 37.5±0.08 mg/L\n(1)/(2)");
+    assert_eq!(r["items"][0]["hidden"], true);
+    let v = run(
+        d,
+        &["search", "report.pptx", "--contains", "37.5", "--count"],
+    );
+    assert_eq!(v["count"], 1);
+    assert_eq!(v["exact"], true);
+}
+
+#[test]
+fn slides_unsupported_math_is_located_even_on_search_miss() {
+    let w = workspace();
+    let d = w.path();
+    presentation(
+        d,
+        "slides/slide7.xml",
+        r#"<a:p xmlns:eq="http://purl.oclc.org/ooxml/officeDocument/math"><a:r><a:t>12</a:t></a:r>
+        <eq:oMath><eq:rad><eq:r><eq:t>25</eq:t></eq:r></eq:rad></eq:oMath><a:r><a:t>34</a:t></a:r></a:p>"#,
+    );
+    let r = run(d, &["read", "report.pptx"]);
+    assert_eq!(r["items"][0]["value"], "12\u{fffc}34");
+    assert_eq!(r["items"][0]["math_omitted"], true);
+    let info = json!({"total":1,"slides":[1]});
+    assert_eq!(r["math_omissions"], info);
+    let v = decode(
+        &pipe(
+            d,
+            &["search", "report.pptx", "--contains", "1234", "--count"],
+            b"",
+        ),
+        5,
+    );
+    assert_eq!(v["count"], 0);
+    assert_eq!(v["exact"], false);
+    assert_eq!(v["math_omissions"], info);
+    let miss = run(d, &["search", "report.pptx", "--contains", "missing"]);
+    assert_eq!(miss["math_omissions"], info);
+    assert!(run(d, &["read", "report.pptx", "--slides", "2"])
+        .get("math_omissions")
+        .is_none());
+}
+
+#[test]
+fn worksheet_decimal_round_trips_do_not_change_json_or_integer_precision() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row><c t="str"><v>rate</v></c><c t="str"><v>raw</v></c><c t="str"><v>big</v></c></row>
+        <row><c><v>0.05</v></c><c t="str"><v>0.07000000000000001</v></c><c><v>9007199254740993</v></c></row>
+        <row><c><v>0.07000000000000001</v></c></row>
+        <row><c><v>7.0000000000000007E-2</v></c></row>
+        <row><c><f>11/10</f><v>1.1000000000000001</v></c></row>
+        <row><c><v>0.28999999999999998</v></c></row>"#,
+    );
+    let v = run(d, &["read", "data.XLSX"]);
+    let rows = v["items"].as_array().unwrap();
+    assert_eq!(rows[1]["value"]["B"], "0.07000000000000001");
+    assert_eq!(rows[1]["value"]["C"], 9007199254740993u64);
+    assert_eq!(rows[2]["value"]["A"].to_string(), "0.07");
+    assert_eq!(rows[3]["value"]["A"].to_string(), "0.07");
+    assert_eq!(rows[4]["value"]["A"].to_string(), "1.1");
+    assert_eq!(rows[5]["value"]["A"].to_string(), "0.29");
+    for (expr, n) in [
+        ("rate = 0.07", 2),
+        ("rate <= 0.07", 3),
+        ("rate > 0.07", 2),
+        ("rate = 1.1", 1),
+    ] {
+        let c = run(d, &["query", "data.XLSX", "--where", expr, "--count"]);
+        assert_eq!(c["count"], n, "{expr} {c}");
+    }
+    assert_eq!(
+        run(d, &["search", "data.XLSX", "--contains", "0.07", "--count"])["count"],
+        3
+    );
+    let j = decode(
+        &pipe(
+            d,
+            &[
+                "query",
+                "-",
+                "--as",
+                "jsonl",
+                "--where",
+                "rate = 0.07",
+                "--count",
+            ],
+            b"{\"rate\":0.07000000000000001}\n",
+        ),
+        0,
+    );
+    assert_eq!(j["count"], 0);
+}
+
+#[test]
+fn chart_sheets_are_listed_but_default_data_uses_first_visible_worksheet() {
+    let w = workspace();
+    let d = w.path();
+    let book = format!(
+        r#"<workbook xmlns="{S}" xmlns:r="{R}"><sheets>
+      <sheet name="Chart1" r:id="chart" sheetId="4"/><sheet name="Data" r:id="data" sheetId="5"/></sheets></workbook>"#
+    );
+    let links = format!(
+        r#"<Relationships xmlns="{PKG}"><Relationship Type="{R}/chartsheet" Id="chart" Target="chartsheets/view.xml"/>
+      <Relationship Type="{R}/worksheet" Id="data" Target="worksheets/sheet1.xml"/></Relationships>"#
+    );
+    let data = format!(
+        r#"<worksheet xmlns="{S}"><sheetData><row><c t="str"><v>sales</v></c></row><row><c><v>10</v></c></row><row><c><v>20</v></c></row></sheetData></worksheet>"#
+    );
+    let chart = format!(r#"<chartsheet xmlns="{S}"/>"#);
+    parts(
+        &d.join("sales.xlsx"),
+        &[
+            ("xl/workbook.xml", &book),
+            ("xl/_rels/workbook.xml.rels", &links),
+            ("xl/worksheets/sheet1.xml", &data),
+            ("xl/chartsheets/view.xml", &chart),
+        ],
+    );
+    let list = run(d, &["read", "sales.xlsx", "--view", "sheets"]);
+    assert_eq!(list["sheet_count"], 2);
+    assert_eq!(list["items"][0]["kind"], "chartsheet");
+    assert_eq!(list["items"][0]["value"], "Chart1");
+    let v = run(d, &["read", "sales.xlsx"]);
+    assert_eq!(v["sheet"], "Data");
+    assert_eq!(v["items"][1]["value"]["A"], 10);
+    assert_eq!(
+        run(d, &["query", "sales.xlsx", "--sheet", "Data", "--count"])["count"],
+        2
+    );
+    assert_eq!(
+        run(d, &["inspect", "sales.xlsx", "--fields"])["fields"]["sales"],
+        json!(["number"])
+    );
+    rejected(
+        d,
+        &["read", "sales.xlsx", "--sheet", "Chart1"],
+        "UNSUPPORTED",
+    );
+}
+
+#[test]
+fn shared_excel_formulas_follow_ranges_even_outside_a_cell_slice() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="2"><c r="B2"><f>A2*2</f><v>10</v></c></row>
+    <row r="3"><c r="B3"><f t="shared" ref="B3:B5" si="0">A3*2</f><v>12</v></c></row>
+    <row r="4"><c r="B4"><f t="shared" si="0"/><v>14</v></c></row>
+    <row r="5"><c r="B5"><f t="shared" si="0"/><v>16</v></c></row>
+    <row r="6"><c r="B6"><f t="shared" si="1" ref="B6:C7">SUM($A6:B$7,'A1''s sheet'!B6,$A$1,LOG10(A6),Table1[A1],"A6",A:B,6:7)</f><v>1</v></c></row>
+    <row r="7"><c r="C7"><f t="shared" si="1"/><v>2</v></c></row>"#,
+    );
+    let doc = run(d, &["read", "data.XLSX"]);
+    for i in 0..4 {
+        assert_eq!(doc["items"][i]["formulas"]["B"], format!("A{}*2", i + 2));
+    }
+    let one = run(d, &["read", "data.XLSX", "--cells", "B5"]);
+    assert_eq!(one["items"][0]["formulas"]["B"], "A5*2");
+    let xy = run(d, &["read", "data.XLSX", "--cells", "C7"]);
+    assert_eq!(
+        xy["items"][0]["formulas"]["C"],
+        r#"SUM($A7:C$7,'A1''s sheet'!C7,$A$1,LOG10(B7),Table1[A1],"A6",B:C,7:8)"#
+    );
+    assert_eq!(xy["items"][0]["value"]["C"], 2);
+}

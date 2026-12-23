@@ -1,5 +1,6 @@
 //! Sparse cells, in source order. The maximum address XFD1048576 never
 //! allocates a dense matrix. Formula results are the stored values only.
+mod formula;
 use super::{bad, walk, Node, Ns};
 use crate::{
     error::{Fault, Result},
@@ -39,7 +40,7 @@ pub(super) fn column(mut n: u16) -> String {
     }
     std::str::from_utf8(&buf[i..]).unwrap().to_owned()
 }
-fn address(text: &str) -> Option<(u16, u64)> {
+pub(super) fn address(text: &str) -> Option<(u16, u64)> {
     let mut col = 0u16;
     let mut i = 0;
     for b in text.bytes().take_while(u8::is_ascii_alphabetic) {
@@ -228,9 +229,27 @@ impl Type {
                 let id = trimmed.parse::<usize>().map_err(|_| bad())?;
                 Value::String(shared.get(id).ok_or_else(bad)?.clone())
             }
-            Self::Number => Value::Number(Number::from_str(trimmed).map_err(|_| bad())?),
+            Self::Number => Value::Number(worksheet_number(trimmed)?),
         })
     }
+}
+/// Excel writers often serialize a binary64 fractional value with 17
+/// significant digits. Canonicalize that representation only at the XLSX
+/// boundary. Keep literal integer IDs (including those above 2^53) exact.
+fn worksheet_number(s: &str) -> Result<Number> {
+    if !s.as_bytes().iter().any(|b| matches!(b, b'.' | b'e' | b'E')) {
+        return Number::from_str(s).map_err(|_| bad());
+    }
+    let value = s.parse::<f64>().map_err(|_| bad())?;
+    // Never silently turn an underflowing, nonzero input into zero.
+    if value == 0.0
+        && s.bytes()
+            .take_while(|b| !matches!(b, b'e' | b'E'))
+            .any(|b| matches!(b, b'1'..=b'9'))
+    {
+        return Err(bad());
+    }
+    Number::from_f64(value).ok_or_else(bad)
 }
 pub(super) fn rows(xml: &[u8], shared: &[String], rect: Rect) -> Result<Vec<Row>> {
     let mut rows = Vec::new();
@@ -262,6 +281,13 @@ pub(super) fn visit(
     let mut raw = String::new();
     let mut start = 0;
     let mut formula: Option<String> = None;
+    let mut formulas = formula::Shared::default();
+    let mut group = None;
+    let mut selected = false;
+    // A follower may refer to a master above or left of a small slice.
+    // Retain only its expression, never unselected values or strings.
+    let outside =
+        (rect.first > 1 || rect.left > 1) && memchr::memmem::find(xml, b"shared").is_some();
     let mut has_value = false;
     let (mut bytes, mut count) = (0usize, 0usize);
     super::super::xml::walk_until(xml, Ns::Sheet, b"worksheet", |depth, node| {
@@ -291,7 +317,7 @@ pub(super) fn visit(
                         return Ok(true);
                     }
                     row.number = next;
-                    if next < rect.first {
+                    if next < rect.first && !outside {
                         skip = depth;
                         return Ok(false);
                     }
@@ -307,11 +333,14 @@ pub(super) fn visit(
                         return Err(bad());
                     }
                     col = next;
-                    if col < rect.left || col > rect.right {
+                    selected = row.number >= rect.first && (rect.left..=rect.right).contains(&col);
+                    if !selected && (!outside || col > rect.right) {
                         skip = depth;
                         return Ok(false);
                     }
-                    typ = Type::parse(t.attr(b"t")?.as_deref().unwrap_or("n"))?;
+                    if selected {
+                        typ = Type::parse(t.attr(b"t")?.as_deref().unwrap_or("n"))?;
+                    }
                     in_cell = true;
                     raw.clear();
                     has_value = false;
@@ -321,10 +350,25 @@ pub(super) fn visit(
                     if formula.is_some() {
                         return Err(bad());
                     }
+                    if t.attr(b"t")?.as_deref() == Some("shared") {
+                        let range = t
+                            .attr(b"ref")?
+                            .map(|s| Rect::parse(Some(&s)).map_err(|_| bad()))
+                            .transpose()?;
+                        if !selected
+                            && !range.is_some_and(|r| r.last >= rect.first && r.right >= rect.left)
+                        {
+                            return Ok(false);
+                        }
+                        let index = t.required(b"si")?.parse::<u32>().map_err(|_| bad())?;
+                        group = Some((index, range));
+                    } else if !selected {
+                        return Ok(false);
+                    }
                     calc = depth;
                     formula = Some(String::new());
                 }
-                (5, b"v") if in_cell => {
+                (5, b"v") if in_cell && selected => {
                     if has_value {
                         return Err(bad());
                     }
@@ -332,7 +376,7 @@ pub(super) fn visit(
                     start = raw.len();
                     has_value = true;
                 }
-                (5, b"is") if in_cell && typ == Type::Inline => has_value = true,
+                (5, b"is") if in_cell && selected && typ == Type::Inline => has_value = true,
                 (_, b"t") if in_cell && typ == Type::Inline && has_value => {
                     value = depth;
                     start = raw.len();
@@ -353,11 +397,20 @@ pub(super) fn visit(
                 }
                 if depth == calc {
                     calc = 0;
+                    if let Some((index, range)) = group.take() {
+                        formulas.resolve(
+                            index,
+                            range,
+                            col,
+                            row.number,
+                            formula.as_mut().ok_or_else(bad)?,
+                        )?;
+                    }
                 }
                 match depth {
                     4 if in_cell => {
                         in_cell = false;
-                        if !has_value && formula.is_none() {
+                        if !selected || !has_value && formula.is_none() {
                             return Ok(false);
                         }
                         let value = if has_value && !(formula.is_some() && raw.is_empty()) {

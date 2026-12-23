@@ -61,7 +61,7 @@ pub(crate) fn token<'de, T: Deserialize<'de>>(s: &'de str) -> Result<(T, usize)>
     Ok((value, stream.byte_offset()))
 }
 
-fn child<'a>(s: &'a str, key: &str) -> Result<Option<&'a str>> {
+fn child<'a>(s: &'a str, key: &str, unique: bool) -> Result<Option<&'a str>> {
     let object = match s.as_bytes()[0] {
         b'{' => true,
         b'[' => false,
@@ -85,6 +85,13 @@ fn child<'a>(s: &'a str, key: &str) -> Result<Option<&'a str>> {
         };
         let (_, len) = token::<IgnoredAny>(value)?;
         if matched {
+            if unique && selected.is_some() {
+                return Err(Fault::new(
+                    "AMBIGUOUS_PATH",
+                    "A JSON Pointer key occurs more than once.",
+                    4,
+                ));
+            }
             selected = Some(&value[..len]);
             // Objects can have duplicate keys. As in Value::pointer, the last wins.
             if !object {
@@ -93,6 +100,44 @@ fn child<'a>(s: &'a str, key: &str) -> Result<Option<&'a str>> {
         }
         index += 1;
         remaining = &value[len..];
+    }
+    Ok(selected)
+}
+
+/// Unescaped ordinary fields use the streaming filter's duplicate check.
+/// Escaped keys, pointer predicates and other fallbacks come here. A missing
+/// property may exclude a row, but ambiguity must never hide a second hit.
+pub(super) fn check_filters(row: &str, filters: &[super::Condition]) -> Result<()> {
+    let row = row.trim_matches([' ', '\n', '\t', '\r']);
+    for test in filters {
+        let field = &test.field;
+        if !field.pointer {
+            child(row, &field.name, true)?;
+        } else if let Some(path) = field.name.strip_prefix('/') {
+            let mut value = row;
+            for key in path.split('/') {
+                let name = key.replace("~1", "/").replace("~0", "~");
+                let Some(next) = child(value, &name, true)? else {
+                    break;
+                };
+                value = next;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The caller validates the entire JSON document once before locating nodes.
+pub(crate) fn select_text<'a>(text: &'a str, path: &str, unique: bool) -> Result<&'a str> {
+    validate_pointer(path)?;
+    let mut selected = text.trim_matches([' ', '\n', '\r', '\t']);
+    if let Some(keys) = path.strip_prefix('/') {
+        for key in keys.split('/') {
+            let name = key.replace("~1", "/").replace("~0", "~");
+            selected = child(selected, &name, unique)?.ok_or_else(|| {
+                Fault::new("NOT_FOUND", "JSON Pointer does not select a value.", 3)
+            })?;
+        }
     }
     Ok(selected)
 }
@@ -129,7 +174,7 @@ impl Document {
             hint: input.text_format_hint(),
         })
     }
-    fn select(&self, path: &str) -> Result<Node<'_>> {
+    fn select(&self, path: &str, unique: bool) -> Result<Node<'_>> {
         validate_pointer(path)?;
         let bytes = self.wide.as_deref().unwrap_or(&self.raw[self.bom..]);
         // IgnoredAny skips checks such as surrogate pairing and depth.
@@ -142,15 +187,7 @@ impl Document {
             source::text(bytes, 0)?
         };
         serde_json::from_str::<IgnoredAny>(text).map_err(|err| syntax_error(err, self.hint))?;
-        let mut selected = text.trim_matches([' ', '\n', '\r', '\t']);
-        if let Some(keys) = path.strip_prefix('/') {
-            for key in keys.split('/') {
-                let name = key.replace("~1", "/").replace("~0", "~");
-                selected = child(selected, &name)?.ok_or_else(|| {
-                    Fault::new("NOT_FOUND", "JSON Pointer does not select a value.", 3)
-                })?;
-            }
-        }
+        let selected = select_text(text, path, unique)?;
         // Each selected value is a subslice of text. Convert the prefix once,
         // then advance through array elements without recounting previous text.
         let prefix = selected.as_ptr() as usize - text.as_ptr() as usize;
@@ -161,12 +198,15 @@ impl Document {
         })
     }
     pub fn raw_node(&self, path: &str) -> Result<(usize, &[u8])> {
-        let node = self.select(path)?;
+        let node = self.select(path, false)?;
         let end = node.start + byte_len(self.enc, node.text);
         Ok((node.start, &self.raw[node.start..end]))
     }
     pub fn rows<'a>(&'a self, input: &mut Input, req: &Request) -> Result<Rows<'a>> {
-        let node = self.select(req.s("array").unwrap_or_default())?;
+        let node = self.select(
+            req.s("array").unwrap_or_default(),
+            req.op == crate::contract::Op::Edit,
+        )?;
         if !node.text.starts_with('[') {
             return Err(Fault::data(
                 "Expected an array of objects. Use --array /path to select one.",
@@ -186,7 +226,7 @@ impl Document {
 
 pub fn located_node(input: &mut Input, path: &str) -> Result<Value> {
     let doc = Document::read(input)?;
-    let node = doc.select(path)?;
+    let node = doc.select(path, false)?;
     let end = node.start + byte_len(doc.enc, node.text);
     let mut item = json!({"at":{"path":path,"start":node.start,"end":end}});
     item["value"] = json_value(node.text.as_bytes(), "node")?;
@@ -226,7 +266,7 @@ impl<'a> Rows<'a> {
             let skipped = self.remaining.len() - tail.len();
             let start = self.byte + byte_len(self.enc, &self.remaining[..skipped]);
             let decision = if self.eligible && self.row >= span.start && !self.records.pointers {
-                json_filter::array_decision(tail, &mut self.records.filters)
+                json_filter::array_decision(tail, &mut self.records.filters, self.records.editing)
             } else {
                 None
             };
@@ -257,6 +297,9 @@ impl<'a> Rows<'a> {
                 Some(Value::Null)
             } else {
                 let value = json_value(text.as_bytes(), "array element")?;
+                if self.records.editing {
+                    check_filters(text, &self.records.filters)?;
+                }
                 self.records.apply(value)?
             };
             if let Some(value) = matched {

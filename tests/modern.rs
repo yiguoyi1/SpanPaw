@@ -572,6 +572,7 @@ fn tool_discovery_keeps_query_semantics_while_bounding_setup_overhead() {
     for (args, limit) in [
         (vec![], 2500),
         (vec!["--write-root", "out"], 3200),
+        (vec!["--write-root", "out", "--allow-edit"], 4096),
         (vec!["--tools", "query"], 680),
     ] {
         let frames = with_options(r, &args, std::slice::from_ref(&listing));

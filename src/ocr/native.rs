@@ -1,5 +1,6 @@
 //! In-process Windows OCR and PDF rendering, using only memory streams.
 use super::{Text, PDF_EDGE};
+use crate::encoding::han;
 use crate::error::{Fault, Result};
 use windows::{
     core::{Result as WinResult, HSTRING},
@@ -71,6 +72,43 @@ fn render(doc: &PdfDocument, index: usize) -> WinResult<SoftwareBitmap> {
         .GetSoftwareBitmapConvertedAsync(BitmapPixelFormat::Bgra8, BitmapAlphaMode::Premultiplied)?
         .join()
 }
+// OcrLine.Text inserts spaces even between adjacent single-character Han
+// words. Only remove that synthetic separator, preserving English, numbers,
+// real column gaps and any punctuation supplied by the recognizer.
+fn line_text(line: &windows::Media::Ocr::OcrLine) -> WinResult<String> {
+    let raw = line.Text()?.to_string_lossy();
+    if !raw.contains(' ') || !raw.chars().any(han) {
+        return Ok(raw);
+    }
+    let words = line.Words()?;
+    let mut rest = raw.as_str();
+    let mut joined = String::with_capacity(raw.len());
+    let mut last: Option<windows::Foundation::Rect> = None;
+    for i in 0..words.Size()? {
+        let word = words.GetAt(i)?;
+        let s = word.Text()?.to_string_lossy();
+        let rect = word.BoundingRect()?;
+        if let Some(prev) = last {
+            let Some(next) = rest.strip_prefix(' ') else {
+                return Ok(raw);
+            };
+            rest = next;
+            let em = rect.Height.max(prev.Height).max(rect.Width.min(prev.Width));
+            let nearby = rect.X - (prev.X + prev.Width) < em * 0.65;
+            if !(nearby && joined.ends_with(han) && s.starts_with(han)) {
+                joined.push(' ');
+            }
+        }
+        let Some(next) = rest.strip_prefix(&s) else {
+            return Ok(raw);
+        };
+        rest = next;
+        joined.push_str(&s);
+        last = Some(rect);
+    }
+    Ok(if rest.is_empty() { joined } else { raw })
+}
+
 fn text(engine: &OcrEngine, bitmap: &SoftwareBitmap) -> WinResult<String> {
     let result = engine.RecognizeAsync(bitmap)?.join()?;
     let lines = result.Lines()?;
@@ -79,7 +117,7 @@ fn text(engine: &OcrEngine, bitmap: &SoftwareBitmap) -> WinResult<String> {
         if i > 0 {
             output.push('\n');
         }
-        output.push_str(&lines.GetAt(i)?.Text()?.to_string_lossy());
+        output.push_str(&line_text(&lines.GetAt(i)?)?);
     }
     Ok(output)
 }

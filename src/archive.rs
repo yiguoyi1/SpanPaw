@@ -1,6 +1,7 @@
 //! One level of local ZIP/gzip access. Names are data, never OS paths.
 //! Read the checked outer file, bound the expansion and expose the selected
 //! bytes to the same parsers as a regular file. Nothing is extracted to disk.
+mod names;
 use crate::{
     budget::{Budget, Payload},
     contract::{Op, Request},
@@ -9,6 +10,7 @@ use crate::{
     source::{Input, MAX_DOCUMENT},
 };
 use flate2::read::MultiGzDecoder;
+pub(crate) use names::Names;
 use serde_json::{json, Value};
 use std::{
     io::{Cursor, Read},
@@ -109,10 +111,22 @@ pub(crate) fn open_zip(data: &[u8]) -> Result<ZipArchive<Cursor<&[u8]>>> {
     }
     Ok(package)
 }
-fn supported(file: &zip::read::ZipFile<'_, Cursor<&[u8]>>) -> bool {
+/// Carry over the same public metadata for rewritten ZIP members and OPC
+/// parts as for raw-copied entries. A new CRC and sizes come from the writer.
+pub(crate) fn replacement_options(
+    file: &zip::read::ZipFile<'_, Cursor<&[u8]>>,
+) -> zip::write::FullFileOptions<'static> {
+    let options = file.options().into_full_options();
+    if file.comment().is_empty() {
+        options
+    } else {
+        options.with_file_comment(file.comment())
+    }
+}
+fn supported(file: &zip::read::ZipFile<'_, Cursor<&[u8]>>, safe: bool) -> bool {
     file.is_file()
         && !file.encrypted()
-        && safe_name(file.name())
+        && safe
         && matches!(
             file.compression(),
             CompressionMethod::Deflated | CompressionMethod::Stored
@@ -139,6 +153,11 @@ pub fn select(req: &Request, input: &mut Input) -> Result<()> {
         return Ok(());
     };
     let data = load(input, req)?;
+    let bytes = extract(req, &data, name)?;
+    input.select_member(name, bytes);
+    Ok(())
+}
+pub(crate) fn extract(req: &Request, data: &[u8], name: &str) -> Result<Vec<u8>> {
     let cap = req
         .num("max_scan_bytes")
         .unwrap_or(u64::MAX)
@@ -148,13 +167,14 @@ pub fn select(req: &Request, input: &mut Input) -> Result<()> {
         if name != expected {
             return Err(missing());
         }
-        decode(MultiGzDecoder::new(data.as_slice()), cap)?
+        decode(MultiGzDecoder::new(data), cap)?
     } else {
-        let mut package = open_zip(&data)?;
-        let index = package.index_for_name(name).ok_or_else(missing)?;
+        let mut package = open_zip(data)?;
+        let names = Names::new(&mut package, None, Some(name))?;
+        let index = names.index(&package, name)?;
         let size = {
             let file = package.by_index_raw(index).map_err(|_| bad())?;
-            if !supported(&file) {
+            if !supported(&file, safe_name(name)) {
                 return Err(Fault::unsupported(
                     "Use a regular, unencrypted stored or deflated ZIP entry.",
                 ));
@@ -174,8 +194,7 @@ pub fn select(req: &Request, input: &mut Input) -> Result<()> {
         }
         bytes
     };
-    input.select_member(name, bytes);
-    Ok(())
+    Ok(bytes)
 }
 
 pub fn listing(req: &Request, requested: Option<&str>) -> bool {
@@ -185,8 +204,7 @@ pub fn listing(req: &Request, requested: Option<&str>) -> bool {
             || (requested.is_none() && req.s("as").is_none() && zip_name(req.resource())))
 }
 pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload> {
-    if req.encoding.is_some()
-        || req.table_options()
+    if req.table_options()
         || req.args.contains_key("reverse")
         || req.args.contains_key("offsets")
         || req.s("as").is_some()
@@ -201,7 +219,11 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
     let mut package = open_zip(&data)?;
     let mut page = Page::new(req, budget, "entries", input.version.as_deref(), None)?;
     let n = package.len();
+    let names = Names::new(&mut package, req.encoding, None)?;
     page.annotate(json!({"format":"zip","entries":n}));
+    if names.inferred {
+        page.annotate(json!({"name_encoding_inferred":true}));
+    }
     if page
         .resume
         .is_some_and(|p| p.index >= n as u64 || p.offset != 0 || p.other != 0)
@@ -213,7 +235,7 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
         while idx < n {
             let i = idx;
             idx += 1;
-            let name = package.name_for_index(i).ok_or_else(bad)?;
+            let name = names.name(i, package.name_for_index(i).ok_or_else(bad)?);
             if req.s("contains").is_some_and(|s| !name.contains(s)) {
                 continue;
             }
@@ -226,6 +248,10 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
             }
             let mut entry = json!({"at":{"entry":idx},"name":name});
             if !req.metadata_only() {
+                let readable_name = safe_name(name);
+                if let Some(enc) = names.encoding(i) {
+                    entry["name_encoding"] = enc.into();
+                }
                 let f = package.by_index_raw(i).map_err(|_| bad())?;
                 entry["kind"] = if f.is_dir() {
                     "directory"
@@ -237,14 +263,19 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
                 .into();
                 entry["size_bytes"] = f.size().into();
                 entry["compressed_bytes"] = f.compressed_size().into();
-                entry["readable"] = (supported(&f) && f.size() <= MAX_DOCUMENT as u64).into();
+                entry["readable"] =
+                    (supported(&f, readable_name) && f.size() <= MAX_DOCUMENT as u64).into();
             }
             return Ok(Some((pos, entry)));
         }
         Ok(None)
     };
     if req.args.contains_key("count") {
-        page.count(|| next().map(|v| v.is_some()))
+        let mut total = 0;
+        while next()?.is_some() {
+            total += 1;
+        }
+        page.count_result(total, !names.inferred)
     } else {
         page.collect(next)
     }

@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import platform
+import re
 import stat
 import subprocess
 import sys
@@ -139,7 +140,7 @@ def build(exe, output, source=False):
                  "docs/tool-comparison.md", "docs/tool-comparison.zh-CN.md",
                  "tools/check_multiformat.py", "tools/office_cases.py", "tools/check_vision.py",
                  "tools/render_evidence.py", "tools/readme_charts.py", "tools/check_handoff.py",
-                 "tools/check_examples.py",
+                 "tools/check_examples.py", "tools/check_edits.py", "tools/check_document_edits.py",
                  "tools/check_codex.py", "tools/check_agent_workflows.py", "tools/check_workflow.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py",
                  "tools/check_full_read.py", "tools/compare_documents.py", "tools/MeasureNative.cs",
@@ -167,7 +168,7 @@ def build(exe, output, source=False):
     digest = archive(bundle, {"manifest.json": encoded(manifest), entry: cli[binary], **files}, entry)
     # Generate a candidate descriptor only for the designated distribution.
     # Rebuilding any bundle changes its hash. Publish only after checking the URL.
-    if target == "windows-x86_64":
+    if target == "windows-x86_64" and not re.fullmatch(r"\d+\.\d+\.\d+-dev\.\d+", VERSION):
         meta = json.loads((ROOT / "packaging/registry.json").read_bytes())
         meta["version"] = VERSION
         meta["packages"] = [{

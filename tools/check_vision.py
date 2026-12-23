@@ -72,7 +72,9 @@ def exercise(root, args):
         text = "".join(item["value"].split())
         assert str(number) in text and "503" in text, text[:180]
         if args.cjk_font:
-            assert "服务报告" in text and "故障记录" in text, text[:180]
+            for phrase in ("服务报告","故障记录"):
+                raw = item["value"] if args.ocr == "windows" else text
+                assert phrase in raw, raw[:180]
 
     def verify_engine(reply):
         assert reply["ocr"] and reply["text_only"] and reply["engine"] == args.ocr

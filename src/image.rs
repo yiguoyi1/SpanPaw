@@ -1,5 +1,6 @@
 //! Header inspection has no image payload. Only an explicit image view
 //! delivers the original image bytes, including any embedded metadata.
+pub(crate) mod change;
 mod preview;
 pub(crate) use preview::decode;
 

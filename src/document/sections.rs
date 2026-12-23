@@ -11,11 +11,19 @@ use crate::{
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc};
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Details {
+    pub hidden: bool,
+    pub math_omitted: bool,
+    pub form_omitted: bool,
+    pub form_fields: usize,
+}
+
 pub(crate) trait Sections {
     const KIND: &'static str;
     fn len(&self) -> usize;
-    /// Extracted text and hidden flag. Neither implies a byte range.
-    fn text_at(&mut self, index: usize) -> Result<(String, bool)>;
+    /// Extracted text and coverage flags. Neither implies a byte range.
+    fn text_at(&mut self, index: usize) -> Result<(String, Details)>;
 }
 
 #[derive(Default)]
@@ -23,7 +31,7 @@ struct Stored {
     kind: &'static str,
     count: usize,
     size: usize,
-    texts: HashMap<usize, (Arc<str>, bool)>,
+    texts: HashMap<usize, (Arc<str>, Details)>,
 }
 
 impl crate::extraction::Retained for Stored {
@@ -71,6 +79,9 @@ pub(crate) fn read<S: Sections>(
             let needle = req.s("contains");
             let counting = req.args.contains_key("count");
             let mut blanks = 0u64;
+            let mut math = super::Omitted::default();
+            let mut forms = super::Omitted::default();
+            let mut matched = false;
             let mut next = || -> Result<Option<(Pos, Value)>> {
                 while index < end {
                     let i = index as usize;
@@ -80,15 +91,15 @@ pub(crate) fn read<S: Sections>(
                     };
                     index += 1;
                     let extracted;
-                    let (text, hidden) = if let Some((text, hidden)) =
+                    let (text, details) = if let Some((text, details)) =
                         saved.as_deref().and_then(|s| s.texts.get(&i))
                     {
-                        (text.as_ref(), *hidden)
+                        (text.as_ref(), *details)
                     } else {
                         if doc.is_none() {
                             doc = Some(load()?);
                         }
-                        let (text, hidden) = doc.as_mut().unwrap().text_at(i)?;
+                        let (text, details) = doc.as_mut().unwrap().text_at(i)?;
                         if text.len() > MAX_RECORD {
                             return Err(Fault::limit("Page or slide text exceeds 8 MiB."));
                         }
@@ -102,16 +113,23 @@ pub(crate) fn read<S: Sections>(
                             let cost = text.len() + 128;
                             if s.size + cost <= MAX_PARSED {
                                 s.size += cost;
-                                s.texts.insert(i, (Arc::from(text), hidden));
+                                s.texts.insert(i, (Arc::from(text), details));
                             }
                         }
-                        (text, hidden)
+                        (text, details)
                     };
+                    if details.form_omitted {
+                        forms.push(index);
+                    }
+                    if details.math_omitted {
+                        math.push(index);
+                    }
                     let blank = text.trim().is_empty();
                     blanks += u64::from(blank);
                     if needle.is_some_and(|s| !text.contains(s)) {
                         continue;
                     }
+                    matched = true;
                     if counting {
                         return Ok(Some((pos, Value::Null)));
                     }
@@ -120,7 +138,16 @@ pub(crate) fn read<S: Sections>(
                         if blank {
                             item["no_text"] = true.into();
                         }
-                        if hidden {
+                        if details.math_omitted {
+                            item["math_omitted"] = true.into();
+                        }
+                        if details.form_omitted {
+                            item["form_omitted"] = true.into();
+                        }
+                        if details.form_fields > 0 {
+                            item["form_fields"] = details.form_fields.into();
+                        }
+                        if details.hidden {
                             item["hidden"] = true.into();
                         }
                         item["value"] = text.into();
@@ -140,20 +167,18 @@ pub(crate) fn read<S: Sections>(
                     hits += 1;
                 }
                 page.annotate(json!({(coverage):blanks}));
-                return page.count_result(hits, true);
+                math.annotate(&mut page, "math_omissions", "slides");
+                forms.annotate(&mut page, "form_omissions", "pages");
+                return page.count_result(hits, math.total == 0 && forms.total == 0);
             }
+            let result = page.gather(next)?;
             // A search across blank pages must not imply an OCR result.
-            let Some(first) = next()? else {
-                if needle.is_some() {
-                    page.annotate(json!({(coverage):blanks}));
-                }
-                return page.collect(|| Ok(None::<(Pos, Value)>));
-            };
-            let mut pending = Some(first);
-            page.collect(|| match pending.take() {
-                Some(v) => Ok(Some(v)),
-                None => next(),
-            })
+            if needle.is_some() && !matched {
+                page.annotate(json!({(coverage):blanks}));
+            }
+            math.annotate(&mut page, "math_omissions", "slides");
+            forms.annotate(&mut page, "form_omissions", "pages");
+            page.finish(result)
         })
     }))
     .map_err(|_| Fault::data("Cannot decode PDF or slide text."))?

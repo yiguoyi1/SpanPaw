@@ -1,6 +1,12 @@
 //! Decode textual views after locating boundaries in the original byte stream.
 use crate::error::{Fault, Result};
 
+/// Shared character ranges for layout-aware PDF text and Windows OCR.
+pub(crate) fn han(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
+        | '\u{20000}'..='\u{2fa1f}' | '\u{30000}'..='\u{3347f}')
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
     Utf8,
@@ -72,6 +78,38 @@ impl Encoding {
             Self::Gb18030 => Some(encoding_rs::GB18030),
             Self::Windows1252 => Some(encoding_rs::WINDOWS_1252),
             _ => None,
+        }
+    }
+    /// Encode only the replacement fragment. BOMs belong to the document.
+    pub(crate) fn encode(self, text: &str) -> Result<Vec<u8>> {
+        match self {
+            Self::Utf8 => Ok(text.as_bytes().to_vec()),
+            Self::Utf16Be | Self::Utf16Le => Ok(text
+                .encode_utf16()
+                .flat_map(|u| {
+                    if self == Self::Utf16Le {
+                        u.to_le_bytes()
+                    } else {
+                        u.to_be_bytes()
+                    }
+                })
+                .collect()),
+            _ => {
+                let codec = self.legacy().expect("legacy encoding");
+                let (bytes, _, lossy) = codec.encode(text);
+                if lossy
+                    || codec
+                        .decode_without_bom_handling_and_without_replacement(&bytes)
+                        .as_deref()
+                        != Some(text)
+                {
+                    return Err(Fault::data(format!(
+                        "Replacement cannot round-trip as {}.",
+                        self.name()
+                    )));
+                }
+                Ok(bytes.into_owned())
+            }
         }
     }
     /// Length in the original encoding. Legacy values were verified for a

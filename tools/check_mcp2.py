@@ -128,6 +128,39 @@ async def structured(program, root):
         print(f"MCP {client.protocol_version} verified one-copy results and disjoint record export")
 
 
+async def edits(program, root):
+    args = ["mcp", "--root", str(root), "--write-root", "out", "--allow-edit",
+            "--tools", "inspect,edit", "--structured-only"]
+    env = {k: os.environ[k] for k in ("TEMP", "TMP", "TMPDIR") if k in os.environ}
+    server = StdioServerParameters(command=str(program), args=args, env=env)
+    async with Client(server, read_timeout_seconds=15) as client:
+        listing = await client.list_tools()
+        assert {t.name for t in listing.tools} == {"io_inspect", "io_edit"}
+
+        async def edit(options, error=False):
+            reply = await client.call_tool("io_edit", options)
+            assert reply.is_error == error and not reply.content, reply
+            return reply.structured_content
+
+        original = (root / "jobs.csv").read_bytes()
+        opts = {"resource": "jobs.csv", "where": ["job = build-cli"],
+                "field": "status", "text": "reviewed"}
+        denied = await edit(dict(opts, dry_run=True), error=True)
+        assert denied["error"]["code"] == "ACCESS_DENIED"
+        args = dict(opts, output="out/reviewed.csv")
+        draft = await edit(dict(args, dry_run=True, show_changes=True))
+        hit, = draft["changes"]
+        assert (hit["row"], hit["start"], hit["end"], hit["before"]) == (2, 56, 62, "failed")
+        assert not (root / args["output"]).exists()
+        bad = await edit(dict(args, if_plan=draft["plan"], text="other"), error=True)
+        assert bad["error"]["code"] == "PLAN_CONFLICT"
+        done = await edit(dict(args, if_plan=draft["plan"]))
+        assert done["committed"] and done["bytes_written"] == 464
+        assert (root / "jobs.csv").read_bytes() == original
+        assert (root / args["output"]).read_bytes() == original[:56] + b"reviewed" + original[62:]
+        print(f"MCP {client.protocol_version} verified scoped edits, plan conflict and saved CSV")
+
+
 async def main(binary):
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as temp:
         root = Path(temp).resolve()
@@ -141,6 +174,7 @@ async def main(binary):
         await exercise(binary, root, False)
         await exercise(binary, root, True)
         await structured(binary, root)
+        await edits(binary, root)
 
 
 if __name__ == "__main__":
