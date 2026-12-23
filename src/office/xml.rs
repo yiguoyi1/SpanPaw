@@ -150,14 +150,15 @@ pub(super) fn walk_until(
                 done
             }
             Event::Text(e) => {
-                let s = e.decode().map_err(|_| bad())?;
+                // Normalize XML line endings before resolving SpreadsheetML escapes.
+                let s = e.xml10_content().map_err(|_| bad())?;
                 if depth == 0 && !s.trim().is_empty() {
                     return Err(bad());
                 }
                 stop_at(depth, Node::Text(&s))?
             }
             Event::CData(e) if depth > 0 => {
-                stop_at(depth, Node::Text(&e.decode().map_err(|_| bad())?))?
+                stop_at(depth, Node::Text(&e.xml10_content().map_err(|_| bad())?))?
             }
             Event::GeneralRef(e) if depth > 0 => {
                 if let Some(ch) = e.resolve_char_ref().map_err(|_| bad())? {

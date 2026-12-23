@@ -133,6 +133,27 @@ fn escaped_workbook_ids_are_restored_once_before_search_and_query() {
 }
 
 #[test]
+fn worksheet_xml_line_endings_are_normalized_before_unescaping_carriage_returns() {
+    let w = workspace();
+    let r = w.path();
+    workbook_with_shared(
+        r,
+        "<row><c t=\"s\"><v>0</v></c>\
+              <c t=\"inlineStr\"><is><t>left_x000D_\r\nright</t></is></c>\
+              <c t=\"inlineStr\"><is><t>left&#xD;right</t></is></c>\
+              <c t=\"inlineStr\"><is><t><![CDATA[left\r\nright]]></t></is></c></row>",
+        "<si><t>left_x000D_\r\nright</t></si>",
+    );
+    let result = run(r, &["read", "data.XLSX", "--cells", "A1:D1"]);
+    assert_eq!(
+        result["items"][0]["value"],
+        json!({
+          "A":"left\r\nright", "B":"left\r\nright", "C":"left\rright", "D":"left\nright"
+        })
+    );
+}
+
+#[test]
 fn xstring_escapes_respect_xml_and_rich_text_boundaries() {
     let w = workspace();
     let r = w.path();
