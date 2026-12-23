@@ -1,5 +1,6 @@
 //! Byte-preserving transfers. Creation is exclusive, updates are explicit.
 mod container;
+mod copy;
 pub(crate) mod edit;
 mod filtered;
 mod publish;

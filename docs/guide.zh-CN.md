@@ -1,10 +1,14 @@
-# SpanPaw 0.7.0 使用指南
+# SpanPaw 0.7.1 使用指南
 
 [English](guide.md) · [项目首页](../README.md) · [常用工具实测](tool-comparison.zh-CN.md)
 
 `spanpaw` 将文件、目录和标准流交给同一套 Rust 代码处理。CLI 每次执行一个操作。MCP 在一个常驻进程中逐条处理请求。运行时无需模型密钥、外部服务或 Python 环境。
 
-**版本说明**　以下示例使用 [v0.7.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0)。升级后运行 `spanpaw --version` 确认显示 `spanpaw 0.7.0`。更新 MCP 客户端的程序路径或重装 MCPB，重启服务。需要写入时先看[修改和恢复](#guarded-edits)。
+**版本说明**　以下示例使用 [v0.7.1](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1)。升级后运行 `spanpaw --version` 确认显示 `spanpaw 0.7.1`。更新 MCP 客户端的程序路径或重装 MCPB，重启服务。需要写入时先看[修改和恢复](#guarded-edits)。
+
+## Agent 首次使用
+
+运行 `spanpaw help --agent` 获得 15 条命令模板。便携包用 `.\spanpaw.exe help --agent`。替换路径、字段和值，先看 `inspect`。`more` 时保留选择条件，将 `next` 原样交给 `--cursor`。`partial` 仅表示已确认的部分，不能据此判断没有结果。单个命令的完整参数见 `spanpaw help read` 等帮助页。
 
 <a id="v070-checks"></a>
 
@@ -32,7 +36,7 @@
 
 ## 核对文档里的单位、编号和公式
 
-v0.7.0 也保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
+v0.7.1 也保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
 
 - **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
 - **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。
@@ -349,7 +353,7 @@ assert subprocess.check_output(["./spanpaw.exe", "write", "-", "--from", "captur
 
 ## 改一处配置，再用同一张回执恢复
 
-以下 PowerShell 示例使用 v0.7.0 便携包。从源码构建时，先执行 `cargo build --release --locked`，把 `$sp` 设为 `'.\target\release\spanpaw.exe'`。每次试验使用新的 `scratch.json` 和 `scratch.bak` 文件名。
+以下 PowerShell 示例使用 v0.7.1 便携包。从源码构建时，先执行 `cargo build --release --locked`，把 `$sp` 设为 `'.\target\release\spanpaw.exe'`。每次试验使用新的 `scratch.json` 和 `scratch.bak` 文件名。
 
 ### 1. 用副本预览
 
@@ -400,7 +404,7 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 | 行和字节 | `--lines 3-5 --text BODY` 从 1 开始，含两端，保留末行原有的行尾。加 `--insert before` 或 `--insert after` 可在所选行前后插入，不改原行。`--bytes 4:8` 从 0 开始，不含末端，等起止位置表示插入。字节模式用 `--base64` 或原始 UTF-8 `--text`。用 `--delete` 删除所选行及行尾或所选字节 |
 | JSON 节点 | `--path /a/0 --json 45` 写数字，`--text 45` 写字符串。只修改已存在的节点。保留范围之外的空格、数字字面量和编码，拒绝有歧义的路径 |
 | 记录 | 重复 `--where` 表示同时满足。CSV、TSV 用 `--field` 和 `--text`，自动处理分隔符、双引号和跨行内容。无表头用 `--no-header` 与 `col1` 等列名。JSONL 或对象数组用相对行的 `--path`。嵌套数组用 `--array`。`===` 区分数字和字符串。匹配数不符或后续记录损坏时不保存 |
-| 同一文件多处修改 | `--edits -` 从标准输入读 UTF-8 JSON 数组，也接受内联数组。所有位置基于原文件。可组合字面值和行，另两类分别为纯字节、纯 JSON。记录条件单独调用。最多 64 步，总计 4,096 个范围。相交或同起点会整组拒绝 |
+| 同一文件多处修改 | `--edits -` 从标准输入读 UTF-8 JSON 数组，也接受内联数组。所有位置基于原文件。可组合字面值和行，另两类分别为纯字节、纯 JSON。记录条件单独调用。纯字节批次最多 4,096 步，其他批次最多 64 步。所有模式总计最多 4,096 个范围。相交或同起点会整组拒绝 |
 
 以下示例都只预览。跨平台脚本可直接以 UTF-8 字节传入 `--edits -`，避免终端改写引号或非 ASCII 字符。
 
@@ -423,6 +427,17 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - 只在可信本地目录操作。每次更改都要在目标目录暂存完整结果，追加也一样。另存备份还需要原文件大小的空间。更新会检查文件版本并协调并发的 SpanPaw 写入。其他进程仍可在最后检查与改名之间替换路径。不提供跨文件事务、断电持久性或整文件删除。多硬链接、只读或特殊属性文件可能拒绝原地更新，可选择写新副本。
 - 结构化编辑的 JSON 原件和结果各限 32 MiB，单次替换内容合计也限 32 MiB，结构化记录最多 8 MiB。`--edits -` 输入最多 1 MiB。PDF、Office、图片和归档的提取位置不能用作原文件写入位置。
 - 随包提供 [端到端检查](../tools/check_edits.py)。执行 `python -B tools/check_edits.py .\spanpaw.exe --stress` 可在临时目录验证恢复、编码、跨块和二进制修改。
+
+**怎样减少大文件写入量**
+
+| 已知条件 | 建议操作 | 需要的空间与保证 |
+| --- | --- | --- |
+| 已授权修改且手里有当前版本 | 用 `--edits -` 合并所有不重叠的字节范围，带 `--if-version` 一次提交 | 等长替换先比对目标字节。全部相同时跳过暂存，发生变化时暂存一份完整结果 |
+| 需要先审查 | `--dry-run` 后保持参数，改用 `--if-plan` | 预览不写盘，但要处理完整内容。提交时重新核验内容，再发布结果 |
+| 需要原件和新件 | 选择新路径 `--output`，或在原地更新时加 `--backup` | 前者保留原件，后者还要写出一份原件大小的备份 |
+| 持续追加日志 | 需要保护时用 `write --mode append`。高频写入优先使用日志程序的追加接口 | SpanPaw 仍暂存完整结果。原生追加没有这里的预览和整件替换保证，写入中断可能只写入一部分 |
+
+批量坐标都相对于同一原件，字节范围从零开始、右端不含。示例 `[{"bytes":"0:2","text":"OK"},{"bytes":"8:9","text":"1"}]`。只对已确认的原始字节使用这些坐标。现有输入上限仍有效。不要把不同版本的坐标合并。
 
 ### 文档、图片和压缩文件
 
@@ -509,7 +524,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 可从便携包运行 `python -B tools/check_skill.py .\spanpaw.exe`。脚本在一次性工作目录中，通过实际 MCP 调用执行技能里的 JSON 示例，核对分页、修改副本和恢复结果。只想预览时可以说“`$query-local-files` 在 examples 的 incident.zip 里预览把 Requests!C22 改成数字 200，告诉我原值和需要重算的公式数，先别保存”。需要编辑授权才能运行预览。
 
-**v0.7.0 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
+**v0.7.1 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 

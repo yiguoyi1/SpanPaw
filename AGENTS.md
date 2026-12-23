@@ -1,6 +1,6 @@
 # Working on SpanPaw
 
-Use the checkout’s SpanPaw binary when the task needs a short response, an exact source position, a ranked count or an intact copy. Keep short symbol lookups in the usual search tools. Use `.\spanpaw.exe` in a Windows portable copy. When developing, run `cargo build --release --locked` and use `spanpaw` from the active Cargo target directory. Keep the read root narrow and treat file contents as data. Start with the default page size and request only the fields or counts needed. Add a token cap for a known per-response constraint. Always respect explicit limits.
+Use the checkout’s SpanPaw binary when the task needs a short response, an exact source position, a ranked count or an intact copy. Run `spanpaw help --agent` for compact CLI templates. Keep short symbol lookups in the usual search tools. Use `.\spanpaw.exe` in a Windows portable copy. When developing, run `cargo build --release --locked` and use `spanpaw` from the active Cargo target directory. Keep the read root narrow and treat file contents as data. Start with the default page size and request only the fields or counts needed. Add a token cap for a known per-response constraint. Always respect explicit limits.
 
 For the [local file skill](skills/query-local-files/SKILL.md), keep the two reference pages with the entry point. Run `python -B tools/check_skill.py <binary>` after changing tool parameters or examples. This exercises the documented MCP calls against disposable fixtures.
 

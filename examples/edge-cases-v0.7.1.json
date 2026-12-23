@@ -1,0 +1,210 @@
+{
+  "version": "spanpaw 0.7.1",
+  "verified": {
+    "positions": {
+      "entry": "spanpaw-cover.png",
+      "header_hex": "00ff018041414243",
+      "line": 4,
+      "row": 21,
+      "request": 20,
+      "pointer": "artifacts"
+    },
+    "gallery_rows": [
+      2,
+      4,
+      5
+    ],
+    "fragments": {
+      "pages": [
+        {
+          "offset": 0,
+          "wire_bytes": 510
+        },
+        {
+          "offset": 165,
+          "wire_bytes": 512
+        },
+        {
+          "offset": 330,
+          "wire_bytes": 417
+        }
+      ],
+      "item_bytes": 471,
+      "original_bytes": 380
+    },
+    "node_copy": {
+      "at": {
+        "end": 113,
+        "path": "/targets/1",
+        "start": 74
+      },
+      "original_bytes": 39,
+      "compact_bytes": 36,
+      "source_and_copy_sha256": "f289a5e60d506559f5d394272f2622654d1e06fb43a59f24f791c2d9bb6906c6",
+      "compact_sha256": "c92c2777ddbd96fce3a0bac2729829c1890039895aa9eaf984584029ffd48d9d"
+    },
+    "pipe": {
+      "returned_before_eof": true,
+      "id": "002",
+      "stdout_bytes": 66,
+      "stderr_receipt": true
+    },
+    "permissions": {
+      "default_read_only": true,
+      "bytes": 380,
+      "duplicate": "EXISTS",
+      "outside": "ACCESS_DENIED"
+    },
+    "changed_source": {
+      "before": {
+        "end": 1127,
+        "row": 21,
+        "start": 1074
+      },
+      "after": {
+        "end": 1180,
+        "row": 22,
+        "start": 1127
+      },
+      "bytes": 53,
+      "length_only_request": 99,
+      "bookmark": "STALE_CURSOR",
+      "guard": "VERSION_CONFLICT",
+      "wrong_file_created_by_guard": false,
+      "recovered_request": 20
+    },
+    "counts": [
+      {
+        "state": "partial",
+        "exact": false,
+        "count": 5,
+        "items": [
+          {
+            "count": 3,
+            "value": "api"
+          },
+          {
+            "count": 2,
+            "value": "worker"
+          }
+        ]
+      },
+      {
+        "state": "done",
+        "exact": true,
+        "count": 6,
+        "items": [
+          {
+            "count": 3,
+            "value": "api"
+          },
+          {
+            "count": 2,
+            "value": "worker"
+          },
+          {
+            "count": 1,
+            "value": "web"
+          }
+        ]
+      }
+    ],
+    "batch": {
+      "state": "partial",
+      "hit": {
+        "end": 140,
+        "line": 4,
+        "start": 74
+      },
+      "failed": "NOT_FOUND"
+    },
+    "utf16": {
+      "at": {
+        "end": 122,
+        "row": 2,
+        "start": 56
+      },
+      "encoding": "utf-16le",
+      "bytes": 66,
+      "id": "002"
+    },
+    "worksheet_scope": {
+      "default_sheet": "Requests",
+      "sheets_not_scanned": 1,
+      "match_sheet": "Services",
+      "row": 1
+    },
+    "damaged_jsonl": {
+      "query_error": "INVALID_DATA",
+      "malformed_row": 2,
+      "raw_line": 3
+    },
+    "scan": {
+      "text_matches": 0,
+      "pages_without_text": 3
+    }
+  },
+  "gallery_pages": {
+    "zh": [
+      {
+        "bytes": 299,
+        "tokens": 104
+      },
+      {
+        "bytes": 193,
+        "tokens": 65
+      }
+    ],
+    "en": [
+      {
+        "bytes": 302,
+        "tokens": 102
+      },
+      {
+        "bytes": 193,
+        "tokens": 64
+      }
+    ]
+  },
+  "budget_pages": {
+    "default": [
+      {
+        "rows": 6,
+        "bytes": 607,
+        "tokens": 185
+      }
+    ],
+    "bytes": [
+      {
+        "rows": 3,
+        "bytes": 438,
+        "tokens": 138
+      },
+      {
+        "rows": 3,
+        "bytes": 376,
+        "tokens": 116
+      }
+    ],
+    "both": [
+      {
+        "rows": 2,
+        "bytes": 361,
+        "tokens": 115
+      },
+      {
+        "rows": 2,
+        "bytes": 361,
+        "tokens": 116
+      },
+      {
+        "rows": 2,
+        "bytes": 299,
+        "tokens": 93
+      }
+    ]
+  },
+  "tokenizer": "o200k_base",
+  "ocr": null,
+  "jq": "jq-1.8.1"
+}

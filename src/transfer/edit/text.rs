@@ -44,7 +44,7 @@ pub(super) fn locate(
     let bom = Encoding::marker_len(&buf);
     enc.decode(&mut buf, 0)?;
     let text = source::text(&buf, 0)?;
-    query::json_value(text.as_bytes(), "source")?;
+    query::validate_edit_source(text.as_bytes())?;
     for action in actions {
         let Action::Json(path, new) = action else {
             unreachable!()

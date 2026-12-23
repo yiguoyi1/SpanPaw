@@ -22,14 +22,25 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+fn malformed(err: serde_json::Error, where_: &str) -> Fault {
+    Fault::data(format!(
+        "Malformed JSON in {where_} at line {}, column {}.",
+        err.line(),
+        err.column()
+    ))
+}
+
 pub(crate) fn json_value(bytes: &[u8], where_: &str) -> Result<Value> {
-    literal::parse(bytes).map_err(|err| {
-        Fault::data(format!(
-            "Malformed JSON in {where_} at line {}, column {}.",
-            err.line(),
-            err.column()
-        ))
-    })
+    literal::parse(bytes).map_err(|err| malformed(err, where_))
+}
+
+/// Locate edits on the original source without allocating a tree for every row.
+/// Keep the ordinary literal parser for serde_json's special number keys.
+pub(crate) fn validate_edit_source(bytes: &[u8]) -> Result<()> {
+    if literal::has_number_key(bytes) {
+        return json_value(bytes, "source").map(drop);
+    }
+    unique::syntax(bytes).map_err(|err| malformed(err, "source"))
 }
 
 fn validate_pointer(pointer: &str) -> Result<()> {

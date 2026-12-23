@@ -1,0 +1,4776 @@
+{
+  "standard": {
+    "versions": {
+      "spanpaw": "spanpaw 0.7.1",
+      "python": "Python 3.12.14",
+      "jq": "jq-1.8.1",
+      "rg": "ripgrep 15.2.0",
+      "duckdb": "v2.0.1 (Cyanoptera) 8d78114e90",
+      "cmp": "cmp (GNU diffutils) 3.12",
+      "fc": "Windows fc.exe / 10.0.26300",
+      "tiktoken": "0.14.0",
+      "encoding": "o200k_base"
+    },
+    "system": "Windows",
+    "machine": "AMD64",
+    "warmups": 1,
+    "rounds": 31,
+    "shuffle_seed": 20261222,
+    "inputs": {
+      "a.bin": {
+        "bytes": 65700,
+        "sha256": "e3916df83dd520e717713c2c017944268d3d6a6104565c3866999b04bf9be263"
+      },
+      "b.bin": {
+        "bytes": 65700,
+        "sha256": "a801abbdaddaa5e25011e72f6402b9e023cf5897e083f4e03b6aad2fef2bec96"
+      },
+      "catalog.json": {
+        "bytes": 3103479,
+        "sha256": "1ecded2b6930a96bd378fe6691a2f3263fbcbff74b24fefbb7d3a3068bb2d6c4"
+      },
+      "jobs.csv": {
+        "bytes": 462,
+        "sha256": "7a0f39d2ab3f20c916383f7f1e96a7d4341792715044fcff01da7f0138907f96"
+      },
+      "r.log": {
+        "bytes": 200059,
+        "sha256": "0333bca27bd5a933a10b4d2f5a21f0631ea50c8f256d0ab087d1f8477d52241e"
+      },
+      "settings.json": {
+        "bytes": 163,
+        "sha256": "3b0b37729b33aeeda94becf9a33019ca00653affaf6554baa959a8c39bb98795"
+      },
+      "tasks.csv": {
+        "bytes": 3903025,
+        "sha256": "5cdf6432b6e2a5bafdd45e9cc19e06ba1ee9fc17ee86bd536c34367458194f6c"
+      },
+      "traffic.jsonl": {
+        "bytes": 672890,
+        "sha256": "3309c35d65334193b97ff1933ac26b5629705a59811600f5424d52fbf4b96b28"
+      }
+    },
+    "verified": {
+      "settings": [
+        "mcp"
+      ],
+      "price_early": {
+        "price": "$1217.03"
+      },
+      "price_last": {
+        "price": "$593.87"
+      },
+      "csv_last": {
+        "job": "task-099999",
+        "code": "E042"
+      },
+      "rank": [
+        {
+          "value": "api",
+          "count": 1500
+        },
+        {
+          "value": "worker",
+          "count": 1000
+        }
+      ],
+      "snippet": [
+        1,
+        " pass pass 中文 🚀 failure id=96 (RPC_TIME"
+      ],
+      "byte_diff": {
+        "start": 65400,
+        "end": 65650,
+        "mismatches": 250
+      },
+      "csv_copy": {
+        "job": "build-cli",
+        "code": "E0308"
+      },
+      "copied_sha256": "53aab3646799f4fc660ae0215d457b5ac5c21f74df20962435a9c3326b919032"
+    },
+    "results": [
+      {
+        "task": "settings",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "read",
+          "settings.json",
+          "--path",
+          "/targets/1/features",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 15.211,
+            "bytes": 134,
+            "peak_mib": 8.227,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 14.976,
+            "bytes": 134,
+            "peak_mib": 8.203,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 13.898,
+            "bytes": 134,
+            "peak_mib": 8.203,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 14.389,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 16.776,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 17.518,
+            "bytes": 134,
+            "peak_mib": 8.227,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 16.461,
+            "bytes": 134,
+            "peak_mib": 8.227,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 15.592,
+            "bytes": 134,
+            "peak_mib": 8.203,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 12.681,
+            "bytes": 134,
+            "peak_mib": 8.223,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 14.089,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 13.927,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 14.778,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 18.044,
+            "bytes": 134,
+            "peak_mib": 8.289,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 14.646,
+            "bytes": 134,
+            "peak_mib": 8.207,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 15.819,
+            "bytes": 134,
+            "peak_mib": 8.227,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 16.183,
+            "bytes": 134,
+            "peak_mib": 8.219,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 13.836,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 17.297,
+            "bytes": 134,
+            "peak_mib": 8.227,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 9.239,
+            "bytes": 134,
+            "peak_mib": 8.219,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 10.495,
+            "bytes": 134,
+            "peak_mib": 8.23,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 9.714,
+            "bytes": 134,
+            "peak_mib": 8.215,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 8.94,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 9.591,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 8.367,
+            "bytes": 134,
+            "peak_mib": 8.219,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 10.697,
+            "bytes": 134,
+            "peak_mib": 8.223,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 9.657,
+            "bytes": 134,
+            "peak_mib": 8.203,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 8.364,
+            "bytes": 134,
+            "peak_mib": 8.23,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 10.447,
+            "bytes": 134,
+            "peak_mib": 8.211,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 8.864,
+            "bytes": 134,
+            "peak_mib": 8.203,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 9.32,
+            "bytes": 134,
+            "peak_mib": 8.227,
+            "stdout_tokens": 50
+          },
+          {
+            "ms": 9.861,
+            "bytes": 134,
+            "peak_mib": 8.223,
+            "stdout_tokens": 50
+          }
+        ],
+        "argv_tokens": 21,
+        "exit_code": 0,
+        "median": {
+          "ms": 13.898,
+          "bytes": 134,
+          "peak_mib": 8.215,
+          "stdout_tokens": 50
+        },
+        "p95_ms": 17.518
+      },
+      {
+        "task": "settings",
+        "tool": "jq",
+        "argv": [
+          "jq",
+          "-bc",
+          ".targets[1].features",
+          "settings.json"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 13.71,
+            "bytes": 8,
+            "peak_mib": 6.148,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 15.66,
+            "bytes": 8,
+            "peak_mib": 6.156,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 12.094,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 11.666,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 14.531,
+            "bytes": 8,
+            "peak_mib": 6.156,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 9.91,
+            "bytes": 8,
+            "peak_mib": 6.152,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 12.492,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 11.853,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 11.439,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 13.12,
+            "bytes": 8,
+            "peak_mib": 6.152,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 11.119,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 13.025,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 13.213,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 10.511,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 12.672,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 12.161,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 13.224,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 10.104,
+            "bytes": 8,
+            "peak_mib": 6.16,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 7.942,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 8.3,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 8.561,
+            "bytes": 8,
+            "peak_mib": 6.156,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 8.568,
+            "bytes": 8,
+            "peak_mib": 6.156,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 8.003,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 7.33,
+            "bytes": 8,
+            "peak_mib": 6.156,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 8.53,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 7.076,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 7.566,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 7.304,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 7.509,
+            "bytes": 8,
+            "peak_mib": 6.141,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 8.447,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          },
+          {
+            "ms": 6.874,
+            "bytes": 8,
+            "peak_mib": 6.145,
+            "stdout_tokens": 4
+          }
+        ],
+        "argv_tokens": 15,
+        "exit_code": 0,
+        "median": {
+          "ms": 10.511,
+          "bytes": 8,
+          "peak_mib": 6.145,
+          "stdout_tokens": 4
+        },
+        "p95_ms": 14.531
+      },
+      {
+        "task": "price_early",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "query",
+          "catalog.json",
+          "--where",
+          "id === 731",
+          "--select",
+          "price",
+          "--first",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 25.275,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 24.898,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 27.782,
+            "bytes": 141,
+            "peak_mib": 10.883,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 24.499,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 26.45,
+            "bytes": 141,
+            "peak_mib": 10.898,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 25.429,
+            "bytes": 141,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 24.821,
+            "bytes": 141,
+            "peak_mib": 10.82,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 26.715,
+            "bytes": 141,
+            "peak_mib": 10.906,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 36.491,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 26.588,
+            "bytes": 141,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 26.529,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 29.871,
+            "bytes": 141,
+            "peak_mib": 10.918,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 21.897,
+            "bytes": 141,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 26.183,
+            "bytes": 141,
+            "peak_mib": 10.824,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 24.257,
+            "bytes": 141,
+            "peak_mib": 10.914,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 29.259,
+            "bytes": 141,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 23.884,
+            "bytes": 141,
+            "peak_mib": 10.918,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 15.318,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 14.599,
+            "bytes": 141,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 16.402,
+            "bytes": 141,
+            "peak_mib": 10.898,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 15.249,
+            "bytes": 141,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 16.352,
+            "bytes": 141,
+            "peak_mib": 10.832,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 15.821,
+            "bytes": 141,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 15.48,
+            "bytes": 141,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 16.995,
+            "bytes": 141,
+            "peak_mib": 10.832,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 15.668,
+            "bytes": 141,
+            "peak_mib": 10.918,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 14.529,
+            "bytes": 141,
+            "peak_mib": 10.914,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 15.71,
+            "bytes": 141,
+            "peak_mib": 10.785,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 14.164,
+            "bytes": 141,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 16.222,
+            "bytes": 141,
+            "peak_mib": 10.879,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 18.156,
+            "bytes": 141,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          }
+        ],
+        "argv_tokens": 28,
+        "exit_code": 0,
+        "median": {
+          "ms": 23.884,
+          "bytes": 141,
+          "peak_mib": 10.891,
+          "stdout_tokens": 57
+        },
+        "p95_ms": 29.871
+      },
+      {
+        "task": "price_early",
+        "tool": "jq",
+        "argv": [
+          "jq",
+          "-bc",
+          "first(.[] | select(.id == 731) | {price})",
+          "catalog.json"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 141.844,
+            "bytes": 21,
+            "peak_mib": 61.66,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 144.232,
+            "bytes": 21,
+            "peak_mib": 61.68,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 146.1,
+            "bytes": 21,
+            "peak_mib": 61.648,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 148.703,
+            "bytes": 21,
+            "peak_mib": 61.676,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 151.241,
+            "bytes": 21,
+            "peak_mib": 61.633,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 144.153,
+            "bytes": 21,
+            "peak_mib": 61.648,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 172.927,
+            "bytes": 21,
+            "peak_mib": 61.684,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 140.754,
+            "bytes": 21,
+            "peak_mib": 61.633,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 132.469,
+            "bytes": 21,
+            "peak_mib": 61.699,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 158.415,
+            "bytes": 21,
+            "peak_mib": 61.629,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 143.23,
+            "bytes": 21,
+            "peak_mib": 61.68,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 162.985,
+            "bytes": 21,
+            "peak_mib": 61.633,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 152.47,
+            "bytes": 21,
+            "peak_mib": 61.648,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 180.357,
+            "bytes": 21,
+            "peak_mib": 61.691,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 146.88,
+            "bytes": 21,
+            "peak_mib": 61.656,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 145.674,
+            "bytes": 21,
+            "peak_mib": 61.648,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 96.96,
+            "bytes": 21,
+            "peak_mib": 61.664,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 88.769,
+            "bytes": 21,
+            "peak_mib": 61.688,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 87.854,
+            "bytes": 21,
+            "peak_mib": 61.625,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 89.033,
+            "bytes": 21,
+            "peak_mib": 61.66,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 84.641,
+            "bytes": 21,
+            "peak_mib": 61.668,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 87.357,
+            "bytes": 21,
+            "peak_mib": 61.641,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 82.996,
+            "bytes": 21,
+            "peak_mib": 61.688,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 82.495,
+            "bytes": 21,
+            "peak_mib": 61.668,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 84.374,
+            "bytes": 21,
+            "peak_mib": 61.66,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 80.032,
+            "bytes": 21,
+            "peak_mib": 61.652,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 78.166,
+            "bytes": 21,
+            "peak_mib": 61.77,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 82.484,
+            "bytes": 21,
+            "peak_mib": 61.684,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 82.776,
+            "bytes": 21,
+            "peak_mib": 61.648,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 78.842,
+            "bytes": 21,
+            "peak_mib": 61.688,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 82.043,
+            "bytes": 21,
+            "peak_mib": 61.629,
+            "stdout_tokens": 9
+          }
+        ],
+        "argv_tokens": 25,
+        "exit_code": 0,
+        "median": {
+          "ms": 132.469,
+          "bytes": 21,
+          "peak_mib": 61.66,
+          "stdout_tokens": 9
+        },
+        "p95_ms": 172.927
+      },
+      {
+        "task": "price_early",
+        "tool": "python",
+        "argv": [
+          "python",
+          "-I",
+          "-B",
+          "-S",
+          "-c",
+          "import json,sys\nwith open(\"catalog.json\",\"rb\") as f:\n    x=next(r for r in json.load(f) if r[\"id\"]==int(sys.argv[1]))\nprint(json.dumps({\"price\":x[\"price\"]},separators=(\",\",\":\")))",
+          "731"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 108.42,
+            "bytes": 22,
+            "peak_mib": 42.578,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 103.983,
+            "bytes": 22,
+            "peak_mib": 42.215,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 104.237,
+            "bytes": 22,
+            "peak_mib": 42.613,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 101.876,
+            "bytes": 22,
+            "peak_mib": 42.312,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 109.187,
+            "bytes": 22,
+            "peak_mib": 42.648,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 98.641,
+            "bytes": 22,
+            "peak_mib": 42.109,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 104.478,
+            "bytes": 22,
+            "peak_mib": 42.602,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 111.618,
+            "bytes": 22,
+            "peak_mib": 42.09,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 104.11,
+            "bytes": 22,
+            "peak_mib": 42.629,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 105.917,
+            "bytes": 22,
+            "peak_mib": 42.633,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 101.262,
+            "bytes": 22,
+            "peak_mib": 42.586,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 116.777,
+            "bytes": 22,
+            "peak_mib": 42.613,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 102.183,
+            "bytes": 22,
+            "peak_mib": 42.453,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 96.974,
+            "bytes": 22,
+            "peak_mib": 42.219,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 93.167,
+            "bytes": 22,
+            "peak_mib": 42.664,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 98.621,
+            "bytes": 22,
+            "peak_mib": 42.621,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 90.768,
+            "bytes": 22,
+            "peak_mib": 42.633,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 199.548,
+            "bytes": 22,
+            "peak_mib": 42.594,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 69.14,
+            "bytes": 22,
+            "peak_mib": 42.633,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 64.28,
+            "bytes": 22,
+            "peak_mib": 42.688,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 65.147,
+            "bytes": 22,
+            "peak_mib": 42.344,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 79.725,
+            "bytes": 22,
+            "peak_mib": 42.082,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 62.278,
+            "bytes": 22,
+            "peak_mib": 42.035,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 64.908,
+            "bytes": 22,
+            "peak_mib": 42.305,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 63.232,
+            "bytes": 22,
+            "peak_mib": 42.617,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 57.821,
+            "bytes": 22,
+            "peak_mib": 42.586,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 57.708,
+            "bytes": 22,
+            "peak_mib": 42.645,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 66.725,
+            "bytes": 22,
+            "peak_mib": 42.582,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 59.514,
+            "bytes": 22,
+            "peak_mib": 43.258,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 61.954,
+            "bytes": 22,
+            "peak_mib": 41.973,
+            "stdout_tokens": 10
+          },
+          {
+            "ms": 60.762,
+            "bytes": 22,
+            "peak_mib": 41.969,
+            "stdout_tokens": 10
+          }
+        ],
+        "argv_tokens": 83,
+        "exit_code": 0,
+        "median": {
+          "ms": 96.974,
+          "bytes": 22,
+          "peak_mib": 42.586,
+          "stdout_tokens": 10
+        },
+        "p95_ms": 116.777
+      },
+      {
+        "task": "price_last",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "query",
+          "catalog.json",
+          "--where",
+          "id === 99999",
+          "--select",
+          "price",
+          "--first",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 48.221,
+            "bytes": 143,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 48.65,
+            "bytes": 143,
+            "peak_mib": 10.871,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 49.442,
+            "bytes": 143,
+            "peak_mib": 10.883,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 47.259,
+            "bytes": 143,
+            "peak_mib": 10.898,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 50.888,
+            "bytes": 143,
+            "peak_mib": 10.914,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 51.042,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 53.154,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 54.233,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 54.773,
+            "bytes": 143,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 47.676,
+            "bytes": 143,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 50.45,
+            "bytes": 143,
+            "peak_mib": 10.879,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 49.277,
+            "bytes": 143,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 53.905,
+            "bytes": 143,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 49.425,
+            "bytes": 143,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 47.086,
+            "bytes": 143,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 47.239,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 34.597,
+            "bytes": 143,
+            "peak_mib": 10.848,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 31.158,
+            "bytes": 143,
+            "peak_mib": 10.828,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 30.078,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 43.163,
+            "bytes": 143,
+            "peak_mib": 10.883,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 28.213,
+            "bytes": 143,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 35.025,
+            "bytes": 143,
+            "peak_mib": 10.914,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 28.236,
+            "bytes": 143,
+            "peak_mib": 10.918,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 28.706,
+            "bytes": 143,
+            "peak_mib": 10.91,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 27.931,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 27.61,
+            "bytes": 143,
+            "peak_mib": 10.82,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 31.146,
+            "bytes": 143,
+            "peak_mib": 10.82,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 28.262,
+            "bytes": 143,
+            "peak_mib": 10.898,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 32.79,
+            "bytes": 143,
+            "peak_mib": 10.887,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 42.07,
+            "bytes": 143,
+            "peak_mib": 10.895,
+            "stdout_tokens": 57
+          },
+          {
+            "ms": 28.971,
+            "bytes": 143,
+            "peak_mib": 10.891,
+            "stdout_tokens": 57
+          }
+        ],
+        "argv_tokens": 29,
+        "exit_code": 0,
+        "median": {
+          "ms": 47.086,
+          "bytes": 143,
+          "peak_mib": 10.891,
+          "stdout_tokens": 57
+        },
+        "p95_ms": 54.233
+      },
+      {
+        "task": "price_last",
+        "tool": "jq",
+        "argv": [
+          "jq",
+          "-bc",
+          "first(.[] | select(.id == 99999) | {price})",
+          "catalog.json"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 225.952,
+            "bytes": 20,
+            "peak_mib": 61.637,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 246.009,
+            "bytes": 20,
+            "peak_mib": 61.68,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 224.962,
+            "bytes": 20,
+            "peak_mib": 61.648,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 223.763,
+            "bytes": 20,
+            "peak_mib": 61.645,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 250.923,
+            "bytes": 20,
+            "peak_mib": 61.625,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 233.544,
+            "bytes": 20,
+            "peak_mib": 61.754,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 241.126,
+            "bytes": 20,
+            "peak_mib": 61.637,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 200.085,
+            "bytes": 20,
+            "peak_mib": 61.648,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 222.621,
+            "bytes": 20,
+            "peak_mib": 61.641,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 223.574,
+            "bytes": 20,
+            "peak_mib": 61.656,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 219.597,
+            "bytes": 20,
+            "peak_mib": 61.641,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 221.571,
+            "bytes": 20,
+            "peak_mib": 61.68,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 201.615,
+            "bytes": 20,
+            "peak_mib": 61.664,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 228.265,
+            "bytes": 20,
+            "peak_mib": 61.668,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 232.617,
+            "bytes": 20,
+            "peak_mib": 61.773,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 233.081,
+            "bytes": 20,
+            "peak_mib": 61.625,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 208.392,
+            "bytes": 20,
+            "peak_mib": 61.641,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 128.555,
+            "bytes": 20,
+            "peak_mib": 61.629,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 145.98,
+            "bytes": 20,
+            "peak_mib": 61.684,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 125.425,
+            "bytes": 20,
+            "peak_mib": 61.75,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 130.849,
+            "bytes": 20,
+            "peak_mib": 61.633,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 121.272,
+            "bytes": 20,
+            "peak_mib": 61.637,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 134.407,
+            "bytes": 20,
+            "peak_mib": 61.645,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 131.32,
+            "bytes": 20,
+            "peak_mib": 61.637,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 134.195,
+            "bytes": 20,
+            "peak_mib": 61.648,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 122.61,
+            "bytes": 20,
+            "peak_mib": 61.785,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 120.587,
+            "bytes": 20,
+            "peak_mib": 61.672,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 122.918,
+            "bytes": 20,
+            "peak_mib": 61.68,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 125.459,
+            "bytes": 20,
+            "peak_mib": 61.672,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 123.049,
+            "bytes": 20,
+            "peak_mib": 61.645,
+            "stdout_tokens": 8
+          },
+          {
+            "ms": 122.501,
+            "bytes": 20,
+            "peak_mib": 61.629,
+            "stdout_tokens": 8
+          }
+        ],
+        "argv_tokens": 26,
+        "exit_code": 0,
+        "median": {
+          "ms": 201.615,
+          "bytes": 20,
+          "peak_mib": 61.648,
+          "stdout_tokens": 8
+        },
+        "p95_ms": 246.009
+      },
+      {
+        "task": "price_last",
+        "tool": "python",
+        "argv": [
+          "python",
+          "-I",
+          "-B",
+          "-S",
+          "-c",
+          "import json,sys\nwith open(\"catalog.json\",\"rb\") as f:\n    x=next(r for r in json.load(f) if r[\"id\"]==int(sys.argv[1]))\nprint(json.dumps({\"price\":x[\"price\"]},separators=(\",\",\":\")))",
+          "99999"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 114.037,
+            "bytes": 21,
+            "peak_mib": 42.625,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 107.034,
+            "bytes": 21,
+            "peak_mib": 42.645,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 111.517,
+            "bytes": 21,
+            "peak_mib": 42.605,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 115.679,
+            "bytes": 21,
+            "peak_mib": 42.648,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 118.963,
+            "bytes": 21,
+            "peak_mib": 42.348,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 117.305,
+            "bytes": 21,
+            "peak_mib": 42.441,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 116.326,
+            "bytes": 21,
+            "peak_mib": 42.605,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 122.829,
+            "bytes": 21,
+            "peak_mib": 42.656,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 114.617,
+            "bytes": 21,
+            "peak_mib": 42.074,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 123.536,
+            "bytes": 21,
+            "peak_mib": 42.582,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 110.849,
+            "bytes": 21,
+            "peak_mib": 42.137,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 109.629,
+            "bytes": 21,
+            "peak_mib": 42.16,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 120.988,
+            "bytes": 21,
+            "peak_mib": 41.965,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 109.982,
+            "bytes": 21,
+            "peak_mib": 42.641,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 117.55,
+            "bytes": 21,
+            "peak_mib": 43.062,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 119.409,
+            "bytes": 21,
+            "peak_mib": 42.324,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 81.064,
+            "bytes": 21,
+            "peak_mib": 42.586,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 73.568,
+            "bytes": 21,
+            "peak_mib": 42.574,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 71.112,
+            "bytes": 21,
+            "peak_mib": 42.605,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 71.321,
+            "bytes": 21,
+            "peak_mib": 42.645,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 68.461,
+            "bytes": 21,
+            "peak_mib": 42.617,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 75.904,
+            "bytes": 21,
+            "peak_mib": 42.34,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 66.102,
+            "bytes": 21,
+            "peak_mib": 42.637,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 71.248,
+            "bytes": 21,
+            "peak_mib": 42.328,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 67.971,
+            "bytes": 21,
+            "peak_mib": 43.238,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 68.38,
+            "bytes": 21,
+            "peak_mib": 42.699,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 71.114,
+            "bytes": 21,
+            "peak_mib": 42.621,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 74.685,
+            "bytes": 21,
+            "peak_mib": 42.621,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 65.62,
+            "bytes": 21,
+            "peak_mib": 42.312,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 69.012,
+            "bytes": 21,
+            "peak_mib": 42.594,
+            "stdout_tokens": 9
+          },
+          {
+            "ms": 66.861,
+            "bytes": 21,
+            "peak_mib": 42.602,
+            "stdout_tokens": 9
+          }
+        ],
+        "argv_tokens": 84,
+        "exit_code": 0,
+        "median": {
+          "ms": 107.034,
+          "bytes": 21,
+          "peak_mib": 42.605,
+          "stdout_tokens": 9
+        },
+        "p95_ms": 122.829
+      },
+      {
+        "task": "csv_last",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "query",
+          "tasks.csv",
+          "--where",
+          "status = failed",
+          "--select",
+          "job,code",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 25.241,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 26.659,
+            "bytes": 146,
+            "peak_mib": 8.312,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 23.967,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 27.08,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 28.644,
+            "bytes": 146,
+            "peak_mib": 8.336,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 28.843,
+            "bytes": 146,
+            "peak_mib": 8.309,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 26.772,
+            "bytes": 146,
+            "peak_mib": 8.238,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 31.361,
+            "bytes": 146,
+            "peak_mib": 8.312,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 25.543,
+            "bytes": 146,
+            "peak_mib": 8.262,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 30.696,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 26.235,
+            "bytes": 146,
+            "peak_mib": 8.262,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 27.117,
+            "bytes": 146,
+            "peak_mib": 8.262,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 24.822,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 26.65,
+            "bytes": 146,
+            "peak_mib": 8.32,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 26.927,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 27.505,
+            "bytes": 146,
+            "peak_mib": 8.262,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 30.108,
+            "bytes": 146,
+            "peak_mib": 8.352,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 15.067,
+            "bytes": 146,
+            "peak_mib": 8.324,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 16.09,
+            "bytes": 146,
+            "peak_mib": 8.289,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 16.21,
+            "bytes": 146,
+            "peak_mib": 8.328,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 14.963,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 15.854,
+            "bytes": 146,
+            "peak_mib": 8.316,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 16.392,
+            "bytes": 146,
+            "peak_mib": 8.32,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 15.041,
+            "bytes": 146,
+            "peak_mib": 8.312,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 16.219,
+            "bytes": 146,
+            "peak_mib": 8.352,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 14.644,
+            "bytes": 146,
+            "peak_mib": 8.332,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 16.015,
+            "bytes": 146,
+            "peak_mib": 8.312,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 17.328,
+            "bytes": 146,
+            "peak_mib": 8.324,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 15.813,
+            "bytes": 146,
+            "peak_mib": 8.289,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 14.948,
+            "bytes": 146,
+            "peak_mib": 8.328,
+            "stdout_tokens": 58
+          },
+          {
+            "ms": 16.397,
+            "bytes": 146,
+            "peak_mib": 8.297,
+            "stdout_tokens": 58
+          }
+        ],
+        "argv_tokens": 26,
+        "exit_code": 0,
+        "median": {
+          "ms": 24.822,
+          "bytes": 146,
+          "peak_mib": 8.316,
+          "stdout_tokens": 58
+        },
+        "p95_ms": 30.696
+      },
+      {
+        "task": "csv_last",
+        "tool": "duckdb",
+        "argv": [
+          "duckdb",
+          "-no-agent",
+          "-no-init",
+          "-batch",
+          "-jsonlines",
+          ":memory:",
+          "SELECT job, code FROM read_csv('tasks.csv', header=true, all_varchar=true, delim=',') WHERE status='failed'"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 100.346,
+            "bytes": 37,
+            "peak_mib": 44.926,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 96.344,
+            "bytes": 37,
+            "peak_mib": 44.867,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 103.467,
+            "bytes": 37,
+            "peak_mib": 44.559,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 108.214,
+            "bytes": 37,
+            "peak_mib": 45.035,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 99.725,
+            "bytes": 37,
+            "peak_mib": 45.043,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 100.43,
+            "bytes": 37,
+            "peak_mib": 45.012,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 102.986,
+            "bytes": 37,
+            "peak_mib": 44.566,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 107.969,
+            "bytes": 37,
+            "peak_mib": 45.078,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 95.032,
+            "bytes": 37,
+            "peak_mib": 44.938,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 100.956,
+            "bytes": 37,
+            "peak_mib": 44.957,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 97.077,
+            "bytes": 37,
+            "peak_mib": 44.957,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 95.053,
+            "bytes": 37,
+            "peak_mib": 44.504,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 114.304,
+            "bytes": 37,
+            "peak_mib": 45.094,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 95.814,
+            "bytes": 37,
+            "peak_mib": 44.48,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 95.581,
+            "bytes": 37,
+            "peak_mib": 44.488,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 98.401,
+            "bytes": 37,
+            "peak_mib": 44.461,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 106.649,
+            "bytes": 37,
+            "peak_mib": 44.25,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 64.91,
+            "bytes": 37,
+            "peak_mib": 44.949,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 67.614,
+            "bytes": 37,
+            "peak_mib": 44.973,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 61.827,
+            "bytes": 37,
+            "peak_mib": 44.473,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 69.581,
+            "bytes": 37,
+            "peak_mib": 44.934,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 66.2,
+            "bytes": 37,
+            "peak_mib": 44.301,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 59.546,
+            "bytes": 37,
+            "peak_mib": 44.941,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 61.871,
+            "bytes": 37,
+            "peak_mib": 44.93,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 63.808,
+            "bytes": 37,
+            "peak_mib": 44.949,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 64.918,
+            "bytes": 37,
+            "peak_mib": 44.473,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 63.752,
+            "bytes": 37,
+            "peak_mib": 44.355,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 64.584,
+            "bytes": 37,
+            "peak_mib": 44.844,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 64.24,
+            "bytes": 37,
+            "peak_mib": 44.84,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 61.785,
+            "bytes": 37,
+            "peak_mib": 44.484,
+            "stdout_tokens": 14
+          },
+          {
+            "ms": 63.403,
+            "bytes": 37,
+            "peak_mib": 44.938,
+            "stdout_tokens": 14
+          }
+        ],
+        "argv_tokens": 51,
+        "exit_code": 0,
+        "median": {
+          "ms": 95.053,
+          "bytes": 37,
+          "peak_mib": 44.926,
+          "stdout_tokens": 14
+        },
+        "p95_ms": 108.214
+      },
+      {
+        "task": "rank",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "query",
+          "traffic.jsonl",
+          "--pointers",
+          "--where",
+          "/http/status >= 500",
+          "--count-by",
+          "service",
+          "--limit",
+          "2",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 34.306,
+            "bytes": 204,
+            "peak_mib": 8.285,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 34.367,
+            "bytes": 204,
+            "peak_mib": 8.344,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 25.451,
+            "bytes": 204,
+            "peak_mib": 8.328,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 33.164,
+            "bytes": 204,
+            "peak_mib": 8.328,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 40.24,
+            "bytes": 204,
+            "peak_mib": 8.324,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 34.962,
+            "bytes": 204,
+            "peak_mib": 8.379,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 39.386,
+            "bytes": 204,
+            "peak_mib": 8.344,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 30.548,
+            "bytes": 204,
+            "peak_mib": 8.367,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 37.763,
+            "bytes": 204,
+            "peak_mib": 8.281,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 30.576,
+            "bytes": 204,
+            "peak_mib": 8.289,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 32.326,
+            "bytes": 204,
+            "peak_mib": 8.285,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 32.185,
+            "bytes": 204,
+            "peak_mib": 8.348,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 39.562,
+            "bytes": 204,
+            "peak_mib": 8.285,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 35.275,
+            "bytes": 204,
+            "peak_mib": 8.348,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 36.897,
+            "bytes": 204,
+            "peak_mib": 8.352,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 39.121,
+            "bytes": 204,
+            "peak_mib": 8.367,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 31.539,
+            "bytes": 204,
+            "peak_mib": 8.363,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 37.242,
+            "bytes": 204,
+            "peak_mib": 8.367,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 27.96,
+            "bytes": 204,
+            "peak_mib": 8.348,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 22.337,
+            "bytes": 204,
+            "peak_mib": 8.344,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 22.3,
+            "bytes": 204,
+            "peak_mib": 8.355,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 21.72,
+            "bytes": 204,
+            "peak_mib": 8.309,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 22.208,
+            "bytes": 204,
+            "peak_mib": 8.348,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 19.635,
+            "bytes": 204,
+            "peak_mib": 8.34,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 20.78,
+            "bytes": 204,
+            "peak_mib": 8.289,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 24.593,
+            "bytes": 204,
+            "peak_mib": 8.348,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 20.951,
+            "bytes": 204,
+            "peak_mib": 8.352,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 21.099,
+            "bytes": 204,
+            "peak_mib": 8.355,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 20.798,
+            "bytes": 204,
+            "peak_mib": 8.289,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 20.662,
+            "bytes": 204,
+            "peak_mib": 8.352,
+            "stdout_tokens": 76
+          },
+          {
+            "ms": 22.58,
+            "bytes": 204,
+            "peak_mib": 8.285,
+            "stdout_tokens": 76
+          }
+        ],
+        "argv_tokens": 38,
+        "exit_code": 0,
+        "median": {
+          "ms": 30.576,
+          "bytes": 204,
+          "peak_mib": 8.344,
+          "stdout_tokens": 76
+        },
+        "p95_ms": 39.562
+      },
+      {
+        "task": "rank",
+        "tool": "jq",
+        "argv": [
+          "jq",
+          "-bnc",
+          "reduce inputs as $r ({}; if $r.http.status >= 500 then .[$r.service] += 1 else . end) | to_entries | sort_by(-.value) | .[:2] | map({value:.key,count:.value})",
+          "traffic.jsonl"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 57.535,
+            "bytes": 63,
+            "peak_mib": 6.156,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 68.438,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 70.64,
+            "bytes": 63,
+            "peak_mib": 6.188,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 62.175,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 63.654,
+            "bytes": 63,
+            "peak_mib": 6.164,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 68.731,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 61.801,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 62.124,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 62.156,
+            "bytes": 63,
+            "peak_mib": 6.184,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 54.112,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 59.239,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 63.92,
+            "bytes": 63,
+            "peak_mib": 6.148,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 67.322,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 56.08,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 56.495,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 64.258,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 58.902,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 51.254,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 38.429,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 42.897,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 40.78,
+            "bytes": 63,
+            "peak_mib": 6.164,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 39.588,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 35.536,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 37.755,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 38.135,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 36.672,
+            "bytes": 63,
+            "peak_mib": 6.168,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 38.266,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 42.903,
+            "bytes": 63,
+            "peak_mib": 6.188,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 39.311,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 36.183,
+            "bytes": 63,
+            "peak_mib": 6.188,
+            "stdout_tokens": 20
+          },
+          {
+            "ms": 37.975,
+            "bytes": 63,
+            "peak_mib": 6.172,
+            "stdout_tokens": 20
+          }
+        ],
+        "argv_tokens": 66,
+        "exit_code": 0,
+        "median": {
+          "ms": 56.08,
+          "bytes": 63,
+          "peak_mib": 6.172,
+          "stdout_tokens": 20
+        },
+        "p95_ms": 68.731
+      },
+      {
+        "task": "snippet",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "search",
+          "r.log",
+          "--contains",
+          "failure",
+          "--snippet",
+          "16",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 14.902,
+            "bytes": 231,
+            "peak_mib": 8.223,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 14.015,
+            "bytes": 231,
+            "peak_mib": 8.254,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 17.204,
+            "bytes": 231,
+            "peak_mib": 8.266,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 15.737,
+            "bytes": 231,
+            "peak_mib": 8.25,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 16.38,
+            "bytes": 231,
+            "peak_mib": 8.227,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 14.673,
+            "bytes": 231,
+            "peak_mib": 8.219,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 13.626,
+            "bytes": 231,
+            "peak_mib": 8.219,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 14.619,
+            "bytes": 231,
+            "peak_mib": 8.227,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 15.385,
+            "bytes": 231,
+            "peak_mib": 8.234,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 16.504,
+            "bytes": 231,
+            "peak_mib": 8.242,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 14.969,
+            "bytes": 231,
+            "peak_mib": 8.281,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 16.656,
+            "bytes": 231,
+            "peak_mib": 8.281,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 17.352,
+            "bytes": 231,
+            "peak_mib": 8.219,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 22.059,
+            "bytes": 231,
+            "peak_mib": 8.242,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 14.796,
+            "bytes": 231,
+            "peak_mib": 8.266,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 18.524,
+            "bytes": 231,
+            "peak_mib": 8.246,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 11.315,
+            "bytes": 231,
+            "peak_mib": 8.27,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 10.577,
+            "bytes": 231,
+            "peak_mib": 8.227,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 10.066,
+            "bytes": 231,
+            "peak_mib": 8.258,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.754,
+            "bytes": 231,
+            "peak_mib": 8.238,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.8,
+            "bytes": 231,
+            "peak_mib": 8.277,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.808,
+            "bytes": 231,
+            "peak_mib": 8.273,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.265,
+            "bytes": 231,
+            "peak_mib": 8.242,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.222,
+            "bytes": 231,
+            "peak_mib": 8.27,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 10.313,
+            "bytes": 231,
+            "peak_mib": 8.258,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 11.159,
+            "bytes": 231,
+            "peak_mib": 8.246,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 8.783,
+            "bytes": 231,
+            "peak_mib": 8.273,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 10.411,
+            "bytes": 231,
+            "peak_mib": 8.242,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.009,
+            "bytes": 231,
+            "peak_mib": 8.246,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.037,
+            "bytes": 231,
+            "peak_mib": 8.219,
+            "stdout_tokens": 82
+          },
+          {
+            "ms": 9.348,
+            "bytes": 231,
+            "peak_mib": 8.211,
+            "stdout_tokens": 82
+          }
+        ],
+        "argv_tokens": 22,
+        "exit_code": 0,
+        "median": {
+          "ms": 13.626,
+          "bytes": 231,
+          "peak_mib": 8.246,
+          "stdout_tokens": 82
+        },
+        "p95_ms": 18.524
+      },
+      {
+        "task": "snippet",
+        "tool": "rg",
+        "argv": [
+          "rg",
+          "-no",
+          ".{0,16}failure.{0,16}",
+          "r.log"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 23.514,
+            "bytes": 49,
+            "peak_mib": 6.664,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 23.373,
+            "bytes": 49,
+            "peak_mib": 6.656,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 25.956,
+            "bytes": 49,
+            "peak_mib": 6.781,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 24.433,
+            "bytes": 49,
+            "peak_mib": 6.754,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 23.328,
+            "bytes": 49,
+            "peak_mib": 6.715,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 26.009,
+            "bytes": 49,
+            "peak_mib": 6.754,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 23.999,
+            "bytes": 49,
+            "peak_mib": 6.773,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 26.142,
+            "bytes": 49,
+            "peak_mib": 6.785,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 23.677,
+            "bytes": 49,
+            "peak_mib": 6.805,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 22.812,
+            "bytes": 49,
+            "peak_mib": 6.777,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 59.264,
+            "bytes": 49,
+            "peak_mib": 6.754,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 20.637,
+            "bytes": 49,
+            "peak_mib": 6.781,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 24.3,
+            "bytes": 49,
+            "peak_mib": 6.812,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 26.268,
+            "bytes": 49,
+            "peak_mib": 6.797,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 24.899,
+            "bytes": 49,
+            "peak_mib": 6.777,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 21.828,
+            "bytes": 49,
+            "peak_mib": 6.789,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 22.289,
+            "bytes": 49,
+            "peak_mib": 6.809,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.443,
+            "bytes": 49,
+            "peak_mib": 6.809,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.514,
+            "bytes": 49,
+            "peak_mib": 6.777,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.375,
+            "bytes": 49,
+            "peak_mib": 6.848,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.752,
+            "bytes": 49,
+            "peak_mib": 6.805,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.473,
+            "bytes": 49,
+            "peak_mib": 6.699,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.152,
+            "bytes": 49,
+            "peak_mib": 6.785,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 15.481,
+            "bytes": 49,
+            "peak_mib": 6.797,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 16.84,
+            "bytes": 49,
+            "peak_mib": 6.797,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.144,
+            "bytes": 49,
+            "peak_mib": 6.777,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.952,
+            "bytes": 49,
+            "peak_mib": 6.793,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 13.403,
+            "bytes": 49,
+            "peak_mib": 6.812,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.525,
+            "bytes": 49,
+            "peak_mib": 6.777,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.807,
+            "bytes": 49,
+            "peak_mib": 6.773,
+            "stdout_tokens": 15
+          },
+          {
+            "ms": 14.074,
+            "bytes": 49,
+            "peak_mib": 6.766,
+            "stdout_tokens": 15
+          }
+        ],
+        "argv_tokens": 21,
+        "exit_code": 0,
+        "median": {
+          "ms": 21.828,
+          "bytes": 49,
+          "peak_mib": 6.781,
+          "stdout_tokens": 15
+        },
+        "p95_ms": 26.268
+      },
+      {
+        "task": "byte_diff",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "diff",
+          "a.bin",
+          "b.bin",
+          "--compact"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 18.108,
+            "bytes": 921,
+            "peak_mib": 8.094,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 16.742,
+            "bytes": 921,
+            "peak_mib": 8.168,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 15.403,
+            "bytes": 921,
+            "peak_mib": 8.137,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 15.4,
+            "bytes": 921,
+            "peak_mib": 8.145,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 14.405,
+            "bytes": 921,
+            "peak_mib": 8.141,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 15.335,
+            "bytes": 921,
+            "peak_mib": 8.164,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 15.955,
+            "bytes": 921,
+            "peak_mib": 8.145,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 18.838,
+            "bytes": 921,
+            "peak_mib": 8.07,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 13.617,
+            "bytes": 921,
+            "peak_mib": 8.164,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 14.66,
+            "bytes": 921,
+            "peak_mib": 8.148,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 16.236,
+            "bytes": 921,
+            "peak_mib": 8.152,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 15.436,
+            "bytes": 921,
+            "peak_mib": 8.148,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 16.307,
+            "bytes": 921,
+            "peak_mib": 8.148,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 14.855,
+            "bytes": 921,
+            "peak_mib": 8.148,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 13.02,
+            "bytes": 921,
+            "peak_mib": 8.137,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 19.995,
+            "bytes": 921,
+            "peak_mib": 8.137,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 11.186,
+            "bytes": 921,
+            "peak_mib": 8.148,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 11.564,
+            "bytes": 921,
+            "peak_mib": 8.137,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 10.915,
+            "bytes": 921,
+            "peak_mib": 8.121,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.069,
+            "bytes": 921,
+            "peak_mib": 8.086,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.201,
+            "bytes": 921,
+            "peak_mib": 8.145,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 10.111,
+            "bytes": 921,
+            "peak_mib": 8.137,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.255,
+            "bytes": 921,
+            "peak_mib": 8.145,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.158,
+            "bytes": 921,
+            "peak_mib": 8.141,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.409,
+            "bytes": 921,
+            "peak_mib": 8.145,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 8.529,
+            "bytes": 921,
+            "peak_mib": 8.16,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.895,
+            "bytes": 921,
+            "peak_mib": 8.148,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.315,
+            "bytes": 921,
+            "peak_mib": 8.168,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 8.305,
+            "bytes": 921,
+            "peak_mib": 8.137,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 9.389,
+            "bytes": 921,
+            "peak_mib": 8.133,
+            "stdout_tokens": 562
+          },
+          {
+            "ms": 8.666,
+            "bytes": 921,
+            "peak_mib": 8.156,
+            "stdout_tokens": 562
+          }
+        ],
+        "argv_tokens": 15,
+        "exit_code": 0,
+        "median": {
+          "ms": 13.02,
+          "bytes": 921,
+          "peak_mib": 8.145,
+          "stdout_tokens": 562
+        },
+        "p95_ms": 18.838
+      },
+      {
+        "task": "byte_diff",
+        "tool": "cmp",
+        "argv": [
+          "cmp",
+          "-l",
+          "a.bin",
+          "b.bin"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 95.556,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 88.013,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 97.124,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 91.052,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 95.333,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 94.935,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 90.398,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 95.459,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 87.757,
+            "bytes": 3500,
+            "peak_mib": 9.363,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 94.781,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 88.644,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 91.35,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 94.873,
+            "bytes": 3500,
+            "peak_mib": 9.363,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 90.665,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 86.76,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 92.824,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 65.453,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 63.17,
+            "bytes": 3500,
+            "peak_mib": 9.363,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 50.347,
+            "bytes": 3500,
+            "peak_mib": 9.367,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 52.358,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 51.076,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 55.274,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 49.164,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 50.831,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 54.636,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 49.449,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 48.94,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 50.884,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 48.959,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 50.145,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1889
+          },
+          {
+            "ms": 50.084,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1889
+          }
+        ],
+        "argv_tokens": 12,
+        "exit_code": 1,
+        "median": {
+          "ms": 86.76,
+          "bytes": 3500,
+          "peak_mib": 9.355,
+          "stdout_tokens": 1889
+        },
+        "p95_ms": 95.556
+      },
+      {
+        "task": "byte_diff",
+        "tool": "fc",
+        "argv": [
+          "fc",
+          "/b",
+          "a.bin",
+          "b.bin"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 11.231,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 10.344,
+            "bytes": 4283,
+            "peak_mib": 4.348,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.24,
+            "bytes": 4283,
+            "peak_mib": 4.348,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 10.842,
+            "bytes": 4283,
+            "peak_mib": 4.379,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.51,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 19.187,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 10.715,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.175,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 11.95,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 11.43,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.857,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 14.745,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.505,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 14.07,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.766,
+            "bytes": 4283,
+            "peak_mib": 4.375,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 11.675,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 12.27,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 7.873,
+            "bytes": 4283,
+            "peak_mib": 4.359,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.867,
+            "bytes": 4283,
+            "peak_mib": 4.344,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 7.101,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.767,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 7.208,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 7.484,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 7.718,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 9.606,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 7.212,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.673,
+            "bytes": 4283,
+            "peak_mib": 4.359,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.158,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.968,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.591,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2514
+          },
+          {
+            "ms": 6.369,
+            "bytes": 4283,
+            "peak_mib": 4.375,
+            "stdout_tokens": 2514
+          }
+        ],
+        "argv_tokens": 12,
+        "exit_code": 1,
+        "median": {
+          "ms": 10.715,
+          "bytes": 4283,
+          "peak_mib": 4.363,
+          "stdout_tokens": 2514
+        },
+        "p95_ms": 14.745
+      },
+      {
+        "task": "csv_copy",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "write",
+          "failed.csv",
+          "--from",
+          "jobs.csv",
+          "--where",
+          "status = failed",
+          "--report-fields",
+          "job,code"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 16.002,
+            "bytes": 326,
+            "peak_mib": 8.387,
+            "stdout_tokens": 114
+          },
+          {
+            "ms": 19.918,
+            "bytes": 326,
+            "peak_mib": 8.332,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 19.318,
+            "bytes": 326,
+            "peak_mib": 8.355,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 18.636,
+            "bytes": 326,
+            "peak_mib": 8.332,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 22.012,
+            "bytes": 326,
+            "peak_mib": 8.332,
+            "stdout_tokens": 111
+          },
+          {
+            "ms": 18.129,
+            "bytes": 326,
+            "peak_mib": 8.312,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 26.415,
+            "bytes": 326,
+            "peak_mib": 8.379,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 18.295,
+            "bytes": 326,
+            "peak_mib": 8.359,
+            "stdout_tokens": 110
+          },
+          {
+            "ms": 17.072,
+            "bytes": 326,
+            "peak_mib": 8.379,
+            "stdout_tokens": 115
+          },
+          {
+            "ms": 16.681,
+            "bytes": 326,
+            "peak_mib": 8.355,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 18.148,
+            "bytes": 326,
+            "peak_mib": 8.395,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 17.332,
+            "bytes": 326,
+            "peak_mib": 8.395,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 19.458,
+            "bytes": 326,
+            "peak_mib": 8.328,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 17.664,
+            "bytes": 326,
+            "peak_mib": 8.379,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 17.218,
+            "bytes": 326,
+            "peak_mib": 8.363,
+            "stdout_tokens": 111
+          },
+          {
+            "ms": 17.051,
+            "bytes": 326,
+            "peak_mib": 8.32,
+            "stdout_tokens": 114
+          },
+          {
+            "ms": 14.668,
+            "bytes": 326,
+            "peak_mib": 8.332,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 13.372,
+            "bytes": 326,
+            "peak_mib": 8.332,
+            "stdout_tokens": 111
+          },
+          {
+            "ms": 13.199,
+            "bytes": 326,
+            "peak_mib": 8.355,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 11.179,
+            "bytes": 326,
+            "peak_mib": 8.383,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 10.871,
+            "bytes": 326,
+            "peak_mib": 8.363,
+            "stdout_tokens": 111
+          },
+          {
+            "ms": 10.935,
+            "bytes": 326,
+            "peak_mib": 8.297,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 9.65,
+            "bytes": 326,
+            "peak_mib": 8.363,
+            "stdout_tokens": 114
+          },
+          {
+            "ms": 10.544,
+            "bytes": 326,
+            "peak_mib": 8.363,
+            "stdout_tokens": 111
+          },
+          {
+            "ms": 12.464,
+            "bytes": 326,
+            "peak_mib": 8.332,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 11.572,
+            "bytes": 326,
+            "peak_mib": 8.363,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 11.1,
+            "bytes": 326,
+            "peak_mib": 8.367,
+            "stdout_tokens": 109
+          },
+          {
+            "ms": 10.789,
+            "bytes": 326,
+            "peak_mib": 8.348,
+            "stdout_tokens": 113
+          },
+          {
+            "ms": 12.257,
+            "bytes": 326,
+            "peak_mib": 8.336,
+            "stdout_tokens": 112
+          },
+          {
+            "ms": 10.514,
+            "bytes": 326,
+            "peak_mib": 8.395,
+            "stdout_tokens": 110
+          },
+          {
+            "ms": 10.798,
+            "bytes": 326,
+            "peak_mib": 8.348,
+            "stdout_tokens": 114
+          }
+        ],
+        "argv_tokens": 30,
+        "exit_code": 0,
+        "median": {
+          "ms": 16.002,
+          "bytes": 326,
+          "peak_mib": 8.355,
+          "stdout_tokens": 112
+        },
+        "p95_ms": 22.012
+      },
+      {
+        "task": "csv_copy",
+        "tool": "python",
+        "argv": [
+          "python",
+          "-I",
+          "-B",
+          "-S",
+          "-c",
+          "import csv,json\nwith open(\"jobs.csv\",\"rb\") as f:\n    lines=f.readlines()\nrows=csv.DictReader(b.decode() for b in lines)\nstart=1\nhits=[]\nfor r in rows:\n    if r[\"status\"]==\"failed\":\n        hits.append((r,b\"\".join(lines[start:rows.line_num])))\n    start=rows.line_num\n(row,raw),=hits\nwith open(\"failed.csv\",\"xb\") as f:\n    f.write(raw)\nprint(json.dumps({k:row[k] for k in (\"job\",\"code\")},separators=(\",\",\":\")))"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 50.974,
+            "bytes": 36,
+            "peak_mib": 11.848,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 52.698,
+            "bytes": 36,
+            "peak_mib": 11.82,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 52.79,
+            "bytes": 36,
+            "peak_mib": 11.902,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 61.235,
+            "bytes": 36,
+            "peak_mib": 11.887,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 60.025,
+            "bytes": 36,
+            "peak_mib": 11.879,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 56.023,
+            "bytes": 36,
+            "peak_mib": 11.898,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 49.596,
+            "bytes": 36,
+            "peak_mib": 11.84,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 55.27,
+            "bytes": 36,
+            "peak_mib": 11.879,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 53.523,
+            "bytes": 36,
+            "peak_mib": 11.816,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 48.814,
+            "bytes": 36,
+            "peak_mib": 12.012,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 48.632,
+            "bytes": 36,
+            "peak_mib": 12.008,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 59.888,
+            "bytes": 36,
+            "peak_mib": 11.848,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 52.896,
+            "bytes": 36,
+            "peak_mib": 11.938,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 58.404,
+            "bytes": 36,
+            "peak_mib": 11.863,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 50.158,
+            "bytes": 36,
+            "peak_mib": 11.914,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 50.538,
+            "bytes": 36,
+            "peak_mib": 11.859,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 39.082,
+            "bytes": 36,
+            "peak_mib": 11.934,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 34.927,
+            "bytes": 36,
+            "peak_mib": 11.883,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 31.732,
+            "bytes": 36,
+            "peak_mib": 11.902,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 31.727,
+            "bytes": 36,
+            "peak_mib": 11.957,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 31.078,
+            "bytes": 36,
+            "peak_mib": 11.84,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 31.091,
+            "bytes": 36,
+            "peak_mib": 11.852,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 34.015,
+            "bytes": 36,
+            "peak_mib": 11.902,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 32.224,
+            "bytes": 36,
+            "peak_mib": 11.867,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 31.499,
+            "bytes": 36,
+            "peak_mib": 11.844,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 28.909,
+            "bytes": 36,
+            "peak_mib": 11.91,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 30.906,
+            "bytes": 36,
+            "peak_mib": 11.898,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 30.853,
+            "bytes": 36,
+            "peak_mib": 11.828,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 30.843,
+            "bytes": 36,
+            "peak_mib": 11.91,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 30.344,
+            "bytes": 36,
+            "peak_mib": 11.938,
+            "stdout_tokens": 13
+          },
+          {
+            "ms": 29.847,
+            "bytes": 36,
+            "peak_mib": 11.883,
+            "stdout_tokens": 13
+          }
+        ],
+        "argv_tokens": 157,
+        "exit_code": 0,
+        "median": {
+          "ms": 48.632,
+          "bytes": 36,
+          "peak_mib": 11.883,
+          "stdout_tokens": 13
+        },
+        "p95_ms": 60.025
+      }
+    ]
+  },
+  "scattered": {
+    "versions": {
+      "spanpaw": "spanpaw 0.7.1",
+      "python": "Python 3.12.14",
+      "cmp": "cmp (GNU diffutils) 3.12",
+      "fc": "Windows fc.exe / 10.0.26300",
+      "tiktoken": "0.14.0",
+      "encoding": "o200k_base"
+    },
+    "system": "Windows",
+    "machine": "AMD64",
+    "warmups": 1,
+    "rounds": 31,
+    "shuffle_seed": 20261222,
+    "inputs": {
+      "a.bin": {
+        "bytes": 65700,
+        "sha256": "e3916df83dd520e717713c2c017944268d3d6a6104565c3866999b04bf9be263"
+      },
+      "b.bin": {
+        "bytes": 65700,
+        "sha256": "3f7092a65080ee707521645a27d8ffe5e12b80e91530d5f5aff397caaa919a9f"
+      },
+      "catalog.json": {
+        "bytes": 3103479,
+        "sha256": "1ecded2b6930a96bd378fe6691a2f3263fbcbff74b24fefbb7d3a3068bb2d6c4"
+      },
+      "jobs.csv": {
+        "bytes": 462,
+        "sha256": "7a0f39d2ab3f20c916383f7f1e96a7d4341792715044fcff01da7f0138907f96"
+      },
+      "r.log": {
+        "bytes": 200059,
+        "sha256": "0333bca27bd5a933a10b4d2f5a21f0631ea50c8f256d0ab087d1f8477d52241e"
+      },
+      "settings.json": {
+        "bytes": 163,
+        "sha256": "3b0b37729b33aeeda94becf9a33019ca00653affaf6554baa959a8c39bb98795"
+      },
+      "tasks.csv": {
+        "bytes": 3903025,
+        "sha256": "5cdf6432b6e2a5bafdd45e9cc19e06ba1ee9fc17ee86bd536c34367458194f6c"
+      },
+      "traffic.jsonl": {
+        "bytes": 672890,
+        "sha256": "3309c35d65334193b97ff1933ac26b5629705a59811600f5424d52fbf4b96b28"
+      }
+    },
+    "verified": {
+      "byte_diff": {
+        "start": 131,
+        "end": 65370,
+        "mismatches": 250,
+        "stride": 262
+      }
+    },
+    "results": [
+      {
+        "task": "byte_diff",
+        "tool": "spanpaw",
+        "argv": [
+          "spanpaw",
+          "diff",
+          "a.bin",
+          "b.bin",
+          "--compact",
+          "--packed"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 9.413,
+            "bytes": 2301,
+            "peak_mib": 8.145,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.273,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.578,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 10.443,
+            "bytes": 2301,
+            "peak_mib": 8.137,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.947,
+            "bytes": 2301,
+            "peak_mib": 8.156,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.816,
+            "bytes": 2301,
+            "peak_mib": 8.145,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.801,
+            "bytes": 2301,
+            "peak_mib": 8.145,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.621,
+            "bytes": 2301,
+            "peak_mib": 8.098,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.153,
+            "bytes": 2301,
+            "peak_mib": 8.16,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.28,
+            "bytes": 2301,
+            "peak_mib": 8.168,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.597,
+            "bytes": 2301,
+            "peak_mib": 8.164,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.633,
+            "bytes": 2301,
+            "peak_mib": 8.121,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.388,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.505,
+            "bytes": 2301,
+            "peak_mib": 8.164,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.944,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 10.13,
+            "bytes": 2301,
+            "peak_mib": 8.172,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.476,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.758,
+            "bytes": 2301,
+            "peak_mib": 8.152,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 10.732,
+            "bytes": 2301,
+            "peak_mib": 8.141,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.587,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.154,
+            "bytes": 2301,
+            "peak_mib": 8.145,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.876,
+            "bytes": 2301,
+            "peak_mib": 8.145,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 11.723,
+            "bytes": 2301,
+            "peak_mib": 8.145,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.843,
+            "bytes": 2301,
+            "peak_mib": 8.16,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.584,
+            "bytes": 2301,
+            "peak_mib": 8.156,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.966,
+            "bytes": 2301,
+            "peak_mib": 8.125,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.162,
+            "bytes": 2301,
+            "peak_mib": 8.059,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.124,
+            "bytes": 2301,
+            "peak_mib": 8.156,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 9.441,
+            "bytes": 2301,
+            "peak_mib": 8.078,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.899,
+            "bytes": 2301,
+            "peak_mib": 8.141,
+            "stdout_tokens": 1262
+          },
+          {
+            "ms": 8.975,
+            "bytes": 2301,
+            "peak_mib": 8.148,
+            "stdout_tokens": 1262
+          }
+        ],
+        "argv_tokens": 18,
+        "exit_code": 0,
+        "median": {
+          "ms": 9.162,
+          "bytes": 2301,
+          "peak_mib": 8.148,
+          "stdout_tokens": 1262
+        },
+        "p95_ms": 10.732
+      },
+      {
+        "task": "byte_diff",
+        "tool": "cmp",
+        "argv": [
+          "cmp",
+          "-l",
+          "a.bin",
+          "b.bin"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 50.588,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 53.787,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 51.244,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 49.854,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 53.095,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 50.334,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 53.142,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 47.688,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 50.139,
+            "bytes": 3500,
+            "peak_mib": 9.363,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.688,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 47.901,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.533,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.669,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 47.8,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.773,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 47.98,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.695,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 53.879,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 49.036,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 50.715,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 51.214,
+            "bytes": 3500,
+            "peak_mib": 9.352,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.952,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 47.518,
+            "bytes": 3500,
+            "peak_mib": 9.359,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 50.453,
+            "bytes": 3500,
+            "peak_mib": 9.363,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.666,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 47.926,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.567,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.305,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 50.52,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 49.916,
+            "bytes": 3500,
+            "peak_mib": 9.348,
+            "stdout_tokens": 1925
+          },
+          {
+            "ms": 48.535,
+            "bytes": 3500,
+            "peak_mib": 9.355,
+            "stdout_tokens": 1925
+          }
+        ],
+        "argv_tokens": 12,
+        "exit_code": 0,
+        "median": {
+          "ms": 48.952,
+          "bytes": 3500,
+          "peak_mib": 9.355,
+          "stdout_tokens": 1925
+        },
+        "p95_ms": 53.787
+      },
+      {
+        "task": "byte_diff",
+        "tool": "fc",
+        "argv": [
+          "fc",
+          "/b",
+          "a.bin",
+          "b.bin"
+        ],
+        "calls": 1,
+        "samples": [
+          {
+            "ms": 7.027,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.503,
+            "bytes": 4283,
+            "peak_mib": 4.375,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 7.485,
+            "bytes": 4283,
+            "peak_mib": 4.359,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.728,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.745,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.517,
+            "bytes": 4283,
+            "peak_mib": 4.383,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 7.278,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.444,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.503,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.914,
+            "bytes": 4283,
+            "peak_mib": 4.348,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.504,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.768,
+            "bytes": 4283,
+            "peak_mib": 4.379,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.911,
+            "bytes": 4283,
+            "peak_mib": 4.348,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.774,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.751,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 5.991,
+            "bytes": 4283,
+            "peak_mib": 4.387,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.652,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 7.056,
+            "bytes": 4283,
+            "peak_mib": 4.371,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 7.089,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 8.032,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.817,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 7.103,
+            "bytes": 4283,
+            "peak_mib": 4.348,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 9.18,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 7.276,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.383,
+            "bytes": 4283,
+            "peak_mib": 4.367,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.441,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.311,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.734,
+            "bytes": 4283,
+            "peak_mib": 4.352,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.935,
+            "bytes": 4283,
+            "peak_mib": 4.363,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.347,
+            "bytes": 4283,
+            "peak_mib": 4.359,
+            "stdout_tokens": 2566
+          },
+          {
+            "ms": 6.971,
+            "bytes": 4283,
+            "peak_mib": 4.355,
+            "stdout_tokens": 2566
+          }
+        ],
+        "argv_tokens": 12,
+        "exit_code": 1,
+        "median": {
+          "ms": 6.768,
+          "bytes": 4283,
+          "peak_mib": 4.363,
+          "stdout_tokens": 2566
+        },
+        "p95_ms": 8.032
+      }
+    ]
+  }
+}

@@ -10,11 +10,15 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0">v0.7.0 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SHA256SUMS">SHA-256</a><br>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1">v0.7.1 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SHA256SUMS">SHA-256</a><br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust, CLI and MCP, works offline"><br>
   <a href="README.md">中文</a> · <strong>English</strong><br>
   <a href="#quick-start">Quick start</a> · <a href="#six-tasks-you-can-try">Examples</a> · <a href="#connect-via-mcp">MCP</a> · <a href="#benchmarks">Results</a>
 </p>
+
+> **First session with an agent?** Start with `spanpaw help --agent`. Get 15 command templates, pagination and write guards in 359 tokens (`o200k_base`). In the extracted Windows `SpanPaw` folder, use `.\spanpaw.exe help --agent`.
+
+**Editing a workbook?** An Excel cell change with version discovery took 104 ms versus 430 ms with openpyxl in our 10,000-row test. For frequent log appends, prefer native append. [See all eight write comparisons](#benchmarks).
 
 ## One request, five files
 
@@ -47,7 +51,7 @@ A search with the default scope finds `web` in 13 locations across five files. P
 {"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}}
 ```
 
-The snippet shows one item from the response. The kit includes synthetic data and [verified locations and values](examples/multiformat-v0.6.0.json). On Windows, double-click **`demo.cmd`** for a five-step read-only run. Open **`showcase.html`** offline for bilingual charts, CLI commands and MCP arguments. Choose your authorized root before copying MCP arguments. The default needs only the `examples` folder.
+The snippet shows one item from the response. The kit includes synthetic data and [verified locations and values](examples/multiformat-v0.7.1.json). On Windows, double-click **`demo.cmd`** for a five-step read-only run. Open **`showcase.html`** offline for bilingual charts, CLI commands and MCP arguments. Choose your authorized root before copying MCP arguments. The default needs only the `examples` folder.
 
 <details>
 <summary><strong>Verify the report, slide and original log line</strong></summary>
@@ -65,7 +69,7 @@ The worksheet starts with a header and the log starts with data. Log line 21 is 
 
 ## Review one cell before you change it
 
-**Try it in v0.7.0** · Open PowerShell in the extracted `SpanPaw` folder. First review the proposed change and plan. Save the copy only after checking them.
+**Try it in v0.7.1** · Open PowerShell in the extracted `SpanPaw` folder. First review the proposed change and plan. Save the copy only after checking them.
 
 Mark the `build-cli` job as `reviewed` and keep the original report as evidence. The agent supplies a row condition, a column and a value. The table stays local.
 
@@ -160,7 +164,7 @@ Still images support cropping, rotation, resizing and rectangle fills. Send thes
 
 A PDF prints `12` above `34`. Elsewhere it draws `RESULT 12` and `48` in separate runs on the same line. Searching for `1234` should miss and `RESULT 1248` should match. SpanPaw uses text positions and glyph widths to distinguish these cases. Both are regression tests.
 
-| What can go wrong | What you can verify in v0.7.0 |
+| What can go wrong | What you can verify in v0.7.1 |
 | --- | --- |
 | Chinese text in PDFs printed from Edge, fillable forms | `ToUnicode` and `ActualText` recover the phrase “第一份中文文件”. A test form matched on one page both before and after flattening |
 | Mixed Chinese and numeric text in Word PDFs | `共计1248件` matched in all four Word 16 exports. Control lines in SimSun, Microsoft YaHei and DengXian retained the typed spaces in `共计 1248 件` |
@@ -214,7 +218,7 @@ The example above shows the unchanged path. Only re-query by ID if the latest co
 <p align="center">
 <picture>
   <source media="(max-width: 620px)" srcset="docs/assets/delivery.mobile.svg">
-  <img src="docs/assets/delivery.svg" width="100%" alt="Median CLI receipt of 118 tokens including build-cli and E0308. The exact 1 MiB record spans 15,421 lines.">
+  <img src="docs/assets/delivery.svg" width="100%" alt="Median CLI receipt of 116 tokens including build-cli and E0308. The exact 1 MiB record spans 15,421 lines.">
 </picture>
 </p>
 
@@ -231,12 +235,12 @@ The diagram uses `failed.csv` from the larger test. We repeated the task with **
 
 | Fresh process | Argument tokens | Output tokens | Total | Median time |
 | --- | ---: | ---: | ---: | ---: |
-| SpanPaw CLI | 34 | 118 | **152** | **20.61 ms** |
-| Inline Python | 172 | **13** | 185 | 65.56 ms |
+| SpanPaw CLI | 34 | 116 | **150** | **21.15 ms** |
+| Inline Python | 172 | **13** | 185 | 40.27 ms |
 
-Python prints only the two fields. A reusable script also avoids sending its code each time. SpanPaw returns verification details with the fields. A synthetic marker inside the log stayed out of both CLI and MCP replies. The complete MCP response, including its wrapper, measured 284 tokens in a separate call.
+Python prints only the two fields. A reusable script also avoids sending its code each time. SpanPaw returns verification details with the fields. A synthetic marker inside the log stayed out of both CLI and MCP replies. The complete MCP response, including its wrapper, measured 280 tokens in a separate call.
 
-<sub>Windows x64, warm filesystem, 31 interleaved rounds. Arguments are compact JSON arrays without the executable. Output includes the final newline. Counts use o200k_base. The raw record count describes the cost of sending the original text to a model.</sub> [Raw runs](examples/handoff-v0.6.0.json) · [Reproduce](tools/check_handoff.py)
+<sub>Windows x64, warm filesystem, 31 interleaved rounds. Arguments are compact JSON arrays without the executable. Output includes the final newline. Counts use o200k_base. The raw record count describes the cost of sending the original text to a model.</sub> [Raw runs](examples/handoff-v0.7.1.json) · [Reproduce](tools/check_handoff.py)
 
 **What if the selection is wrong?** The default requires exactly one match. Other checks stop a copy if the name is taken, the receipt would exceed its budget or a supplied source version has changed. The fixture verifies all five refusal cases, including zero and multiple matches.
 
@@ -334,14 +338,14 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 ## Quick start
 
-**0.7.0 preview** · One Windows x64 executable, about 9.35 MiB with its tokenizer · [MITNC-1.0](LICENSE)
+**0.7.1 preview** · One Windows x64 executable, about 9.40 MiB with its tokenizer · [MITNC-1.0](LICENSE)
 
 > **Upgrading from v0.6** · Replace the binary or reinstall the MCPB and restart the server. Re-read files affected by encoding, form or formula issues. The MCPB stays read-only by default. Editing needs an explicit grant.
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.0/SpanPaw-v0.7.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.7.0-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.7.1-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -389,7 +393,7 @@ On macOS or Linux, build with the same Cargo command and run the binary directly
 </picture>
 </p>
 
-Run these examples from the repository or portable kit root. The examples use bundled data and create new files only. Run `python -B tools/check_examples.py .\spanpaw.exe` to check all six in a temporary directory with Python 3.10+ and its standard library. [Recorded results](examples/edge-cases-v0.6.0.json)
+Run these examples from the repository or portable kit root. The examples use bundled data and create new files only. Run `python -B tools/check_examples.py .\spanpaw.exe` to check all six in a temporary directory with Python 3.10+ and its standard library. [Recorded results](examples/edge-cases-v0.7.1.json)
 
 ### ① Go straight to the evidence
 
@@ -415,9 +419,9 @@ Run these examples from the repository or portable kit root. The examples use bu
 
 | Per-reply cap | First reply | Rows per page | Output for all six |
 | --- | --- | --- | ---: |
-| Default | 607 bytes · 186 tokens | 6 | 186 tokens |
-| 512 bytes | 438 bytes · 141 tokens | 3 + 3 | 258 tokens |
-| 512 bytes and 130 tokens | 361 bytes · 117 tokens | 2 + 2 + 2 | 328 tokens |
+| Default | 607 bytes · 185 tokens | 6 | 185 tokens |
+| 512 bytes | 438 bytes · 138 tokens | 3 + 3 | 254 tokens |
+| 512 bytes and 130 tokens | 361 bytes · 115 tokens | 2 + 2 + 2 | 324 tokens |
 
 The second result fits the client but exceeds the model’s single-call allowance. With both limits, **every page fits and all six records match the original result**. For `more`, repeat the same command with `--cursor` set to `next` until `done`.
 
@@ -579,7 +583,7 @@ The second file is deliberately absent. The batch returns `partial` and the CLI 
 
 The search in `build.log` finished. The error is on line 4 at `[74, 140)`. The second file has its own `NOT_FOUND` error. Keep the successful result and retry only the corrected path. Recheck the first version if the file may have changed.
 
-**Replay these cases** with `python -B tools/check_examples.py .\spanpaw.exe`. The core checks include the PDF text layer. Optionally add `--tokens` for tiktoken with the o200k_base vocabulary, `--jq jq` for jq or `--ocr` for local OCR. [The recorded results](examples/edge-cases-v0.6.0.json) omit machine paths and raw cursors.
+**Replay these cases** with `python -B tools/check_examples.py .\spanpaw.exe`. The core checks include the PDF text layer. Optionally add `--tokens` for tiktoken with the o200k_base vocabulary, `--jq jq` for jq or `--ocr` for local OCR. [The recorded results](examples/edge-cases-v0.7.1.json) omit machine paths and raw cursors.
 
 **More ways to use it.** Search up to 64 files in one call. For a complete text or binary file, use `read --full` and verify consecutive ranges and versions. A small preview of the bundled cover uses about 94% fewer image bytes. A persistent MCP session can reuse parsed documents or disable document caching for sensitive tasks.
 
@@ -587,22 +591,55 @@ For a short text file, a single JSON value, recursive code search or a table joi
 
 ## Benchmarks
 
-The performance and token figures below come from the bundled v0.6.0 measurements. See the [v0.7.0 release notes](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0) for editing and extraction fixes.
+These measurements use **SpanPaw v0.7.1 on Windows x64**. Each comparison uses matching inputs and checks the requested result. In-place writes and staged publication have separate baselines.
+
+### How many writes does it take to change 1,000 positions?
+
+In a 4,096,000-byte file, change 14 bytes at each of 1,000 positions. Submit one `--edits -` array for **one guarded commit** and one complete result. If every equal-width byte replacement already matches, `--if-version` skips staging and returns `changed:false` and `committed:false`.
+
+| Task | Version known | Inspect then commit | Dry run then commit by plan | Staged reference |
+| --- | ---: | ---: | ---: | ---: |
+| Overwrite 10 B in the middle of a 1 GiB log | 1,372 | 1,377 | 4,095 | Python 1,552 |
+| Append one 100 B line to a 1 GiB log | 1,456 | 1,461 | 2,831 | Python 1,524 |
+| Overwrite 1,000 distinct positions in one batch | 14.37 | 18.50 | 36.42 | Python 15.35 |
+| Replace 1,000 occurrences of one literal | 17.25 | 21.10 | 33.09 | Python 16.65 |
+| Update the final status in 125,000 JSON rows | 106.50 | 110.75 | 184.50 | Python 224.66 · jq 826.79 |
+| Edit Excel row 9,001 and retain another sheet’s formula | 97.33 | 104.03 | 185.00 | openpyxl 430.18 |
+| Change one marker in Word paragraph 1,801 | 15.78 | 21.85 | 27.11 | python-docx 49.91 |
+| Change one ZIP member and preserve 16 others | 20.20 | 26.16 | 43.75 | zipfile 135.03 |
+
+**Median milliseconds, lower is faster.** Warm Windows x64 file cache. SpanPaw uses a resident MCP process including client JSON and transport. Python libraries are loaded, jq includes startup. Staged references flush a temporary file before replacement. Three rounds per 1 GiB task, eleven for the others. Restoration and checks run outside each timer. The JSON test checks values and original bytes. SpanPaw retained unrelated whitespace and the spelling `1.2300`. Independent readers verified spreadsheet values, formulas, paragraphs and selected styles.
+
+**Prefer native append for continuous logs.** Direct Win32 writes with flush took 3.02 ms for append and 3.52 ms for the 10 B overwrite. SpanPaw still stages a full result for real changes. A backup adds a second copy. For review, `--dry-run` and `--if-plan` check source and result content. Direct writes avoid copying a large file but may leave partial changes on interruption.
+
+### What does a first preview cost? What about the next look?
+
+| Preview with a 480 px long edge | SpanPaw MCP | Windows WIC | Pillow |
+| --- | ---: | ---: | ---: |
+| 4,000 × 3,000 JPEG | 31.37 ms | **13.74 ms** | 27.14 ms |
+| 1,920 × 1,080 PNG | **21.92 ms** | 37.81 ms | 32.49 ms |
+
+Medians over 21 uncached preview requests. SpanPaw and WIC include a process round trip, Pillow runs in process. All return Base64. Encoding, output size and quality differ. Against a full decode and Lanczos resize, JPEG PSNR was 43.31, 39.24 and 40.46 dB respectively. WIC leads for dimension checks and first-look JPEG latency.
+
+Alternate 240 and 480 px previews of that JPEG in one MCP session. Returning to 480 took **0.94 ms** over 19 rounds (median). The server checks source bytes before reuse. On Windows, eligible large baseline JPEG previews use native downsampling. Image edits and OCR keep full decoding.
+
+[Edit measurements](examples/edits-v0.7.1.json) · [Preview, quality and cache measurements](examples/previews-v0.7.1.json) · [Edit benchmark](tools/compare_edits.py) · [Image benchmark](tools/compare_previews.py) · [Reproduction steps](docs/benchmarks.md)
+
 
 **Read each pair independently. Lower is better.** These charts measure latency, peak working set or output length. Each pair uses the same input and independently checked answers.
 
 <p align="center">
 <picture>
   <source media="(max-width: 620px)" srcset="docs/assets/comparisons.mobile.svg">
-  <img src="docs/assets/comparisons.svg" width="100%" alt="Excel lookup 23.13 vs 318.67 ms, JSON peak working set 9.43 vs 63.17 MiB, sparse edits 1,262 vs 1,925 tokens and short log 438 vs 360 tokens.">
+  <img src="docs/assets/comparisons.svg" width="100%" alt="Excel lookup 30.78 vs 345.31 ms, JSON peak working set 10.89 vs 61.65 MiB, sparse edits 1,262 vs 1,925 tokens and short log 436 vs 360 tokens.">
 </picture>
 </p>
 
-- **Lookups.** Reading the last Excel row was about 13.8× faster than openpyxl in this run. For five files at once, the CLI was close to the warm Python readers. A connected MCP server took 2.15 ms.
-- **Memory.** Looking up the last of 100,000 JSON entries used a peak working set of 9.43 MiB versus 63.17 MiB with `jq`. For just the value, `jq` printed fewer tokens.
-- **Context.** Keeping all 250 scattered offsets and both byte values, `diff --packed --compact` used about 34% fewer output tokens than `cmp -l`. For a full 1,286-byte log, `cat` saved 78 tokens.
+- **Lookups.** The last Excel row took about one eleventh of the openpyxl time from the CLI. A five-file search took 2.20 ms with MCP, 10.04 ms in warm Python and 13.70 ms from a fresh CLI process.
+- **Memory.** Looking up the last of 100,000 JSON entries used a peak working set of 10.89 MiB versus 61.65 MiB with `jq`. For just the value, `jq` printed fewer tokens.
+- **Context.** Keeping all 250 scattered offsets and both byte values, `diff --packed --compact` used about 34% fewer output tokens than `cmp -l`. For a full 1,286-byte log, `cat` saved 76 tokens.
 
-Windows x64, warm filesystem. Time and memory are medians over 31 runs. CLI timings include process startup. Python was already running for openpyxl. Diff output uses 31 runs, the short log uses one complete read. Token counts use `o200k_base` on stdout including the final newline. [Documents](examples/compare-documents-v0.6.0.json) · [CLI](examples/cli-tasks-v0.6.0.json) · [Full reads](examples/full-read-v0.6.0.json)
+Windows x64, warm filesystem. Time and memory are medians over 31 runs. CLI timings include process startup. Python was already running for openpyxl. Diff output uses 31 runs, the short log uses one complete read. Token counts use `o200k_base` on stdout including the final newline. [Documents](examples/compare-documents-v0.7.1.json) · [CLI](examples/cli-tasks-v0.7.1.json) · [Full reads](examples/full-read-v0.7.1.json)
 
 ### Document tasks by elapsed time
 
@@ -610,24 +647,24 @@ Windows x64, warm file cache, 31 rounds. Each round checked the requested result
 
 | Task | SpanPaw CLI | Resident MCP | Other tool |
 | --- | ---: | ---: | --- |
-| Find 13 `web` locations in five files with the default scope | 9.53 | **2.15** | Warm Python readers 9.57 |
-| 25,000 Excel records, fetch worksheet row 25,001 | 23.13 | **16.22** | openpyxl 318.67, Python ZIP + XML 123.50 |
-| Group 5xx responses by service in that workbook | 45.11 | **37.96** | openpyxl 332.75 |
-| Find the first failed web request in that workbook | 7.61 | **0.70** | openpyxl 2.31 |
-| Check 274 words on page 90 of a 160-page PDF | 9.39 | **2.30** | `pdftotext` 12.02, pypdf 13.30 |
-| Search the PDF for six matching page numbers | 19.87 | **9.14** | `pdftotext` + Python page filter 56.61 |
-| Find 11 matches in 1,024 Word paragraphs | 8.82 | **1.89** | .NET ZIP + XML 2.12, python-docx 73.89 |
-| Read 45 words from slide 3 | 7.51 | **0.58** | Python ZIP + XML 0.86 |
-| Inspect one JPEG's dimensions | 7.07 | 0.37 | Windows WIC **0.09**, Pillow 0.18 |
-| Inspect 40 JPEGs together | 10.22 | 3.71 | WIC up to 8 threads **1.79**, Pillow 2.66 |
+| Find 13 `web` locations in five files with the default scope | 13.70 | **2.20** | Warm Python readers 10.04 |
+| 25,000 Excel records, fetch worksheet row 25,001 | 30.78 | **19.57** | openpyxl 345.31, Python ZIP + XML 129.28 |
+| Group 5xx responses by service in that workbook | 53.98 | **39.78** | openpyxl 354.34 |
+| Find the first failed web request in that workbook | 11.68 | **0.93** | openpyxl 2.40 |
+| Check 274 words on page 90 of a 160-page PDF | 13.38 | **2.49** | `pdftotext` 13.98, pypdf 14.64 |
+| Search the PDF for six matching page numbers | 23.64 | **10.92** | `pdftotext` + Python page filter 63.57 |
+| Find 11 matches in 1,024 Word paragraphs | 11.88 | **2.29** | .NET ZIP + XML 2.56, python-docx 79.74 |
+| Read 45 words from slide 3 | 11.38 | **0.81** | Python ZIP + XML 0.96 |
+| Inspect one JPEG's dimensions | 11.28 | 0.55 | Windows WIC **0.10**, Pillow 0.18 |
+| Inspect 40 JPEGs together | 16.34 | 4.60 | WIC up to 8 threads **2.64**, Pillow 3.02 |
 
-**How to choose.** Native APIs lead on image dimensions. For a late Excel row or full PDF search, the CLI saved time even with process startup. The five-file CLI search and warm Python readers finished in similar times. A resident MCP client can use one request and response format across those file types.
+**Choosing a tool.** Native APIs lead on image dimensions. For a late Excel row or full PDF search, the CLI saved time even with process startup. Reusing an MCP session paid off for the mixed-file search.
 
 CLI and `pdftotext` launch a fresh process each time. MCP includes local transport and JSON parsing with **the document cache disabled in this table**. System APIs and Python libraries run in existing processes. The mixed baseline combines ZIP/XML, pypdf, openpyxl and line splitting. PDF checks compare word order. Inputs, system load and tool settings affect these results.
 
-[31 rounds and p95](examples/compare-documents-v0.6.0.json) · [Full reads for six files](examples/full-read-v0.6.0.json) · [120 CLI/MCP response pairs under a 400-token cap](examples/bounded-400-v0.6.0.json)
+[31 rounds and p95](examples/compare-documents-v0.7.1.json) · [Full reads for six files](examples/full-read-v0.7.1.json) · [119 CLI/MCP response pairs under a 400-token cap](examples/bounded-400-v0.7.1.json)
 
-**Large file check.** Finding the last line in a 2 GiB file took a median 177.89 ms over 11 runs, with a peak working set of 7.72 MiB. File-to-file, stdin-to-file and file-to-stdout transfers each passed a full 2 GiB SHA-256 check once. [Large file results](examples/large-io-v0.6.0.jsonl)
+**Large file check.** Finding the last line in a 2 GiB file took a median 295.40 ms over 11 runs, with a peak working set of 9.13 MiB. File-to-file, stdin-to-file and file-to-stdout transfers each passed a full 2 GiB SHA-256 check once. [Large file results](examples/large-io-v0.7.1.jsonl)
 
 <details>
 <summary><strong>Log scans, early hits, misses and repeat reads over MCP</strong></summary>
@@ -638,14 +675,14 @@ For each pair, search the same roughly 200 MiB log for a literal and verify line
 
 | Result requested | SpanPaw | ripgrep default | SpanPaw | ripgrep `--no-mmap` |
 | --- | ---: | ---: | ---: | ---: |
-| First three matching lines | 7.84 | **7.74** | 7.92 | 8.02 |
-| Only match at EOF | **24.56** | 101.66 | **25.02** | 48.58 |
-| Full scan to establish no match | **24.52** | 90.53 | **24.13** | 47.87 |
-| Chinese phrase at EOF in a multilingual variable-width log | **30.35** | 112.12 | **30.59** | 53.06 |
+| First three matching lines | 12.30 | **9.98** | 13.23 | **11.05** |
+| Only match at EOF | **41.18** | 114.50 | **28.29** | 51.99 |
+| Full scan to establish no match | **30.15** | 102.74 | **37.33** | 61.42 |
+| Chinese phrase at EOF in a multilingual variable-width log | **51.24** | 162.09 | **50.74** | 83.43 |
 
-Each pair was timed independently. For the EOF hit, SpanPaw's peak working set was about 7.7 MiB. Mapped pages contribute to the default ripgrep working set. With `--no-mmap`, ripgrep used about 6.4 MiB. This test excludes recursive search, regular expressions and cold disk access.
+Each pair was timed independently. For the EOF hit, SpanPaw's peak working set was about 9.2 MiB. Mapped pages contribute to the default ripgrep working set. With `--no-mmap`, ripgrep used about 6.4 MiB. This test excludes recursive search, regular expressions and cold disk access.
 
-[Paired runs](examples/cli-search-v0.6.0.jsonl) · [Large file results](examples/large-io-v0.6.0.jsonl) · [Reproduction](docs/agent-use.md)
+[Paired runs](examples/cli-search-v0.7.1.jsonl) · [Large file results](examples/large-io-v0.7.1.jsonl) · [Reproduction](docs/agent-use.md)
 
 ## 🗂️ Does a second question require parsing the file again?
 
@@ -653,10 +690,10 @@ SpanPaw reopens and checks the source in the same MCP session. Eligible files ca
 
 | Repeat request | ms |
 | --- | ---: |
-| Find `web` in five different file types | 1.06 |
+| Find `web` in five different file types | 1.05 |
 | Read the last Excel row | 0.40 |
-| Read page 90 of the PDF | 0.46 |
-| Find 11 matching Word paragraphs | 0.30 |
+| Read page 90 of the PDF | 0.37 |
+| Find 11 matching Word paragraphs | 0.35 |
 
 The in-memory cache holds up to eight entries with at most 4 MiB of source bytes and an estimated 8 MiB of parsed data in total. Reuse requires byte-for-byte equality. Entries disappear when the process exits. Set `SPANPAW_NO_CACHE=1` before starting MCP to disable parsed data caching.
 
@@ -673,29 +710,29 @@ For logs and tables a separate position index is available. The index holds posi
 
 | Task | Other tool | Arg tokens | Output tokens | Peak MiB | ms |
 | --- | --- | ---: | ---: | ---: | ---: |
-| One config field | `jq` | 21 / 15 | 51 / 4 | 6.68 / 6.14 | 8.49 / 8.92 |
-| 100k JSON items, match #732 | `jq` | 28 / 25 | 54 / 9 | 9.43 / 63.18 | 15.00 / 137.92 |
-| 100k JSON items, match #732 | Python | 28 / 83 | 54 / 10 | 9.43 / 47.13 | 15.00 / 90.26 |
-| 100k JSON items, last match | `jq` | 29 / 26 | 54 / 8 | 9.43 / 63.17 | 28.69 / 231.70 |
-| 100k JSON items, last match | Python | 29 / 84 | 54 / 9 | 9.43 / 47.14 | 28.69 / 95.28 |
-| 100k CSV records with line breaks, last match | DuckDB | 26 / 51 | 56 / 14 | 6.77 / 44.50 | 14.97 / 62.08 |
-| 12k requests, top two 5xx services | `jq` | 38 / 66 | 75 / 20 | 6.81 / 6.14 | 20.81 / 62.10 |
-| Snippet and line number | `rg -no` | 22 / 21 | 82 / 15 | 6.77 / 6.75 | 8.68 / 15.01 |
-| 250 consecutive changes | `cmp -l` | 15 / 12 | 562 / 1,889 | 6.63 / 9.32 | 9.06 / 43.47 |
-| 250 consecutive changes | `fc /b` | 15 / 12 | 562 / 2,514 | 6.63 / 4.34 | 9.06 / 7.71 |
-| 250 isolated changes | `cmp -l` | 18 / 12 | 1,262 / 1,925 | 6.63 / 9.32 | 8.34 / 42.90 |
-| 250 isolated changes | `fc /b` | 18 / 12 | 1,262 / 2,566 | 6.63 / 4.34 | 8.34 / 7.69 |
-| Copy 11 lines and report two fields | Python | 30 / 157 | 115 / 13 | 6.80 / 16.44 | 10.33 / 56.68 |
+| One config field | `jq` | 21 / 15 | 50 / 4 | 8.21 / 6.14 | 13.90 / 10.51 |
+| 100k JSON items, match #732 | `jq` | 28 / 25 | 57 / 9 | 10.89 / 61.66 | 23.88 / 132.47 |
+| 100k JSON items, match #732 | Python | 28 / 83 | 57 / 10 | 10.89 / 42.59 | 23.88 / 96.97 |
+| 100k JSON items, last match | `jq` | 29 / 26 | 57 / 8 | 10.89 / 61.65 | 47.09 / 201.62 |
+| 100k JSON items, last match | Python | 29 / 84 | 57 / 9 | 10.89 / 42.60 | 47.09 / 107.03 |
+| 100k CSV records with line breaks, last match | DuckDB | 26 / 51 | 58 / 14 | 8.32 / 44.93 | 24.82 / 95.05 |
+| 12k requests, top two 5xx services | `jq` | 38 / 66 | 76 / 20 | 8.34 / 6.17 | 30.58 / 56.08 |
+| Snippet and line number | `rg -no` | 22 / 21 | 82 / 15 | 8.25 / 6.78 | 13.63 / 21.83 |
+| 250 consecutive changes | `cmp -l` | 15 / 12 | 562 / 1,889 | 8.14 / 9.36 | 13.02 / 86.76 |
+| 250 consecutive changes | `fc /b` | 15 / 12 | 562 / 2,514 | 8.14 / 4.36 | 13.02 / 10.71 |
+| 250 isolated changes | `cmp -l` | 18 / 12 | 1,262 / 1,925 | 8.15 / 9.36 | 9.16 / 48.95 |
+| 250 isolated changes | `fc /b` | 18 / 12 | 1,262 / 2,566 | 8.15 / 4.36 | 9.16 / 6.77 |
+| Copy 11 lines and report two fields | Python | 30 / 157 | 112 / 13 | 8.36 / 11.88 | 16.00 / 48.63 |
 
-**A task that writes a file.** Save the one failed record from `jobs.csv` and report its job name and error code. Arguments plus output took **145** tokens for SpanPaw and **170** for inline Python. Both ran once and saved the same 380 bytes. Python printed two fields. SpanPaw also reported the match count, source version and commit status. If you already have a reusable script, you can avoid sending all 157 Python argument tokens each time.
+**A task that writes a file.** Save the one failed record from `jobs.csv` and report its job name and error code. Arguments plus output took **142** tokens for SpanPaw and **170** for inline Python. Both ran once and saved the same 380 bytes. Python printed two fields. SpanPaw also reported the match count, source version and commit status. If you already have a reusable script, you can avoid sending all 157 Python argument tokens each time.
 
-**Test conditions.** Windows x64 with SpanPaw 0.6.0, jq 1.8.2, ripgrep 15.2.0, Python 3.13.14, DuckDB CLI 2.0.1, GNU cmp 3.12 from Git for Windows and Windows `fc.exe`. Each command ran once to warm up, then 31 times in shuffled order. The table shows medians. Time includes launching a fresh process and capturing its output. Memory is that process’s peak working set. Fixture creation, validation and tokenization ran outside the timer. File caches were warm. Resident services, complex SQL and cold disk reads need separate measurements.
+**Test conditions.** Windows x64 with SpanPaw 0.7.1, jq 1.8.1, ripgrep 15.2.0, Python 3.12.14, DuckDB CLI 2.0.1, GNU cmp 3.12 from Git for Windows and Windows `fc.exe`. Each command ran once to warm up, then 31 times in shuffled order. The table shows medians. Time includes launching a fresh process and capturing its output. Memory is that process’s peak working set. Fixture creation, validation and tokenization ran outside the timer. File caches were warm. Resident services, complex SQL and cold disk reads need separate measurements.
 
 - Argument tokens cover a compact JSON array with normalized executable names. Output counts cover all of stdout including the final newline. Both use tiktoken 0.14.0 and `o200k_base`. Prompts, platform wrappers, model calls and network costs are excluded.
 - The JSON array has 100,000 objects. The CSV has 1,000 fields with quoted line breaks. The rank command uses a streaming `jq reduce inputs` filter. `rg -no` returns just the same excerpt and line number.
 - Both binary inputs are 65,700 bytes. The consecutive group changes `[65400,65650)`. The isolated group changes every 262nd byte from offset 131 and uses `diff --packed --compact`. The verifier checks all 250 offsets and both original values at each offset.
 
-[Input hashes, exact arguments, raw samples and p95](examples/cli-tasks-v0.6.0.json) · [Generator and answer checks](tools/compare_tasks.py)
+[Input hashes, exact arguments, raw samples and p95](examples/cli-tasks-v0.7.1.json) · [Generator and answer checks](tools/compare_tasks.py)
 
 </details>
 
@@ -727,7 +764,7 @@ For logs and tables a separate position index is available. The index holds posi
 | A full local copy | `write NEW_FILE --from FILE` | Verify `committed` and `bytes_written`. Only a receipt returns to chat. |
 | A specific answer | `search --locations`, `query --select` or `--count-by` | Check `state` and the count’s `exact` flag. One early hit cannot prove uniqueness. |
 
-**Small pages have a cost.** The 1,286-byte `traffic.jsonl` takes one page and 438 CLI output tokens by default. A cap of 400 takes two pages and 511 tokens in total. Each page carries metadata. When only a few fields matter, select them first. Set `--max-tokens` for an actual per-response constraint. [Full reads](examples/full-read-v0.6.0.json) · [400-token runs](examples/bounded-400-v0.6.0.json)
+**Small pages have a cost.** The 1,286-byte `traffic.jsonl` takes one page and 436 CLI output tokens by default. A cap of 400 takes two pages and 505 tokens in total. Each page carries metadata. When only a few fields matter, select them first. Set `--max-tokens` for an actual per-response constraint. [Full reads](examples/full-read-v0.7.1.json) · [400-token runs](examples/bounded-400-v0.7.1.json)
 
 <details>
 <summary><strong>Rebuild and verify a complete file in 512-byte replies</strong></summary>
@@ -765,7 +802,7 @@ print(len(data))
 <p align="center">
 <picture>
   <source media="(max-width: 620px)" srcset="docs/assets/traffic.mobile.svg">
-  <img src="docs/assets/traffic.svg" width="100%" alt="Of 12,000 generated requests, 3,000 had 5xx responses. api accounted for 1,500, worker for 1,000 and the rest for 500. Median CLI output was 73 tokens over nine runs.">
+  <img src="docs/assets/traffic.svg" width="100%" alt="Of 12,000 generated requests, 3,000 had 5xx responses. api accounted for 1,500, worker for 1,000 and the rest for 500. Median CLI output was 75 tokens over nine runs.">
 </picture>
 </p>
 
@@ -778,21 +815,21 @@ Run this on the **24 requests** in the starter file. You get 3 errors for `api`,
   --compact
 ```
 
-For 12,000 requests with the same distribution, the raw log takes **191,000 tokens**. Local grouping returns **73** with SpanPaw, including scope and file version. A `jq reduce` filter returns the same ranking in **20**. These [nine runs](examples/workflow-v0.6.0.json) use a different copy of the file from the 31-run comparison below. Version strings can change the count slightly.
+For 12,000 requests with the same distribution, the raw log takes **191,000 tokens**. Local grouping returns **75** with SpanPaw, including scope and file version. A `jq reduce` filter returns the same ranking in **20**. These [nine runs](examples/workflow-v0.7.1.json) use a different copy of the file from the 31-run comparison below. Version strings can change the count slightly.
 
 ### When does it actually save tokens?
 
 | Result requested | SpanPaw output | Other tool output |
 | --- | ---: | --- |
-| Enabled features from one config | 51 | `jq` **4** |
-| Top two services by 5xx count in 12,000 requests | 75 | `jq reduce` **20** |
+| Enabled features from one config | 50 | `jq` **4** |
+| Top two services by 5xx count in 12,000 requests | 76 | `jq reduce` **20** |
 | Line number and 16 characters either side of a match in a 200,059-byte line | 82 | `rg -no` **15** |
 | Both values for each of 250 consecutive changed bytes | **562** | `cmp -l` 1,889 · `fc /b` 2,514 |
 | Both values for 250 changes spaced 262 bytes apart | **1,262** | `cmp -l` 1,925 · `fc /b` 2,566 |
 
 **For single values and short snippets, `jq` and `rg` are more concise.** SpanPaw includes the version, locations and state for continuing a read or saving the source. `diff --packed --compact` separates sparse positions from the bytes on each side. In this case its output used about 34% fewer tokens than `cmp -l`. Both preserve every change.
 
-<sub>Median full CLI stdout including the final newline, measured with o200k_base over 31 interleaved runs per command. Each answer was independently checked. See below for arguments, memory and timing. [Full records](examples/cli-tasks-v0.6.0.json)</sub>
+<sub>Median full CLI stdout including the final newline, measured with o200k_base over 31 interleaved runs per command. Each answer was independently checked. See below for arguments, memory and timing. [Full records](examples/cli-tasks-v0.7.1.json)</sub>
 
 <details>
 <summary><strong>Page through results, save a bookmark and reassemble a split record</strong></summary>
@@ -909,7 +946,7 @@ MCP marks the last three states with `isError`. For `BUDGET_TOO_SMALL`, select f
 
 The CLI defaults to the current directory. Use `--root` to narrow it. Choose a trusted local folder. Path checks reject escapes and links, but the root is no substitute for OS isolation. File versions use identity, size and modification time, so some changes can go undetected.
 
-v0.7.0 supports guarded appends, replacements and edits. It can also edit Office and PDF text, XLSX cells, still images, individual ZIP members and gzip content. MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structured input is capped at 32 MiB per PDF, Office file, image, JSON document or archive. Individual Office XML parts allow 32 MiB, with 64 MiB of XML per XLSX/PPTX request. ZIP allows 32,768 entries and 32 MiB per expanded member. A line, record, page, paragraph or cell can carry up to 8 MiB. Use `read --full` for long sources.
+v0.7.1 supports guarded appends, replacements and edits. It can also edit Office and PDF text, XLSX cells, still images, individual ZIP members and gzip content. MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structured input is capped at 32 MiB per PDF, Office file, image, JSON document or archive. Individual Office XML parts allow 32 MiB, with 64 MiB of XML per XLSX/PPTX request. ZIP allows 32,768 entries and 32 MiB per expanded member. A line, record, page, paragraph or cell can carry up to 8 MiB. Use `read --full` for long sources.
 
 <details>
 <summary><strong>Find the latest error with one line of context on each side</strong></summary>
@@ -1111,7 +1148,7 @@ With `examples` as the authorized root, send `{"resource":"brand/spanpaw-cover.p
   ConvertFrom-Json | Select-Object width,height,image_bytes
 ```
 
-Try `spanpaw read examples/scanned-tickets.pdf --ocr --pages 1-2` for scanned PDFs and `spanpaw read receipt.jpg --ocr` for images. Windows defaults to the installed system OCR engine. Set `SPANPAW_OCR_LANG` to an installed language such as `zh-Hans-CN`. For other platforms or to use Tesseract, set `SPANPAW_TESSERACT` to a trusted absolute local executable path. Also set `SPANPAW_PDFTOPPM` for PDFs. External engines and language packs are separate installs. Follow cursors after at most eight pages per call. Check important names, numbers and low-quality scans against the original. [Vision and OCR results](examples/vision-v0.6.0.json)
+Try `spanpaw read examples/scanned-tickets.pdf --ocr --pages 1-2` for scanned PDFs and `spanpaw read receipt.jpg --ocr` for images. Windows defaults to the installed system OCR engine. Set `SPANPAW_OCR_LANG` to an installed language such as `zh-Hans-CN`. For other platforms or to use Tesseract, set `SPANPAW_TESSERACT` to a trusted absolute local executable path. Also set `SPANPAW_PDFTOPPM` for PDFs. External engines and language packs are separate installs. Follow cursors after at most eight pages per call. Check important names, numbers and low-quality scans against the original. [Current preview results](examples/previews-v0.7.1.json) · [Archived OCR sample from v0.6.0](examples/vision-v0.6.0.json)
 
 </details>
 
@@ -1243,7 +1280,7 @@ This match has `first: true` and `state=done`. There may be more matches. Use `-
 
 [Codex TOML](https://developers.openai.com/codex/config-reference) uses `mcp_servers`, [VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) uses `servers` and [Claude](https://code.claude.com/docs/en/mcp) uses `mcpServers`. Omitting `--client` prints `mcpServers`. We loaded the configuration in an isolated Codex environment and checked the JSON structure of the two other formats. Two Python MCP clients exercised direct discovery and the initialize handshake.
 
-**Expose only what the task needs.** The default server offers five read-only tools. Add `--tools inspect,query` to `mcp` to offer field discovery and queries. On the public build with `--tools query`, the measured `tools/list` response fell from **2,492** to **612** tokens. The server rejects calls to unlisted tools.
+**Expose only what the task needs.** The default server offers five read-only tools. Add `--tools inspect,query` to `mcp` to offer field discovery and queries. On the public build with `--tools query`, the measured `tools/list` response fell from **2,453** to **601** tokens. The server rejects calls to unlisted tools.
 
 | CLI command and purpose | MCP tool |
 | --- | --- |
@@ -1266,7 +1303,7 @@ For a manual install or upgrade, copy the **entire** `skills/query-local-files/`
 
 An isolated Codex CLI 0.177.4 session found the skill and handled explicit calls to all five read-only tools. To repeat this test with Python 3.11+ and Codex CLI installed, run `python -B tools/check_codex.py . --exercise` inside the extracted kit. This checks discovery and execution. It does not measure how often a model chooses SpanPaw.
 
-**Test edits in the v0.7.0 portable kit.** This check also covers Word, Excel, slides, PDF, images and compressed data. Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
+**Test edits in the v0.7.1 portable kit.** This check also covers Word, Excel, slides, PDF, images and compressed data. Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
 
 For inspection and editing alone, add `--tools inspect,edit` to `--write-root out --allow-edit`. The complete MCP `tools/list` reply measured 1,218 tokens with that selection and 4,080 with all seven tools. This measures discovery only, using `o200k_base`, protocol `2026-07-28` and request ID `1`. It excludes file contents.
 
@@ -1297,7 +1334,7 @@ Here are the `tools/call` parameters for the first trace that took at least 200 
 
 The result identifies `index`, ID `002`, at row 2 and bytes `[51, 102)`. Read `structuredContent` directly. A text block carries the same JSON for clients that need it. Count the MCP wrapper and duplicate text separately when planning context.
 
-Clients that consume `structuredContent` on its own can opt into `--structured-only`. This omits the text copy. Image blocks remain in `content`. By default the server includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). For the two-field `jobs.csv` query, median full MCP response size was **191 tokens** over [nine runs](examples/workflow-v0.6.0.json), or **104** in structured-only mode. `--max-tokens` limits the inner JSON. What reaches the model depends on the client.
+Clients that consume `structuredContent` on its own can opt into `--structured-only`. This omits the text copy. Image blocks remain in `content`. By default the server includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). For the two-field `jobs.csv` query, median full MCP response size was **195 tokens** over [nine runs](examples/workflow-v0.7.1.json), or **106** in structured-only mode. `--max-tokens` limits the inner JSON. What reaches the model depends on the client.
 
 </details>
 

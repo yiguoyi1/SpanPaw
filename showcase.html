@@ -130,7 +130,7 @@ footer{color:var(--muted);font-size:13px}
 <body>
 <header>
   <div class="top">
-    <div class="logo">SpanPaw <span class="badge">v0.7.0</span></div>
+    <div class="logo">SpanPaw <span class="badge">v0.7.1</span></div>
     <div class="tabs" id="language" role="group" aria-label="Language"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
   </div>
   <div class="hero">
@@ -164,7 +164,7 @@ footer{color:var(--muted);font-size:13px}
         </div>
         <pre id="code" tabindex="0"></pre>
       </div>
-      <div class="scope"><span id="run-note"></span><a id="sample-link" href="examples/multiformat-v0.6.0.json"></a></div>
+      <div class="scope"><span id="run-note"></span><a id="sample-link" href="examples/multiformat-v0.7.1.json"></a></div>
     </div>
   </section>
   <section aria-labelledby="bench-title">
@@ -189,7 +189,7 @@ footer{color:var(--muted);font-size:13px}
   </section>
 </main>
 <footer><p id="art-credit"></p><div class="footer"><span id="offline"></span><a href="LICENSE">MITNC-1.0</a></div></footer>
-<script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.6.0","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.2"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":511,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",9.5259,12.689],["SpanPaw MCP",2.145,2.6056],["Python",9.5731,12.0606]],"xlsx":[["SpanPaw CLI",23.1304,28.1508],["SpanPaw MCP",16.224,19.3344],["Python ZIP/XML",123.4953,136.3104],["openpyxl",318.6686,348.0527]],"pdf":[["SpanPaw CLI",19.8662,21.9874],["SpanPaw MCP",9.1421,11.2565],["pdftotext + Python",56.613,63.1205]],"jpeg":[["SpanPaw CLI",7.0706,9.1889],["SpanPaw MCP",0.3744,0.6174],["Windows WIC",0.0894,0.1655],["Pillow",0.176,0.2326]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",75],["jq",20]],"full":[["spanpaw",438],["cat",360],["jq",386]]},"rank_input":191000}</script>
+<script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.7.1","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.1"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":505,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",13.7027,18.6919],["SpanPaw MCP",2.2008,3.5591],["Python",10.0432,13.334]],"xlsx":[["SpanPaw CLI",30.7781,45.0197],["SpanPaw MCP",19.5672,29.1293],["Python ZIP/XML",129.2819,162.4174],["openpyxl",345.3121,439.1906]],"pdf":[["SpanPaw CLI",23.6377,34.802],["SpanPaw MCP",10.9225,16.1954],["pdftotext + Python",63.5673,79.1431]],"jpeg":[["SpanPaw CLI",11.2846,15.8333],["SpanPaw MCP",0.5451,0.907],["Windows WIC",0.0997,0.2246],["Pillow",0.1821,0.2998]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",76],["jq",20]],"full":[["spanpaw",436],["cat",360],["jq",386]]},"rank_input":191000}</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -275,7 +275,7 @@ function renderCode(){
   txt("code",command());
   txt("copy",t("复制","Copy"));
   const edit = requests[task][0] === "edit";
-  $("sample-link").href = edit ? "tools/check_document_edits.py" : "examples/multiformat-v0.6.0.json";
+  $("sample-link").href = edit ? "tools/check_document_edits.py" : "examples/multiformat-v0.7.1.json";
   txt("sample-link",edit ? t("核对编辑测试 ↗","Check edit tests ↗") : t("核对样例数据 ↗","Check example data ↗"));
   if (edit) {
     txt("run-note",mode === 2
@@ -449,7 +449,7 @@ function chart(){
       "Includes final LF, measured with o200k_base. Excludes arguments, prompts and model calls.")
     : t("CLI 每次启动。MCP 关闭解析缓存。系统接口与 Python 库常驻。各项文件缓存已预热。",
         "Fresh CLIs. MCP parsing cache off. Warm APIs and Python libraries. Warm file cache."));
-  $("bench-link").href = "examples/" + (single?"full-read":tokens?"cli-tasks":"compare-documents") + "-v0.6.0.json";
+  $("bench-link").href = "examples/" + (single?"full-read":tokens?"cli-tasks":"compare-documents") + "-v0.7.1.json";
 }
 function comparisons(){
   setControl("measure",measure);

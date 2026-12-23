@@ -36,7 +36,7 @@ This previews a single CSV field in record 2. Inspect `change_count`, positions,
 {"name":"io_edit","arguments":{"resource":"traffic.jsonl.gz","where":["request === 20"],"path":"/http/status","json":"200","output":"out/review.jsonl.gz","dry_run":true}}
 ```
 
-- For a batch use up to 64 non-overlapping edits against the same original. Keep text, byte and JSON modes separate. For a ZIP supply one exact `member`. Member versions are bound to the archive and name. A backup covers the entire archive.
+- Use one batch for disjoint changes to the same original. Byte-only batches accept up to 4,096 operations. Other batches accept 64. Respect inline payload limits. Equal-width byte edits with `if_version` can skip staging if every replacement is identical. Keep text, byte and JSON modes separate. For a ZIP supply one exact `member`. Member versions are bound to the archive and name. A backup covers the entire archive.
 - One-based selectors come from `io_read`. For DOCX use `paragraphs` for ordinary body and table paragraphs. For PPTX use `slides` and target text within one shape or table paragraph. For PDF use `pages` and supported text with a reversible font mapping. Check layout visually. Scans, missing glyphs, protected content or complex structures may block editing. Never claim secure redaction.
 
 ```json

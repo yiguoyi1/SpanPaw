@@ -8,30 +8,43 @@ use serde::{
 };
 use std::{collections::HashSet, fmt};
 
-struct Unique;
-impl<'de> Deserialize<'de> for Unique {
+// Reading a source for an edit must validate every token, including escapes
+// in unused siblings. Only instructions forbid duplicate keys everywhere.
+// Source ambiguity is checked on the selected path by document::select_text.
+struct Check<const UNIQUE: bool>;
+impl<'de, const UNIQUE: bool> Deserialize<'de> for Check<UNIQUE> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         d.deserialize_any(Self)
     }
 }
 
-impl<'de> Visitor<'de> for Unique {
+impl<'de, const UNIQUE: bool> Visitor<'de> for Check<UNIQUE> {
     type Value = Self;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("JSON with unique object keys")
+        f.write_str(if UNIQUE {
+            "JSON with unique object keys"
+        } else {
+            "valid JSON"
+        })
     }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Self, A::Error> {
-        let mut names = HashSet::new();
-        while let Some(name) = map.next_key::<String>()? {
-            if !names.insert(name) {
-                return Err(de::Error::custom("duplicate object key"));
+        if UNIQUE {
+            let mut names = HashSet::new();
+            while let Some(name) = map.next_key::<String>()? {
+                if !names.insert(name) {
+                    return Err(de::Error::custom("duplicate object key"));
+                }
+                map.next_value::<Self>()?;
             }
-            map.next_value::<Unique>()?;
+        } else {
+            while map.next_key::<Self>()?.is_some() {
+                map.next_value::<Self>()?;
+            }
         }
         Ok(self)
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Self, A::Error> {
-        while seq.next_element::<Unique>()?.is_some() {}
+        while seq.next_element::<Self>()?.is_some() {}
         Ok(self)
     }
     fn visit_bool<E>(self, _: bool) -> std::result::Result<Self, E> {
@@ -55,7 +68,11 @@ impl<'de> Visitor<'de> for Unique {
 }
 
 pub(crate) fn valid(bytes: &[u8]) -> bool {
-    serde_json::from_slice::<Unique>(bytes).is_ok()
+    serde_json::from_slice::<Check<true>>(bytes).is_ok()
+}
+
+pub(super) fn syntax(bytes: &[u8]) -> serde_json::Result<()> {
+    serde_json::from_slice::<Check<false>>(bytes).map(|_| ())
 }
 
 /// Check at the *resulting* depth. Each unescaped slash identifies a parent

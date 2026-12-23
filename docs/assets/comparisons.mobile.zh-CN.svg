@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="404" height="604" viewBox="0 0 404 604" role="img" aria-labelledby="title desc">
-<title id="title">四项任务，各组数值越小越好</title><desc id="desc">Excel 找末行 · 2.5 万条 · SpanPaw 23.13 ms · openpyxl 318.67 ms / JSON 查末项 · 峰值工作集 · SpanPaw 9.43 MiB · jq 63.17 MiB / 还原 250 处分散改动 · SpanPaw 1,262 tokens · cmp -l 1,925 tokens / 读完一份短日志 · SpanPaw 438 tokens · cat 360 tokens</desc>
+<title id="title">四项任务，各组数值越小越好</title><desc id="desc">Excel 找末行 · 2.5 万条 · SpanPaw 30.78 ms · openpyxl 345.31 ms / JSON 查末项 · 峰值工作集 · SpanPaw 10.89 MiB · jq 61.65 MiB / 还原 250 处分散改动 · SpanPaw 1,262 tokens · cmp -l 1,925 tokens / 读完一份短日志 · SpanPaw 436 tokens · cat 360 tokens</desc>
 <style>
 svg{--paper:#fff9ef;--ink:#50352d;--note:#735348;--line:#e6ccae;--card:#fffefa;
     --rose:#ffe3eb;--berry:#8f3353;--pink:#e57596;--sky:#e0efff;--blue:#23547f;
@@ -16,22 +16,22 @@ svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
 <text x="29" y="44" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">Excel 找末行 · 2.5 万条</text>
 <text x="29" y="84" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
 <rect x="117" y="71" width="153" height="14" rx="7" fill="var(--rail)"/>
-<rect x="117" y="71" width="11.11" height="14" rx="7" fill="var(--pink)"/>
-<text x="376" y="84" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">23.13 ms</text>
+<rect x="117" y="71" width="13.64" height="14" rx="7" fill="var(--pink)"/>
+<text x="376" y="84" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">30.78 ms</text>
 <text x="29" y="123" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">openpyxl</text>
 <rect x="117" y="110" width="153" height="14" rx="7" fill="var(--rail)"/>
 <rect x="117" y="110" width="153.0" height="14" rx="7" fill="var(--denim)"/>
-<text x="376" y="123" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">318.67 ms</text>
+<text x="376" y="123" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">345.31 ms</text>
 <rect x="12" y="159" width="380" height="138" rx="15" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
 <text x="29" y="191" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">JSON 查末项 · 峰值工作集</text>
 <text x="29" y="231" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
 <rect x="117" y="218" width="153" height="14" rx="7" fill="var(--rail)"/>
-<rect x="117" y="218" width="22.84" height="14" rx="7" fill="var(--pink)"/>
-<text x="376" y="231" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">9.43 MiB</text>
+<rect x="117" y="218" width="27.03" height="14" rx="7" fill="var(--pink)"/>
+<text x="376" y="231" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">10.89 MiB</text>
 <text x="29" y="270" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">jq</text>
 <rect x="117" y="257" width="153" height="14" rx="7" fill="var(--rail)"/>
 <rect x="117" y="257" width="153.0" height="14" rx="7" fill="var(--denim)"/>
-<text x="376" y="270" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">63.17 MiB</text>
+<text x="376" y="270" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">61.65 MiB</text>
 <rect x="12" y="306" width="380" height="138" rx="15" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
 <text x="29" y="338" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">还原 250 处分散改动</text>
 <text x="29" y="378" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
@@ -47,9 +47,9 @@ svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
 <text x="29" y="525" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
 <rect x="117" y="512" width="153" height="14" rx="7" fill="var(--rail)"/>
 <rect x="117" y="512" width="153.0" height="14" rx="7" fill="var(--pink)"/>
-<text x="376" y="525" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">438 tokens</text>
+<text x="376" y="525" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">436 tokens</text>
 <text x="29" y="564" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">cat</text>
 <rect x="117" y="551" width="153" height="14" rx="7" fill="var(--rail)"/>
-<rect x="117" y="551" width="125.75" height="14" rx="7" fill="var(--denim)"/>
+<rect x="117" y="551" width="126.33" height="14" rx="7" fill="var(--denim)"/>
 <text x="376" y="564" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">360 tokens</text>
 </svg>

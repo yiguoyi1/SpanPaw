@@ -1,0 +1,9 @@
+{"case": "cli_first20", "runs": 11, "median_ms": 15.882, "p95_ms": 17.658, "size_mib": 2048, "source_bytes_read": 65536, "max_peak_mib": 8.227}
+{"case": "cli_last", "runs": 11, "median_ms": 295.4, "p95_ms": 323.449, "size_mib": 2048, "source_bytes_read": 2147483648, "max_peak_mib": 9.125}
+{"case": "cli_tokens", "runs": 11, "median_ms": 15.261, "p95_ms": 16.693, "size_mib": 2048, "max_tokens": 1024, "max_peak_mib": 8.523}
+{"case": "mcp_first20", "runs": 11, "median_ms": 0.676, "p95_ms": 0.751, "max_tokens": null, "max_peak_mib": 7.879}
+{"case": "mcp_first20", "runs": 11, "median_ms": 0.686, "p95_ms": 0.875, "max_tokens": 1024, "max_peak_mib": 8.219}
+{"case": "file", "verified_bytes": 2147483648, "ms": 2483.9, "peak_mib": 8.176}
+{"case": "stdin", "verified_bytes": 2147483648, "ms": 2034.688, "peak_mib": 8.188}
+{"case": "stdout", "verified_bytes": 2147483648, "ms": 2082.341, "peak_mib": 8.09}
+{"case": "cli_csv", "runs": 11, "median_ms": 15.604, "p95_ms": 17.65, "records": 10000, "max_peak_mib": 8.336}

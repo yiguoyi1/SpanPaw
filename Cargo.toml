@@ -1,6 +1,6 @@
 [package]
 name = "spanpaw"
-version = "0.7.0"
+version = "0.7.1"
 license-file = "LICENSE"
 edition = "2021"
 rust-version = "1.85"
@@ -38,7 +38,7 @@ fancy-regex = "0.19"
 tiktoken-rs = "=0.12.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Data_Pdf", "Storage_Streams", "Media_Ocr", "Globalization", "Graphics_Imaging", "Win32_System_WinRT"] }
+windows = { version = "0.62", features = ["Data_Pdf", "Storage_Streams", "Media_Ocr", "Globalization", "Graphics_Imaging", "Win32_System_WinRT", "Win32_Graphics_Imaging", "Win32_System_Com"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_WindowsProgramming"] }
 
 [target.'cfg(unix)'.dependencies]

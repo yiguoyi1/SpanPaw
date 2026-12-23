@@ -118,7 +118,7 @@ impl Op {
                 field!("no_header","no-header",Switch,"CSV/TSV without a header. Address fields as col1, col2, ..."),
                 field!("delimiter","delimiter",String,"Custom CSV/TSV field separator, or tab"),
                 field!("output","output",String,"Create the edited result at an unused path. The source remains unchanged"),
-                field!("edits","edits",Edits,"1..64 changes against one original file. CLI accepts a JSON array or - for stdin"),
+                field!("edits","edits",Edits,"1..64 changes or up to 4096 byte ranges on one original. CLI accepts JSON or - for stdin"),
                 field!("show_changes","show-changes",Switch,"Include short before/after values in dry_run only. May disclose sensitive text"),
                 field!("max_input_bytes","max-input-bytes",Number,"Limit the total replacement bytes after encoding"),
                 field!("max_scan_bytes","max-scan-bytes",Number,"Refuse files larger than this many source bytes"),

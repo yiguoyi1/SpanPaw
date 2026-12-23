@@ -177,3 +177,44 @@ fn preview_rejects_misleading_flags_and_invalid_inputs() {
         .unwrap();
     assert_eq!(decode(&missing, 3)["error"]["code"], "UNSUPPORTED");
 }
+
+#[test]
+fn inspect_follows_long_jpeg_segments_past_one_mib() {
+    let w = workspace();
+    let p = w.path();
+    let jpg = raster(713, 251, ImageFormat::Jpeg);
+    let mut large = jpg[..2].to_vec();
+    for _ in 0..19 {
+        large.extend_from_slice(&[0xff, 0xef]);
+        large.extend_from_slice(&64002u16.to_be_bytes());
+        large.extend(std::iter::repeat_n(7, 64000));
+    }
+    large.extend_from_slice(&jpg[2..]);
+    fs::write(p.join("sample.jpg"), &large).unwrap();
+    let info = run(p, &["inspect", "sample.jpg"]);
+    assert_eq!(info["format"], "jpeg", "{info}");
+    assert_eq!(
+        (info["width"].as_u64(), info["height"].as_u64()),
+        (Some(713), Some(251))
+    );
+    assert_eq!(info["size_bytes"], large.len() as u64);
+}
+
+#[test]
+fn truncated_jpeg_markers_do_not_invent_dimensions() {
+    let w = workspace();
+    let p = w.path();
+    for tag in [
+        [0xff, 0xef, 0, 1],
+        [0xff, 0xe1, 0xff, 0xff],
+        [0xff, 0xda, 0, 4],
+        [0xff, 0xc0, 0, 1],
+    ] {
+        let mut raw = vec![0xff, 0xd8];
+        raw.extend_from_slice(&tag);
+        raw.resize(8192, 0);
+        fs::write(p.join("bad.jpg"), raw).unwrap();
+        let v = run(p, &["inspect", "bad.jpg"]);
+        assert!(v.get("width").is_none() && v.get("height").is_none(), "{v}");
+    }
+}

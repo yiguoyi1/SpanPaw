@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="345" viewBox="0 0 360 345" role="img" aria-labelledby="title desc">
   <title id="title">Which service had the most 5xx responses?</title>
-  <desc id="desc">The generated log contains 3,000 5xx responses. The two leading services account for 1,500 and 1,000. The remaining 500 are counted separately. The median CLI response was 73 tokens over nine runs.</desc>
+  <desc id="desc">The generated log contains 3,000 5xx responses. The two leading services account for 1,500 and 1,000. The remaining 500 are counted separately. The median CLI response was 75 tokens over nine runs.</desc>
   <!-- Nine CLI runs in examples/workflow-v0.3.0.json. Bar length represents exact 5xx counts. -->
   <style>
     svg{--ink:#4e342c;--soft:#745749;--paper:#fff9ef;--line:#e2cbb3;--white:#fff;--rose:#983750;--blue:#225787;--pink:#ffdee4;--strip:#ffefbd;--orange:#8b500e;--a:#e97997;--b:#77acd9;--c:#f2bd52}
@@ -28,6 +28,6 @@
   <text x="304" y="207" font-size="14" font-weight="650" text-anchor="middle" fill="var(--soft)">other</text>
   <text x="298" y="237" font-size="22" font-weight="750" text-anchor="middle" fill="var(--ink)">500</text>
   <rect x="15" y="258" width="330" height="70" rx="14" fill="var(--pink)"/>
-  <text x="180" y="289" font-size="25" font-weight="780" text-anchor="middle" fill="var(--rose)">73 tokens</text>
+  <text x="180" y="289" font-size="25" font-weight="780" text-anchor="middle" fill="var(--rose)">75 tokens</text>
   <text x="180" y="312" font-size="13" font-weight="550" text-anchor="middle" fill="var(--ink)">Top two, totals and rest · median of 9 runs</text>
 </svg>

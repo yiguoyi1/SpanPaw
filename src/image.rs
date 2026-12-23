@@ -36,6 +36,66 @@ pub fn describe(bytes: &[u8], out: &mut Value) -> bool {
     true
 }
 
+/// The normal header sample can end inside an EXIF/ICC/APP segment. Skip
+/// payloads by their length instead of reading every metadata byte. Input
+/// still charges all fetched blocks to max_scan_bytes, including readahead.
+pub(super) fn long_jpeg(input: &mut Input, out: &mut Value) -> Result<bool> {
+    let end = input
+        .len
+        .unwrap_or(0)
+        .min(crate::source::MAX_DOCUMENT as u64);
+    let mut at = 2u64;
+    // Bound work even when an input contains many zero-payload segments.
+    for _ in 0..1024 {
+        if at + 4 > end {
+            return Ok(false);
+        }
+        input.seek(at)?;
+        let header = input.bytes(4, true)?;
+        let [0xff, tag, hi, lo] = header[..] else {
+            return Ok(false);
+        };
+        if tag == 0xff {
+            at += 1;
+            continue;
+        }
+        let length = u16::from_be_bytes([hi, lo]) as u64;
+        at += length + 2;
+        if length < 2 || at > end {
+            return Ok(false);
+        }
+        match tag {
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf => {
+                if length < 11 {
+                    return Ok(false);
+                }
+                let fields = input.bytes(6, true)?;
+                let [_, h1, h2, w1, w2, channels] = fields[..] else {
+                    return Ok(false);
+                };
+                let width = u16::from_be_bytes([w1, w2]);
+                let height = u16::from_be_bytes([h1, h2]);
+                if width == 0
+                    || height == 0
+                    || channels == 0
+                    || length != 8 + 3 * u64::from(channels)
+                {
+                    return Ok(false);
+                }
+                out["format"] = "jpeg".into();
+                out["mime_type"] = "image/jpeg".into();
+                out["width"] = width.into();
+                out["height"] = height.into();
+                return Ok(true);
+            }
+            // No length field, end of image, or already in scan data.
+            0x00 | 0x01 | 0xd0..=0xda => return Ok(false),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 pub fn read(
     cache: &crate::extraction::Cache,
     req: &Request,
@@ -118,4 +178,36 @@ pub fn mcp_result(payload: Payload, structured_only: bool) -> Value {
     let mut result = json!({"isError":false,"structuredContent":meta});
     result["content"] = blocks.into();
     result
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    use crate::{
+        scope::Scope,
+        source::{Resource, Scan},
+    };
+
+    #[test]
+    fn jpeg_metadata_seeks_respect_the_input_read_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut content = vec![0xff, 0xd8, 0xff, 0xe1, 0xea, 0x62];
+        content.resize(60_006, 0);
+        content.extend([
+            0xff, 0xc0, 0, 11, 8, 0, 20, 0, 30, 1, 1, 0x11, 0, 0xff, 0xd9,
+        ]);
+        std::fs::write(dir.path().join("meta.jpg"), content).unwrap();
+        let scope = Scope::open(dir.path(), true, None).unwrap();
+        let inspect = |limit| {
+            let mut input = Resource::resolve(&scope, "meta.jpg")?.buffered(
+                Scan::new(Some(limit)),
+                None,
+                4096,
+            )?;
+            input.fill()?;
+            long_jpeg(&mut input, &mut json!({}))
+        };
+        assert!(inspect(4096).is_err());
+        assert!(inspect(8192).unwrap());
+    }
 }

@@ -619,3 +619,70 @@ fn spanpaw_is_the_cli_and_mcp_server_name() {
         "spanpaw"
     );
 }
+
+#[test]
+fn agent_help_is_a_short_executable_reference() {
+    let dir = workspace();
+    let root = dir.path();
+    let out = common::cmd(root, &["help", "--agent"]).output().unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let help = String::from_utf8(out.stdout).unwrap();
+    let count = tiktoken_rs::o200k_base_singleton()
+        .encode_ordinary(&help)
+        .len();
+    assert!((300..=500).contains(&count), "{count} tokens");
+    for word in ["more", "partial", "--cursor", "--if-plan", "--max-tokens"] {
+        assert!(help.contains(word), "missing {word}");
+    }
+    for file in [
+        "build.log",
+        "jobs.csv",
+        "incident.pdf",
+        "incident.docx",
+        "incident.pptx",
+        "traffic.xlsx",
+        "new.conf",
+        "old.conf",
+        "incident.zip",
+        "settings.json",
+    ] {
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("examples")
+                .join(file),
+            root.join(file),
+        )
+        .unwrap();
+    }
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/brand/spanpaw-cover.png"),
+        root.join("cover.png"),
+    )
+    .unwrap();
+    let mut checked = 0;
+    for args in help.lines().filter_map(|l| l.strip_prefix("spanpaw ")) {
+        let parts: Vec<_> = args.split_ascii_whitespace().collect();
+        let body = run(root, &parts);
+        assert_ne!(body["state"], "error", "{args}");
+        if parts[0] == "edit" {
+            assert_eq!(body["committed"], false);
+            assert!(body["plan"].is_string());
+        }
+        checked += 1;
+    }
+    assert!(checked >= 12);
+    assert_eq!(
+        fs::read(root.join("copy.log")).unwrap(),
+        fs::read(root.join("build.log")).unwrap()
+    );
+    for args in [&["help", "read"][..], &["--help"]] {
+        let out = common::cmd(root, args).output().unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Usage:"));
+    }
+    assert!(!common::cmd(root, &["help", "--agent", "extra"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+}

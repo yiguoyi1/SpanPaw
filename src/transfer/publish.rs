@@ -4,7 +4,7 @@
 //! installing the sibling. This is not a filesystem compare-and-swap against
 //! unrelated programs that rename paths behind our back.
 mod platform;
-use super::ensure_budget;
+use super::{copy, ensure_budget};
 use crate::{
     budget::Budget,
     contract::Request,
@@ -83,10 +83,7 @@ impl Original {
     fn digest(&mut self) -> Result<[u8; 32]> {
         self.file.rewind()?;
         let mut digest = Sha256::new();
-        let n = io::copy(&mut (&self.file).take(self.stamp.len), &mut digest)?;
-        if n != self.stamp.len {
-            return Err(Fault::conflict());
-        }
+        copy::exact(&mut &self.file, &mut digest, self.stamp.len)?;
         Ok(digest.finalize().into())
     }
 }
@@ -103,6 +100,10 @@ pub(super) struct Destination<'a> {
 pub(super) struct Stage {
     temp: Option<NamedTempFile>,
     digest: Option<Sha256>,
+    // Filled only while consuming every byte of the same opened original.
+    pub(super) source_digest: Option<[u8; 32]>,
+    // Non-overlapping, equal-width ranges can prove equality without hashing.
+    compared: Option<bool>,
     written: u64,
     exact_size: Option<u64>,
 }
@@ -309,7 +310,25 @@ impl<'a> Destination<'a> {
         }
         Ok(receipt)
     }
+    pub(super) fn plan(&self) -> bool {
+        self.dry || self.req.s("if_plan").is_some()
+    }
     pub(super) fn result(&self, exact_size: Option<u64>) -> Result<Stage> {
+        self.stage(exact_size, None)
+    }
+    /// The caller has proved that each replacement occupies exactly its old range.
+    /// This proof cannot replace a plan digest or authorize a separate output.
+    pub(super) fn compared(&self, size: u64, changed: bool) -> Result<Stage> {
+        if self.plan()
+            || self.req.s("if_version").is_none()
+            || self.req.s("output").is_some()
+            || self.old.as_ref().is_none_or(|old| old.stamp.len != size)
+        {
+            return Err(Fault::conflict());
+        }
+        self.stage(Some(size), Some(changed))
+    }
+    fn stage(&self, exact_size: Option<u64>, compared: Option<bool>) -> Result<Stage> {
         if exact_size
             .zip(self.req.num("expect_bytes"))
             .is_some_and(|(n, expected)| n != expected)
@@ -319,18 +338,20 @@ impl<'a> Destination<'a> {
         // A size change proves the result is different. Only hash it for a
         // content plan. A same-size replacement may still be a no-op.
         let existing = self.old.as_ref().filter(|_| self.req.s("output").is_none());
-        let hashing = self.dry
-            || self.req.s("if_plan").is_some()
-            || existing.is_some_and(|old| exact_size.is_none_or(|n| n == old.stamp.len))
+        let hashing = self.plan()
+            || compared.is_none()
+                && existing.is_some_and(|old| exact_size.is_none_or(|n| n == old.stamp.len))
                 && self.req.s("mode") != Some("append");
         Ok(Stage {
-            temp: if self.dry {
+            temp: if self.dry || compared == Some(false) {
                 None
             } else {
                 Some(self.dst.temp(existing)?)
             },
             written: 0,
             digest: hashing.then(Sha256::new),
+            compared,
+            source_digest: None,
             exact_size,
         })
     }
@@ -347,14 +368,16 @@ impl<'a> Destination<'a> {
         let old = self.old.as_mut().ok_or_else(Fault::conflict)?;
         old.file.rewind()?;
         let mut input = (&old.file).take(old.stamp.len);
-        let copied = if let Some(enc) = text {
-            super::copy_text(&mut input, out, enc)?
+        if let Some(enc) = text {
+            if super::copy_text(&mut input, out, enc)? != old.stamp.len {
+                return Err(Fault::conflict());
+            }
         } else {
-            io::copy(&mut input, out)?
-        };
-        if copied != old.stamp.len {
-            return Err(Fault::conflict());
+            copy::exact(&mut input, out, old.stamp.len)?;
         }
+        // The validated prefix is byte-for-byte identical to the entire old
+        // file. Snapshot its digest before writing the first appended byte.
+        out.source_digest = out.digest.clone().map(|hash| hash.finalize().into());
         Ok(())
     }
     fn check(&self) -> Result<()> {
@@ -373,24 +396,30 @@ impl<'a> Destination<'a> {
     ) -> Result<Value> {
         out.flush()?;
         let req = self.req;
-        let size = out.written;
+        let size = if out.compared == Some(false) {
+            out.exact_size.expect("compared size")
+        } else {
+            out.written
+        };
         if out.exact_size.is_some_and(|n| n != size) {
             return Err(Fault::conflict());
         }
         if req.num("expect_bytes").is_some_and(|n| n != size) {
             return Err(Fault::data("Result length differs from expect_bytes."));
         }
-        let plan = self.dry || req.s("if_plan").is_some();
+        let plan = self.plan();
         let replacing = self.old.is_some() && req.s("output").is_none();
         let after = out.digest.map(|d| <[u8; 32]>::from(d.finalize()));
-        let mut before = None;
+        let mut before = out.source_digest;
         let mut changed = true;
         if let Some(old) = &mut self.old {
-            if plan || replacing && old.stamp.len == size && after.is_some() {
+            if before.is_none() && (plan || replacing && old.stamp.len == size && after.is_some()) {
                 before = Some(old.digest()?);
             }
             if replacing {
-                changed = size != old.stamp.len || before != after;
+                changed = out
+                    .compared
+                    .unwrap_or(size != old.stamp.len || before != after);
                 receipt["previous_version"] = old.stamp.version().into();
                 receipt["previous_bytes"] = old.stamp.len.into();
                 receipt["changed"] = changed.into();
@@ -496,11 +525,8 @@ impl<'a> Destination<'a> {
         if let (Some(backup), Some(old)) = (&self.backup, &mut self.old) {
             let mut file = backup.temp(Some(old))?;
             old.file.rewind()?;
-            let copied = io::copy(&mut (&old.file).take(old.stamp.len), &mut file)?;
-            if copied != old.stamp.len {
-                return Err(Fault::conflict());
-            }
-            let copy = Staged::close(self.scope, file, copied, Some(old))?;
+            copy::exact(&mut &old.file, &mut file, old.stamp.len)?;
+            let copy = Staged::close(self.scope, file, old.stamp.len, Some(old))?;
             // A backup has a new file identity. Return that exact version so
             // undo can guard both inputs without trusting a later inspection.
             receipt["backup_version"] = copy.stamp.version().into();

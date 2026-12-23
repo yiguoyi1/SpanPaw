@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="920" height="258" viewBox="0 0 920 258" role="img" aria-labelledby="title desc">
-<title id="title">一条跨行 CSV 记录</title><desc id="desc">build-cli / E0308. 命令行回执中位数 118 个 token. 本地副本逐字节一致.</desc>
+<title id="title">一条跨行 CSV 记录</title><desc id="desc">build-cli / E0308. 命令行回执中位数 116 个 token. 本地副本逐字节一致.</desc>
 <style>
 svg{--paper:#fff9ef;--ink:#50352d;--note:#735348;--line:#e6ccae;--card:#fffefa;
     --rose:#ffe3eb;--berry:#8f3353;--pink:#e57596;--sky:#e0efff;--blue:#23547f;
@@ -26,7 +26,7 @@ svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
 <rect x="426" y="36" width="76" height="64" rx="14" fill="var(--rose)"/>
 <text x="464" y="75" font-size="21" fill="var(--berry)" font-weight="760" text-anchor="middle">CLI</text>
 <text x="521" y="61" font-size="24" fill="var(--berry)" font-weight="700" text-anchor="start">build-cli   ·   E0308</text>
-<text x="521" y="91" font-size="19" fill="var(--ink)" font-weight="500" text-anchor="start">命令行回执中位数 118 个 token</text>
+<text x="521" y="91" font-size="19" fill="var(--ink)" font-weight="500" text-anchor="start">命令行回执中位数 116 个 token</text>
 <rect x="410" y="139" width="494" height="102" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
 <rect x="426" y="158" width="76" height="64" rx="14" fill="var(--sky)"/>
 <text x="464" y="197" font-size="21" fill="var(--blue)" font-weight="760" text-anchor="middle">CSV</text>

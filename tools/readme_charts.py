@@ -186,7 +186,7 @@ def moved(data, zh, mobile):
 
 def illustrations():
     def load(name):
-        return json.loads((ROOT / "examples" / f"{name}-v0.6.0.json").read_bytes())
+        return json.loads((ROOT / "examples" / f"{name}-v0.7.1.json").read_bytes())
 
     data = load("handoff")
     cases = load("edge-cases")

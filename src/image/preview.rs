@@ -12,9 +12,18 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 use std::io::Cursor;
 
+#[cfg(windows)]
+mod windows_jpeg;
+
 const MAX_ALLOC: u64 = 256 * 1024 * 1024;
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
+    decode_for(bytes, None).map(|(image, _)| image)
+}
+
+/// The boolean indicates a target-sized decode. If it exceeds the response
+/// budget the retry must resample the original, not this smaller image.
+fn decode_for(bytes: &[u8], _edge: Option<u32>) -> Result<(DynamicImage, bool)> {
     let bad = |_| Fault::data("Cannot decode image pixels.");
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -36,9 +45,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage> {
         ));
     }
     let orientation = decoder.orientation().map_err(bad)?;
+    #[cfg(windows)]
+    if let Some(edge) = _edge {
+        if let Ok(Some(mut preview)) = windows_jpeg::scaled(bytes, w, h, edge) {
+            preview.apply_orientation(orientation);
+            return Ok((preview, true));
+        }
+    }
     let mut image = DynamicImage::from_decoder(decoder).map_err(bad)?;
     image.apply_orientation(orientation);
-    Ok(image)
+    Ok((image, false))
 }
 
 fn encode(image: &DynamicImage, jpeg: bool) -> Result<Vec<u8>> {
@@ -91,6 +107,17 @@ impl crate::extraction::Retained for Cached {
     }
 }
 
+/// Retain a small and a large preview when a client alternates zoom levels.
+/// Both count against the same per-session limit as document extractions.
+#[derive(Default)]
+struct Previews(Vec<Cached>);
+
+impl crate::extraction::Retained for Previews {
+    fn retained(&self) -> usize {
+        self.0.iter().map(Cached::retained).sum()
+    }
+}
+
 /// The source bytes have already passed a new rooted open and scan cap.
 /// Include the complete metadata, edge and both output limits: a smaller
 /// preview for one client must not reduce the next caller's resolution.
@@ -102,17 +129,25 @@ fn render_once(
     budget: Budget,
     render: impl FnOnce(&[u8], u32, Value, Budget) -> Result<Payload>,
 ) -> Result<Payload> {
-    cache.with::<Option<Cached>, _>(data, |slot| {
+    use crate::extraction::{Retained, MAX_PARSED};
+    cache.with::<Previews, _>(data, |slot| {
         let Some(slot) = slot else {
             return render(data, edge, out, budget);
         };
         let key = serde_json::json!([edge, budget.bytes, budget.token_limit(), &out]).to_string();
-        if let Some(cached) = slot.as_ref().filter(|c| c.key == key) {
-            return Ok(cached.reply.clone());
+        if let Some(i) = slot.0.iter().position(|c| c.key == key) {
+            let hit = slot.0.remove(i);
+            let reply = hit.reply.clone();
+            slot.0.push(hit);
+            return Ok(reply);
         }
         let reply = render(data, edge, out, budget)?;
-        if key.len() + reply.as_json().len() + 256 <= crate::extraction::MAX_PARSED {
-            *slot = Some(Cached {
+        let charge = key.capacity() + reply.as_json().len() + 256;
+        if charge <= MAX_PARSED {
+            while slot.0.len() >= 2 || slot.retained() + charge > MAX_PARSED {
+                slot.0.remove(0);
+            }
+            slot.0.push(Cached {
                 key,
                 reply: reply.clone(),
             });
@@ -130,7 +165,7 @@ pub fn build(
     render_once(cache, data, edge, out, budget, render)
 }
 fn render(data: &[u8], edge: u32, mut out: Value, budget: Budget) -> Result<Payload> {
-    let source = decode(data)?;
+    let (mut source, mut reduced) = decode_for(data, Some(edge))?;
     let jpeg = out["format"] == "jpeg";
     out["source_format"] = out["format"].take();
     out["source_width"] = out["width"].take();
@@ -143,7 +178,7 @@ fn render(data: &[u8], edge: u32, mut out: Value, budget: Budget) -> Result<Payl
     let floor = side.min(64);
     loop {
         let scaled;
-        let image = if side == longest {
+        let image = if side == source.width().max(source.height()) {
             &source
         } else {
             scaled = source.thumbnail(side, side);
@@ -165,6 +200,10 @@ fn render(data: &[u8], edge: u32, mut out: Value, budget: Budget) -> Result<Payl
         }
         if side == floor {
             return Err(Fault::budget());
+        }
+        if reduced {
+            source = decode(data)?;
+            reduced = false;
         }
         // Each try encodes a complete image. Re-sample the original, never
         // an already compressed preview. Do not silently reduce below 64 px.
@@ -205,6 +244,8 @@ mod tests {
             };
         let head = json!({"resource":"image.jpg","version":"same"});
         assert_eq!(render(b"img", 160, head.clone(), 1024, None), 1);
+        assert_eq!(render(b"img", 160, head.clone(), 1024, None), 1);
+        assert_eq!(render(b"img", 320, head.clone(), 1024, None), 2);
         assert_eq!(render(b"img", 160, head.clone(), 1024, None), 1);
         assert_eq!(render(b"img", 320, head.clone(), 1024, None), 2);
         assert_eq!(render(b"img", 320, head.clone(), 512, None), 3);

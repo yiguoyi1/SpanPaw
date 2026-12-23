@@ -1,0 +1,957 @@
+{
+  "versions": {
+    "spanpaw": "spanpaw 0.7.1",
+    "tiktoken": "0.14.0",
+    "encoding": "o200k_base",
+    "jq": "jq-1.8.1",
+    "rg": "ripgrep 15.2.0"
+  },
+  "rounds": 9,
+  "verified": {
+    "report": {
+      "at": {
+        "row": 6,
+        "start": 3394,
+        "end": 4083
+      },
+      "value": {
+        "case": "rg_last_buffered",
+        "tool_median_ms": 89.8722,
+        "tool_p95_ms": 98.6197
+      },
+      "bytes": 689,
+      "identical": true,
+      "sha256": "c55471b8fa191ac67d6814c9787cc55c4e9f37a3895b5299a0bcafcac5dcf0ae"
+    },
+    "csv": {
+      "at": {
+        "row": 2,
+        "start": 46,
+        "end": 426
+      },
+      "value": {
+        "job": "build-cli",
+        "code": "E0308"
+      },
+      "bytes": 380,
+      "identical": true,
+      "sha256": "53aab3646799f4fc660ae0215d457b5ac5c21f74df20962435a9c3326b919032"
+    },
+    "line": {
+      "at": {
+        "end": 200059,
+        "line": 1,
+        "start": 0
+      },
+      "hit": {
+        "end": 200019,
+        "start": 200012
+      },
+      "truncated": true,
+      "value": " pass pass 中文 🚀 failure id=96 (RPC_TIME"
+    },
+    "ranking": {
+      "items": [
+        {
+          "count": 1500,
+          "value": "api"
+        },
+        {
+          "count": 1000,
+          "value": "worker"
+        }
+      ],
+      "count": 3000,
+      "other": 500,
+      "exact": true,
+      "missing": 0,
+      "distinct": 3
+    }
+  },
+  "cost": {
+    "report_input": {
+      "bytes": {
+        "min": 11066,
+        "median": 11066,
+        "max": 11066
+      },
+      "tokens": {
+        "min": 5889,
+        "median": 5889,
+        "max": 5889
+      }
+    },
+    "report_export": {
+      "bytes": {
+        "min": 398,
+        "median": 398,
+        "max": 398
+      },
+      "tokens": {
+        "min": 139,
+        "median": 141,
+        "max": 144
+      }
+    },
+    "jq_projection": {
+      "bytes": {
+        "min": 83,
+        "median": 83,
+        "max": 83
+      },
+      "tokens": {
+        "min": 32,
+        "median": 32,
+        "max": 32
+      }
+    },
+    "rg_report_line": {
+      "bytes": {
+        "min": 696,
+        "median": 696,
+        "max": 696
+      },
+      "tokens": {
+        "min": 378,
+        "median": 378,
+        "max": 378
+      }
+    },
+    "csv_export": {
+      "bytes": {
+        "min": 335,
+        "median": 335,
+        "max": 335
+      },
+      "tokens": {
+        "min": 112,
+        "median": 114,
+        "max": 118
+      }
+    },
+    "snippet": {
+      "bytes": {
+        "min": 231,
+        "median": 231,
+        "max": 231
+      },
+      "tokens": {
+        "min": 81,
+        "median": 82,
+        "max": 85
+      }
+    },
+    "rg_full_line": {
+      "bytes": {
+        "min": 200061,
+        "median": 200061,
+        "max": 200061
+      },
+      "tokens": {
+        "min": 40019,
+        "median": 40019,
+        "max": 40019
+      }
+    },
+    "rg_snippet": {
+      "bytes": {
+        "min": 49,
+        "median": 49,
+        "max": 49
+      },
+      "tokens": {
+        "min": 15,
+        "median": 15,
+        "max": 15
+      }
+    },
+    "traffic_input": {
+      "bytes": {
+        "min": 672890,
+        "median": 672890,
+        "max": 672890
+      },
+      "tokens": {
+        "min": 191000,
+        "median": 191000,
+        "max": 191000
+      }
+    },
+    "rank": {
+      "bytes": {
+        "min": 204,
+        "median": 204,
+        "max": 204
+      },
+      "tokens": {
+        "min": 72,
+        "median": 75,
+        "max": 76
+      }
+    },
+    "jq_rank": {
+      "bytes": {
+        "min": 63,
+        "median": 63,
+        "max": 63
+      },
+      "tokens": {
+        "min": 20,
+        "median": 20,
+        "max": 20
+      }
+    },
+    "mcp_default_list": {
+      "bytes": {
+        "min": 9278,
+        "median": 9278,
+        "max": 9278
+      },
+      "tokens": {
+        "min": 2453,
+        "median": 2453,
+        "max": 2453
+      }
+    },
+    "mcp_default_reply": {
+      "bytes": {
+        "min": 603,
+        "median": 603,
+        "max": 603
+      },
+      "tokens": {
+        "min": 189,
+        "median": 195,
+        "max": 199
+      }
+    },
+    "mcp_query_list": {
+      "bytes": {
+        "min": 2271,
+        "median": 2271,
+        "max": 2271
+      },
+      "tokens": {
+        "min": 601,
+        "median": 601,
+        "max": 601
+      }
+    },
+    "mcp_query_reply": {
+      "bytes": {
+        "min": 603,
+        "median": 603,
+        "max": 603
+      },
+      "tokens": {
+        "min": 189,
+        "median": 195,
+        "max": 199
+      }
+    },
+    "mcp_structured_list": {
+      "bytes": {
+        "min": 2271,
+        "median": 2271,
+        "max": 2271
+      },
+      "tokens": {
+        "min": 601,
+        "median": 601,
+        "max": 601
+      }
+    },
+    "mcp_structured_reply": {
+      "bytes": {
+        "min": 322,
+        "median": 322,
+        "max": 322
+      },
+      "tokens": {
+        "min": 103,
+        "median": 106,
+        "max": 108
+      }
+    },
+    "mcp_inner": {
+      "bytes": {
+        "min": 213,
+        "median": 213,
+        "max": 213
+      },
+      "tokens": {
+        "min": 73,
+        "median": 76,
+        "max": 78
+      }
+    }
+  },
+  "samples": [
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 142
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 117
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 82
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 75
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 106
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 76
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 142
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 114
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 82
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 76
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 106
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 76
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 144
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 113
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 81
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 75
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 191
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 191
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 104
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 74
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 141
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 116
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 84
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 73
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 106
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 76
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 141
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 118
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 82
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 73
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 199
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 199
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 108
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 78
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 139
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 112
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 84
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 75
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 191
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 191
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 104
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 74
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 144
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 115
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 82
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 76
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 191
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 191
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 104
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 74
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 141
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 114
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 82
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 72
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 189
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 189
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 103
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 73
+      }
+    },
+    {
+      "report_input": {
+        "bytes": 11066,
+        "tokens": 5889
+      },
+      "report_export": {
+        "bytes": 398,
+        "tokens": 141
+      },
+      "jq_projection": {
+        "bytes": 83,
+        "tokens": 32
+      },
+      "rg_report_line": {
+        "bytes": 696,
+        "tokens": 378
+      },
+      "csv_export": {
+        "bytes": 335,
+        "tokens": 114
+      },
+      "snippet": {
+        "bytes": 231,
+        "tokens": 85
+      },
+      "rg_full_line": {
+        "bytes": 200061,
+        "tokens": 40019
+      },
+      "rg_snippet": {
+        "bytes": 49,
+        "tokens": 15
+      },
+      "traffic_input": {
+        "bytes": 672890,
+        "tokens": 191000
+      },
+      "rank": {
+        "bytes": 204,
+        "tokens": 75
+      },
+      "jq_rank": {
+        "bytes": 63,
+        "tokens": 20
+      },
+      "mcp_default_list": {
+        "bytes": 9278,
+        "tokens": 2453
+      },
+      "mcp_default_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_query_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_query_reply": {
+        "bytes": 603,
+        "tokens": 195
+      },
+      "mcp_structured_list": {
+        "bytes": 2271,
+        "tokens": 601
+      },
+      "mcp_structured_reply": {
+        "bytes": 322,
+        "tokens": 106
+      },
+      "mcp_inner": {
+        "bytes": 213,
+        "tokens": 76
+      }
+    }
+  ]
+}

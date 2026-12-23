@@ -1,10 +1,14 @@
-# SpanPaw 0.7.0 user guide
+# SpanPaw 0.7.1 user guide
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.en.md) · [Tool comparisons](tool-comparison.md)
 
 A shared Rust core handles local files, directories and standard streams. The CLI runs one operation per invocation. The MCP server handles requests sequentially in a resident process. The executable needs no model key, external service or Python installation.
 
-**Version**　These examples use [v0.7.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0). Check that `spanpaw --version` prints `spanpaw 0.7.0`. Update the MCP executable path or reinstall the MCPB, then restart the service. See [editing and undo](#guarded-edits) before writing.
+**Version**　These examples use [v0.7.1](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1). Check that `spanpaw --version` prints `spanpaw 0.7.1`. Update the MCP executable path or reinstall the MCPB, then restart the service. See [editing and undo](#guarded-edits) before writing.
+
+## First session with an agent
+
+Run `spanpaw help --agent` for 15 command templates. Use `.\spanpaw.exe help --agent` in the portable kit. Substitute paths, fields and values. Inspect an unfamiliar source first. On `more` preserve the selection and pass `next` unchanged as `--cursor`. A `partial` result cannot establish absence. Use `spanpaw help read` and the other command pages for full syntax.
 
 <a id="v070-checks"></a>
 
@@ -32,7 +36,7 @@ Check `state` and `exact` first. Omission fields point to positions in the selec
 
 ## Check units, identifiers and equations
 
-v0.7.0 also includes these v0.6.1 fixes. Read previously affected files again.
+v0.7.1 also includes these v0.6.1 fixes. Read previously affected files again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.
@@ -349,7 +353,7 @@ Stdin writes default to a 64 MiB cap. Set `--max-input-bytes` to change it and `
 
 ## Change a setting and undo it from the same receipt
 
-These PowerShell examples use the v0.7.0 portable kit. For a source checkout, run `cargo build --release --locked` and set `$sp` to `'.\target\release\spanpaw.exe'`. Choose unused names for `scratch.json` and `scratch.bak` each time.
+These PowerShell examples use the v0.7.1 portable kit. For a source checkout, run `cargo build --release --locked` and set `$sp` to `'.\target\release\spanpaw.exe'`. Choose unused names for `scratch.json` and `scratch.bak` each time.
 
 ### 1. Preview a change on a copy
 
@@ -400,7 +404,7 @@ Expect `True`. Restoration retains the backup and restores the original bytes. F
 | Lines and bytes | `--lines 3-5 --text BODY` uses inclusive one-based lines and preserves the last selected line ending. Add `--insert before` or `--insert after` to insert around the range and keep those lines. `--bytes 4:8` is zero-based and excludes the end. Equal bounds insert. Supply `--base64` or raw UTF-8 `--text` for bytes. `--delete` removes selected lines including their terminators or the selected byte range |
 | JSON value | `--path /a/0 --json 45` writes a number. `--text 45` writes a string. Paths must exist and be unambiguous. Whitespace, numeric literals and bytes outside the selected tokens stay intact |
 | Records | Repeated `--where` conditions must all match. For CSV or TSV use `--field` with `--text`. Quoting handles delimiters, quotes and multiline fields. Use `--no-header` for names like `col1`. For JSONL or object arrays use a row-relative `--path`. Select a nested array with `--array`. Use `===` to distinguish numbers from strings. A wrong count or malformed tail stops the edit |
-| Several edits to one file | `--edits -` reads a UTF-8 JSON array from stdin. Inline arrays also work. Every position refers to the original. Combine literal and line edits, or use only bytes or only JSON paths. Use record conditions separately. Limit 64 steps and 4,096 ranges in total. Overlap or a shared start rejects the batch |
+| Several edits to one file | `--edits -` reads a UTF-8 JSON array from stdin. Inline arrays also work. Every position refers to the original. Combine literal and line edits, or use only bytes or only JSON paths. Use record conditions separately. Up to 4,096 steps for byte-only batches, 64 otherwise. Limit 4,096 ranges overall. Overlap or a shared start rejects the batch |
 
 These examples only preview. Scripts can send UTF-8 bytes to `--edits -` to avoid shell quoting and encoding changes.
 
@@ -423,6 +427,17 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - Use trusted local directories. Every update stages the full result beside the destination, including appends. Allow additional space for any backup. Version checks and locking coordinate SpanPaw writers. Other programs can still rename paths between the final check and publication. There is no multi-file transaction, power-loss guarantee or file removal operation. For read-only, multiply linked or special files, use a new output path.
 - Structured JSON edits require the source and result to fit within 32 MiB each. Encoded replacements also have a combined 32 MiB limit. Structured records have an 8 MiB limit. `--edits -` accepts up to 1 MiB. Extracted positions in PDFs, Office files, images and archives cannot address original file bytes.
 - Run `python -B tools/check_edits.py .\spanpaw.exe --stress` to [verify](../tools/check_edits.py) recovery, encodings, block boundaries and binary edits in a temporary directory.
+
+**Controlling large-file write volume**
+
+| Situation | Operation | Space and guarantees |
+| --- | --- | --- |
+| Authorized edit with a current version | Group disjoint byte ranges into `--edits -` and commit once with `--if-version` | Equal-width patches compare the affected bytes first. Identical content skips staging. A real change still stages one full result |
+| Review required | Preview with `--dry-run`, then repeat with `--if-plan` | Preview processes the full content without staging it. Commit rechecks content before publication |
+| Keep both versions | Choose a fresh `--output` path or add `--backup` to an update | Output preserves the source. A backup adds a copy the size of the original |
+| Continuous log writes | Use `write --mode append` for guarded updates. Prefer the logging service’s native append interface for frequent writes | SpanPaw stages the complete file. Native append lacks the same preview and publication checks and can be interrupted mid-write |
+
+All positions address one original. Byte ranges are zero-based and end-exclusive. For example, `[{"bytes":"0:2","text":"OK"},{"bytes":"8:9","text":"1"}]`. Use verified raw bytes. Existing input limits apply. Never combine positions from different versions.
 
 ### Documents, images and archives
 
@@ -509,7 +524,7 @@ For a manual install or upgrade, copy the **entire** `skills/query-local-files/`
 
 From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `python -B tools/check_skill.py .\spanpaw.exe`). It runs the skill's JSON examples via MCP on disposable files and checks pagination, saved copies and recovery. With an edit grant, try “`$query-local-files` Preview changing Requests!C22 in incident.zip under examples to the number 200. Report the old value and formula count. Do not save.”
 
-**Test edits in the v0.7.0 portable kit.** Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
+**Test edits in the v0.7.1 portable kit.** Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 

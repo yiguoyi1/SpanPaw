@@ -50,6 +50,7 @@ macro_rules! example {
 }
 
 const EXAMPLES: &str = concat!(
+    "For a compact command reference, run spanpaw help --agent.\n\n",
     "Try the bundled examples from the folder containing the executable:\n",
     example!("read examples/settings.json --full"),
     example!("read examples/incident.pdf --pages 2"),
@@ -339,6 +340,13 @@ fn literal_args(app: &Command) -> Vec<std::ffi::OsString> {
 fn run() -> u8 {
     let app = cli();
     let args = literal_args(&app);
+    // Keep clap's built-in "help COMMAND" and reject extra arguments as usual.
+    if matches!(args.as_slice(), [_, help, agent] if help == "help" && agent == "--agent") {
+        return match io::stdout().write_all(include_bytes!("agent_help.txt")) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        };
+    }
     let matches = match app.try_get_matches_from(args) {
         Ok(m) => m,
         Err(e)

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="360" height="345" viewBox="0 0 360 345" role="img" aria-labelledby="title desc">
   <title id="title">12,000 条请求里，哪个服务报错最多？</title>
-  <desc id="desc">合成日志共 3,000 条 5xx。api 占 1,500 条，worker 占 1,000 条，余下 500 条。九次 CLI 输出的中位数为 73 个 token。</desc>
+  <desc id="desc">合成日志共 3,000 条 5xx。api 占 1,500 条，worker 占 1,000 条，余下 500 条。九次 CLI 输出的中位数为 75 个 token。</desc>
   <!-- Nine CLI runs in examples/workflow-v0.3.0.json. Bar length represents exact 5xx counts. -->
   <style>
     svg{--ink:#4e342c;--soft:#745749;--paper:#fff9ef;--line:#e2cbb3;--white:#fff;--rose:#983750;--blue:#225787;--pink:#ffdee4;--strip:#ffefbd;--orange:#8b500e;--a:#e97997;--b:#77acd9;--c:#f2bd52}
@@ -28,6 +28,6 @@
   <text x="304" y="207" font-size="14" font-weight="650" text-anchor="middle" fill="var(--soft)">其余</text>
   <text x="298" y="237" font-size="22" font-weight="750" text-anchor="middle" fill="var(--ink)">500</text>
   <rect x="15" y="258" width="330" height="70" rx="14" fill="var(--pink)"/>
-  <text x="180" y="289" font-size="25" font-weight="780" text-anchor="middle" fill="var(--rose)">73 tokens</text>
+  <text x="180" y="289" font-size="25" font-weight="780" text-anchor="middle" fill="var(--rose)">75 tokens</text>
   <text x="180" y="312" font-size="13" font-weight="550" text-anchor="middle" fill="var(--ink)">含总数、前两名和其余数量 · 9 次中位数</text>
 </svg>

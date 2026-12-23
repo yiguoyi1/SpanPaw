@@ -1,4 +1,34 @@
-# AgentIO v0.1.0 · 性能实测 / Benchmarks
+# SpanPaw v0.7.1 · 性能复验 / Reproduce the benchmarks
+
+[中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Edit data](../examples/edits-v0.7.1.json) · [Preview data](../examples/previews-v0.7.1.json)
+
+在可信的本地工作目录执行。脚本只在独立临时目录生成和改动合成文件。完整 1 GiB 组累计写入数十 GiB。先用 8 MiB 确认本地环境。`--temp-dir DIR` 可指定有足够可用空间的本地目录。结果验证依赖 Python 断言，请保留断言。
+
+Run in a trusted local directory. Scripts generate synthetic files in a temporary workspace. Use `--temp-dir DIR` to select a suitable drive. The full 1 GiB suite writes tens of GiB across all rounds. Start with the 8 MiB trial. Keep assertions enabled. Python 3.11+ is required. The examples below use the extracted Windows kit. Omit optional external tools you do not have.
+
+```powershell
+$sp = '.\spanpaw.exe'
+python -B tools/compare_edits.py $sp --mib 8 --runs 1
+python -B tools/compare_edits.py $sp --mib 1024 --runs 3 --dd dd
+python -B tools/compare_edits.py $sp --mib 64 --runs 7 --dd dd
+python -B tools/compare_edits.py $sp --mib 0 --documents --rounds 11 --jq jq --sed sed
+python -B tools/compare_previews.py $sp
+python -B tools/compare_documents.py $sp --windows --office --pdftotext pdftotext --rounds 31
+python -B tools/check_handoff.py $sp --tokens --rounds 31
+python -B tools/check_full_read.py $sp --tokens --max-tokens 400
+```
+
+### 读数方法 / Interpreting the results
+
+- `--documents` 使用 python-docx、openpyxl 和 XlsxWriter。基准按固定随机种子交错执行。每轮重新准备输入，计时后核对完整文件哈希或独立解析的内容。文档保真只覆盖样例中检查的属性。比较工具另含 GNU sed、GNU dd 和 jq。
+- `sp_version` 表示已有版本号时的一次 MCP 提交。`including_inspect` 使用同一轮的版本查询加提交时间。`sp_plan` 为预览加提交，`sp_cli` 仅计算新进程提交。`py_stage` 和 `py_stage_sync` 写临时文件、刷新并替换。Win32 原位操作、Python 原位写入、GNU dd 和另存输出分别报告。进程 I/O 统计含管道、缓存与运行时流量，不能据此估计 SSD 磨损。
+- The document suite needs python-docx, openpyxl and XlsxWriter. Use the same inputs and paired, shuffled rounds. Setup, restoration and validation are outside the timer. Exact bytes or independent readers verify results. Fidelity claims cover the properties tested on these fixtures.
+- `total` is in milliseconds. Compare `sp_version` with a known version, `including_inspect` with version lookup included and `sp_plan` for dry run plus commit. `sp_cli` measures a fresh commit process. `py_stage` and `py_stage_sync` include a flushed temporary file and replacement. Direct overwrite, append and new output have separate rows. Windows logical process I/O includes pipe and cache traffic. For three rounds use the median and inspect all samples. The nearest-rank P95 equals the maximum.
+- 图片预览使用 NumPy、Pillow 和 Windows x64 .NET Framework 自带 C# 编译器。首次查看关闭 SpanPaw 缓存，重访组单独测量。画质参考使用完整解码、方向校正和 Lanczos 缩放。/ Preview testing needs NumPy, Pillow and the Windows x64 .NET Framework C# compiler. It compares 480 px output to a full decode with orientation and Lanczos resize. The revisit test alternates 240 and 480 px, timing only the return to 480 px. Scan and workflow data also include their sample sizes in [the examples](../examples/cli-search-v0.7.1.jsonl).
+
+---
+
+## AgentIO v0.1.0 · 性能实测 / Benchmarks
 
 > 历史记录，保留当时的名称和测量值。当前工具使用 `spanpaw`。[新版实测](../README.md) · Archived measurements under the original project name. Run `spanpaw` for the [current release](../README.en.md).
 

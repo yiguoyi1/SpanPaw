@@ -2,6 +2,10 @@
 
 [首页 / Home](../README.md) · [原始性能测量 / Benchmark run](benchmarks.md) · [MCP 复验程序 / MCP check](../tools/check_interop.py)
 
+## 0.7.1 · 一条命令了解用法 / Start with one command
+
+`spanpaw help --agent` · 15 条命令模板、续读与编辑保护，按 `o200k_base` 实测 359 token。替换示例路径和字段后再执行。 / Get 15 templates, continuation rules and guarded edits in 359 tokens. Substitute local paths and fields before running a command.
+
 ## 0.7.0 · 让 Agent 执行技能示例 / Verify the packaged skill
 
 在便携包根目录用 `python -B tools/check_skill.py .\spanpaw.exe`（Linux 和 macOS 构建用 `./spanpaw`）复核[技能](../skills/query-local-files/SKILL.md)。测试从 Markdown 读取调用参数，在临时目录中使用合成样本，不运行文档里的 shell 命令。读取时验证每页字节衔接。写入时检查 ZIP 副本中的 C22 从数字 503 变成 200，源文件保持原样。恢复时检查备份和目标的版本，并逐字节核对内容。

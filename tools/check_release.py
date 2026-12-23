@@ -29,8 +29,8 @@ def check_license(manifest, license_bytes):
 def check_example_tables(root):
     """Require the same measurements in each language and in the recorded runs."""
     examples = root / "examples"
-    cases = json.loads((examples / "edge-cases-v0.6.0.json").read_bytes())
-    handoff = json.loads((examples / "handoff-v0.6.0.json").read_bytes())
+    cases = json.loads((examples / "edge-cases-v0.7.1.json").read_bytes())
+    handoff = json.loads((examples / "handoff-v0.7.1.json").read_bytes())
     node = cases["verified"]["node_copy"]
     for name in ("README.md", "README.en.md"):
         text = (root / name).read_text("utf8")
@@ -369,6 +369,12 @@ def check(portable, temp, rebuilt=None):
     for key, client in (("servers", "vscode"), ("mcpServers", "claude")):
         assert cli(*config, client)[key]["spanpaw"]["args"] == codex["args"]
     check_docs(app)
+    brief = subprocess.check_output([exe, "help", "--agent"], cwd=app, timeout=15)
+    assert brief.count(b"\nspanpaw ") == 15
+    assert all(item in brief for item in (b"--if-plan", b"--cursor", b"partial"))
+    sizes = json.loads((app / "examples/edits-v0.7.1.json").read_bytes())["checks"]["brief"]
+    assert sizes["agent"]["bytes"] == len(brief) and 300 <= sizes["agent"]["tokens"] <= 500
+    assert sizes["agent"]["tokens"] < sizes["full"]["tokens"]
     # The visible copy is for manual installation. The project-local copy
     # is discoverable even in an extracted folder with no Git metadata.
     skill = Path("skills/query-local-files")
@@ -382,21 +388,23 @@ def check(portable, temp, rebuilt=None):
                  "tools/check_skill.py",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md",
                  "tools/check_agent_workflows.py", "tools/check_workflow.py",
-                 "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py",
+                 "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py", "tools/compare_edits.py",
                  "tools/baselines.py", "tools/workloads.py", "tools/compare.py", "tools/benchmark.py",
                  "tools/check_interop.py", "tools/check_mcp2.py",
-                 "examples/cli-search-v0.6.0.jsonl", "examples/large-io-v0.6.0.jsonl",
+                 "examples/cli-search-v0.7.1.jsonl", "examples/large-io-v0.7.1.jsonl",
                  "tools/check_full_read.py", "tools/compare_documents.py", "tools/MeasureNative.cs",
+                 "tools/compare_previews.py", "tools/PreviewNative.cs",
                  "examples/workflow-v0.4.1.json", "examples/cli-tasks-v0.4.0.json", "examples/traffic.jsonl",
                  "tools/check_multiformat.py", "tools/check_vision.py", "tools/office_cases.py",
                  "tools/render_evidence.py", "tools/readme_charts.py", "tools/check_handoff.py",
                  "tools/check_examples.py", "tools/check_edits.py", "tools/check_document_edits.py",
-                 "examples/handoff-v0.6.0.json", "examples/multiformat-v0.6.0.json",
-                 "examples/edge-cases-v0.6.0.json", "examples/scanned-tickets.pdf", "examples/windows-jobs.csv",
-                 "examples/bounded-400-v0.6.0.json", "examples/cli-tasks-v0.6.0.json",
-                 "examples/compare-documents-v0.6.0.json", "examples/full-read-v0.6.0.json",
-                 "examples/record-io-v0.6.0.json", "examples/vision-v0.6.0.json",
-                 "examples/workflow-v0.6.0.json",
+                 "examples/handoff-v0.7.1.json", "examples/multiformat-v0.7.1.json",
+                 "examples/edge-cases-v0.7.1.json", "examples/scanned-tickets.pdf", "examples/windows-jobs.csv",
+                 "examples/bounded-400-v0.7.1.json", "examples/cli-tasks-v0.7.1.json",
+                 "examples/compare-documents-v0.7.1.json", "examples/full-read-v0.7.1.json",
+                 "examples/record-io-v0.7.1.json", "examples/vision-v0.6.0.json",
+                 "examples/edits-v0.7.1.json", "examples/previews-v0.7.1.json",
+                 "examples/workflow-v0.7.1.json",
                  "examples/incident.pdf", "examples/incident.docx", "examples/incident.pptx",
                  "examples/traffic.xlsx", "examples/incident.zip", "examples/traffic.jsonl.gz",
                  "examples/compare-documents-v0.5.0.json", "examples/full-read-v0.5.0.json",
@@ -447,18 +455,18 @@ def check(portable, temp, rebuilt=None):
         result = json.loads(subprocess.check_output(
             [sys.executable, "-B", f"tools/{script}.py", exe, "--temp-dir", temp],
             cwd=app, timeout=90))
-        baseline = json.loads((app / f"examples/{report}-v0.6.0.json").read_bytes())
+        baseline = json.loads((app / f"examples/{report}-v0.7.1.json").read_bytes())
         assert result["verified"] == baseline["verified"], report
     workflow = subprocess.check_output(
         [sys.executable, "-B", "tools/check_agent_workflows.py", exe, "--temp-dir", temp],
         cwd=app, timeout=60)
     assert json.loads(workflow)["verified"] == json.loads(
-        (app / "examples/workflow-v0.6.0.json").read_bytes())["verified"]
+        (app / "examples/workflow-v0.7.1.json").read_bytes())["verified"]
     # No third-party tools are needed to replay the three Python comparisons.
     tasks = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/compare_tasks.py", exe, "--rounds", "1", "--temp-dir", temp],
         cwd=app, timeout=90))
-    recorded = json.loads((app / "examples/cli-tasks-v0.6.0.json").read_bytes())["standard"]
+    recorded = json.loads((app / "examples/cli-tasks-v0.7.1.json").read_bytes())["standard"]
     pairs = {(r["task"], r["tool"]) for r in tasks["results"]}
     assert pairs == {(task, tool) for task in ("price_early", "price_last", "csv_copy")
                      for tool in ("spanpaw", "python")}

@@ -8,7 +8,7 @@ from pathlib import Path
 from readme_charts import illustrations
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "examples/multiformat-v0.6.0.json"
+DATA = ROOT / "examples/multiformat-v0.7.1.json"
 OUT = ROOT / "docs/assets"
 INK, SOFT, LINE = "#50352d", "#735548", "#e2cbb3"
 BLUE = ("#225787", "#deefff", "#77acd9")
@@ -95,7 +95,7 @@ def render(data, zh, mobile):
 def showcase(data):
     """Keep display values tied to the offline reports included in the kit."""
     def report(stem):
-        return json.loads((ROOT / f"examples/{stem}-v0.6.0.json").read_bytes())
+        return json.loads((ROOT / f"examples/{stem}-v0.7.1.json").read_bytes())
 
     def table(stem):
         rows = report(stem)["results"]

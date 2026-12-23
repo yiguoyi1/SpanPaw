@@ -490,3 +490,88 @@ fn native_create_and_edit_follow_mcp_grants_and_cli_plans() {
     }
     assert!(!p.join("outside.docx").exists() && !p.join("elsewhere.xlsx").exists());
 }
+
+#[test]
+fn large_byte_lists_use_one_original_and_one_commit_on_cli_and_mcp() {
+    let w = workspace();
+    let p = w.path();
+    fs::create_dir(p.join("out")).unwrap();
+    let path = p.join("out/data.bin");
+    let original = vec![b'a'; 8192];
+    fs::write(&path, &original).unwrap();
+    let v = run(p, &["inspect", "out/data.bin"])["version"].clone();
+    let patches = (0..1000)
+        .rev()
+        .map(|i| json!({"bytes":format!("{}:{}",i*2,i*2+1),"text":"Z"}))
+        .collect::<Vec<_>>();
+    let preview = decode(
+        &pipe(
+            p,
+            &["edit", "out/data.bin", "--edits", "-", "--dry-run"],
+            &serde_json::to_vec(&patches).unwrap(),
+        ),
+        0,
+    );
+    assert_eq!(preview["change_count"], 1000);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let flags = ["--write-root", "out", "--allow-edit"];
+    let mut overlaps = patches.clone();
+    overlaps.push(patches[0].clone());
+    let mut mixed = patches.clone();
+    mixed[0] = json!({"lines":"1","text":"bad"});
+    let calls = [
+        (
+            "io_edit",
+            json!({"resource":"out/data.bin","if_version":v,"edits":overlaps}),
+        ),
+        (
+            "io_edit",
+            json!({"resource":"out/data.bin","if_version":v,"edits":mixed}),
+        ),
+        (
+            "io_edit",
+            json!({"resource":"out/data.bin","if_plan":preview["plan"],"edits":patches}),
+        ),
+        (
+            "io_edit",
+            json!({"resource":"out/data.bin","if_version":v,"edits":patches}),
+        ),
+    ];
+    let responses = rpc(p, &flags, &calls);
+    let schema = &tool(&responses, "io_edit").unwrap()["inputSchema"]["properties"]["edits"];
+    assert_eq!(schema["maxItems"], 4096);
+    for n in [2, 3, 5] {
+        assert_eq!(responses[n]["result"]["isError"], true, "{}", responses[n]);
+    }
+    let committed = &responses[4]["result"]["structuredContent"];
+    assert_eq!(committed["committed"], true, "{}", responses[4]);
+    assert_eq!(committed["change_count"], 1000);
+    assert_eq!(committed["previous_version"], v);
+    let mut expected = original;
+    for i in 0..1000 {
+        expected[i * 2] = b'Z';
+    }
+    assert_eq!(fs::read(&path).unwrap(), expected);
+}
+
+#[test]
+fn byte_only_limit_is_finite_other_selectors_stay_at_sixty_four() {
+    let w = workspace();
+    let p = w.path();
+    fs::write(p.join("x.bin"), vec![b'x'; 8192]).unwrap();
+    let raw = (0..4097)
+        .map(|i| json!({"bytes":format!("{}:{}",i,i+1),"text":"A"}))
+        .collect::<Vec<_>>();
+    let test = |value: &Value| {
+        pipe(
+            p,
+            &["edit", "x.bin", "--edits", "-", "--dry-run"],
+            &serde_json::to_vec(value).unwrap(),
+        )
+    };
+    assert_eq!(decode(&test(&json!(raw[..4096])), 0)["change_count"], 4096);
+    for list in [json!(raw), json!(vec![json!({"old":"x","new":"y"}); 65])] {
+        assert!(!test(&list).status.success());
+    }
+    assert_eq!(fs::read(p.join("x.bin")).unwrap(), vec![b'x'; 8192]);
+}

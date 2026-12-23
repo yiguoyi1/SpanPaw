@@ -1,0 +1,382 @@
+{
+  "versions": {
+    "spanpaw": "spanpaw 0.7.1",
+    "python": "3.12.14",
+    "platform": "Windows",
+    "architecture": "AMD64",
+    "tokenizer": "o200k_base",
+    "tiktoken": "0.14.0"
+  },
+  "verified": {
+    "fields": {
+      "job": "build-cli",
+      "code": "E0308"
+    },
+    "bytes": 1048576,
+    "physical_lines": 15421,
+    "sha256": "5f276b820bd217f371d18fbff88d1f0867c524038ffbbb4790003464f64df40a",
+    "cli_and_mcp_byte_match": true,
+    "marker_in_cli_or_mcp_output": false,
+    "refusals": {
+      "insufficient_reply": "BUDGET_TOO_SMALL",
+      "changed_source": "VERSION_CONFLICT",
+      "multiple": "MATCH_COUNT",
+      "none": "MATCH_COUNT",
+      "preexisting": "EXISTS"
+    }
+  },
+  "stored_record_tokens": 308400,
+  "mcp_full_reply_tokens_once": 280,
+  "rounds": 31,
+  "warmups": 1,
+  "shuffle_seed": 231206,
+  "cli_cap": 160,
+  "method": "Fresh processes. Launch, I/O and stdout capture timed. Validation and tokenization excluded. UTF-8 stdout includes LF. Python prints two fields. SpanPaw also reports the source range, versions and commit status. Argument counts exclude the executable.",
+  "results": {
+    "spanpaw": {
+      "args": [
+        "write",
+        "failed.csv",
+        "--from",
+        "jobs.csv",
+        "--where",
+        "status = failed",
+        "--report-fields",
+        "job,code",
+        "--max-tokens",
+        "160"
+      ],
+      "arg_tokens": 34,
+      "median_ms": 21.1474,
+      "p95_ms": 25.3582,
+      "median_tokens": 116,
+      "runs": [
+        {
+          "ms": 24.3353,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 21.6183,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 20.5804,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 20.0002,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 24.0956,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 20.2378,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 21.7966,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 20.9502,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 19.9297,
+          "stdout_bytes": 334,
+          "tokens": 119
+        },
+        {
+          "ms": 26.0983,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 23.7054,
+          "stdout_bytes": 334,
+          "tokens": 114
+        },
+        {
+          "ms": 21.1371,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 20.517,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 19.6996,
+          "stdout_bytes": 334,
+          "tokens": 114
+        },
+        {
+          "ms": 24.8329,
+          "stdout_bytes": 334,
+          "tokens": 115
+        },
+        {
+          "ms": 22.9018,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 21.5189,
+          "stdout_bytes": 334,
+          "tokens": 115
+        },
+        {
+          "ms": 20.055,
+          "stdout_bytes": 334,
+          "tokens": 118
+        },
+        {
+          "ms": 22.1787,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 25.3582,
+          "stdout_bytes": 334,
+          "tokens": 114
+        },
+        {
+          "ms": 23.2571,
+          "stdout_bytes": 334,
+          "tokens": 118
+        },
+        {
+          "ms": 22.303,
+          "stdout_bytes": 334,
+          "tokens": 115
+        },
+        {
+          "ms": 19.809,
+          "stdout_bytes": 334,
+          "tokens": 118
+        },
+        {
+          "ms": 21.4853,
+          "stdout_bytes": 334,
+          "tokens": 118
+        },
+        {
+          "ms": 21.1474,
+          "stdout_bytes": 334,
+          "tokens": 116
+        },
+        {
+          "ms": 18.9987,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 20.8674,
+          "stdout_bytes": 334,
+          "tokens": 115
+        },
+        {
+          "ms": 20.6068,
+          "stdout_bytes": 334,
+          "tokens": 118
+        },
+        {
+          "ms": 21.1334,
+          "stdout_bytes": 334,
+          "tokens": 117
+        },
+        {
+          "ms": 23.7481,
+          "stdout_bytes": 334,
+          "tokens": 118
+        },
+        {
+          "ms": 19.3934,
+          "stdout_bytes": 334,
+          "tokens": 117
+        }
+      ]
+    },
+    "python": {
+      "args": [
+        "-I",
+        "-B",
+        "-S",
+        "-c",
+        "import csv\ncsv.field_size_limit(8*1024*1024)\nimport csv,json\nwith open(\"jobs.csv\",\"rb\") as f:\n    lines=f.readlines()\nrows=csv.DictReader(b.decode() for b in lines)\nstart=1\nhits=[]\nfor r in rows:\n    if r[\"status\"]==\"failed\":\n        hits.append((r,b\"\".join(lines[start:rows.line_num])))\n    start=rows.line_num\n(row,raw),=hits\nwith open(\"failed.csv\",\"xb\") as f:\n    f.write(raw)\nprint(json.dumps({k:row[k] for k in (\"job\",\"code\")},separators=(\",\",\":\")))"
+      ],
+      "arg_tokens": 172,
+      "median_ms": 40.2712,
+      "p95_ms": 47.9154,
+      "median_tokens": 13,
+      "runs": [
+        {
+          "ms": 42.8397,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 41.4073,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 38.9607,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 41.0394,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 38.2907,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 39.5685,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 44.5114,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 39.1559,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 41.5694,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 44.4647,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 38.6474,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 37.9131,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 41.0815,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 40.0255,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 37.5866,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 46.2362,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 40.2712,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 47.7864,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 44.624,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 47.9154,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 63.9831,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 38.648,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 40.156,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 40.0045,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 42.1879,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 39.1127,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 39.0158,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 38.0346,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 40.3712,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 39.2659,
+          "stdout_bytes": 36,
+          "tokens": 13
+        },
+        {
+          "ms": 40.6246,
+          "stdout_bytes": 36,
+          "tokens": 13
+        }
+      ]
+    }
+  }
+}

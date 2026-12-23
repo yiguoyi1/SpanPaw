@@ -10,9 +10,11 @@
 - [Reproducible examples and trade-offs](docs/agent-use.md)
 - [MITNC-1.0 terms](LICENSE)
 
-Use [v0.7.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0) for guarded edits and fixes to PDF text and forms, Office formulas, ZIP names, legacy encodings and Chinese OCR. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
+Use [v0.7.1](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) for guarded edits and fixes to PDF text and forms, Office formulas, ZIP names, legacy encodings and Chinese OCR. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
 
 Use `$query-local-files` with a trusted SpanPaw binary or configured MCP. Install the whole `skills/query-local-files/` folder including `agents/` and `references/`. Read [evidence and pagination](skills/query-local-files/references/reading.md) or [edits and rollback](skills/query-local-files/references/writing.md) as needed. A preview ends before commit. 安装时保留整个技能目录，预览请求只返回计划，不提交。
+
+Start a CLI session with `spanpaw help --agent` for a compact reference. For many independent byte patches, supply one `--edits -` array with up to 4,096 disjoint ranges on one original. Other batches allow 64 steps. Use `--dry-run` for review. A real change stages a full result, including appends.
 
 ## When to choose SpanPaw
 
@@ -45,13 +47,13 @@ Expected result is request 20, HTTP 503, worksheet row 22, log line 21. For othe
 - `io_read` returns selected rows, lines, cells, slides, pages, paragraphs, members or image blocks. Use `full:true` for original bytes or text. Set `max_edge` for a small image. OCR requires explicit opt-in and a local engine.
 - `io_diff` returns changes by byte or line. `packed:true` can group sparse positions.
 - `io_write` requires a write root and creates by default. Only an explicit edit grant enables `mode:"append"` or `mode:"replace"`. Keep filtered copies create-only.
-- `io_edit` is opt-in in v0.7.0. Use it to modify a unique literal, line range, byte range, JSON Pointer or filtered field, or save a changed copy via `output`.
+- `io_edit` is opt-in in v0.7.1. Use it to modify a unique literal, line range, byte range, JSON Pointer or filtered field, or save a changed copy via `output`.
 
 ## Edit one file after review
 
 Check availability with `tools/list`. Never broaden permissions automatically. Preview a proposed change with `{"resource":"out/settings.json","path":"/limits/retries","json":"3","dry_run":true}`. Check `change_count` and positions. Use `show_changes` only with shareable values. To apply, repeat the request without preview flags and with `if_plan` set to the returned `plan`. A reviewed `if_version` is another guard. Edits target existing values. Supply `backup` in both calls to retain the old bytes. Verify `committed` and keep `version` and `backup_version` for [guarded recovery](docs/guide.md#guarded-edits).
 
-## Native file edits in v0.7.0
+## Native file edits in v0.7.1
 
 If `io_edit` is available and the change is authorized, inspect one relative path with `edit_hints:true`. Use `edit_hint.preview` as a template. Substitute the intended selectors and values. Set `output` to a new file within the write root when keeping the original. Review `dry_run` and repeat with `if_plan` after removing preview-only flags.
 

@@ -86,7 +86,7 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool) -> Value {
         required.push("other");
         props.insert(
             "other".into(),
-            json!({"type":"string","minLength":1,"description":"Second relative file path."}),
+            json!({"type":"string","minLength":1,"description":"Second relative path."}),
         );
     }
     if op == Op::Search {
@@ -128,7 +128,15 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool) -> Value {
                         (field.key.to_owned(), def)
                     })
                     .collect::<Map<String, Value>>();
-                json!({"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":fields,"additionalProperties":false,"minProperties":2}})
+                json!({
+                    "type":"array", "minItems":1,
+                    "maxItems":crate::transfer::edit::MAX_PATCHES,
+                    "items":{"type":"object","properties":fields,"additionalProperties":false,"minProperties":2},
+                    "anyOf":[
+                        {"maxItems":crate::transfer::edit::MAX_STEPS},
+                        {"items":{"type":"object","required":["bytes"]}}
+                    ]
+                })
             }
             Type::Fields => {
                 json!({"type":"array","items":{"type":"string"},"minItems":1,"uniqueItems":true})
@@ -237,29 +245,29 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool) -> Value {
             "output" => "New path, leaves source intact.",
             "show_changes" => "Preview snippets.",
             "path" if op == Op::Edit => "Existing JSON Pointer.",
-            "full" => "Original file. Join text or decode data_b64 per page until done.",
-            "max_edge" => "Image preview, max pixels per side.",
+            "full" => "Join text or decode data_b64 per page until done.",
+            "max_edge" => "Preview pixels per side.",
             "ocr" => "Local image/PDF OCR.",
-            "pages" => "PDF, e.g. 1-3.",
-            "paragraphs" => "DOCX, e.g. 1-3.",
+            "pages" => "PDF 1-3.",
+            "paragraphs" => "DOCX 1-3.",
             "slides" => "PPTX 1-3.",
-            "sheet" => "XLSX name.",
-            "member" => "ZIP/gzip name.",
+            "sheet" => "XLSX",
+            "member" => "ZIP/gzip.",
             "cells" => "XLSX A1:C8.",
             "edit_hints" => "Preview template.",
             "fields" => "Names and types. CSV/TSV header assumed.",
             "no_header" => "col1, col2, ...",
             "delimiter" => "",
             "sample_rows" => "JSONL.",
-            "cursor" => "Pass next.",
+            "cursor" => "next",
             "compact" => "",
             "packed" => "Group sparse bytes by absolute offset.",
             "where" if op != Op::Query => "AND, JSON === typed.",
             "where" => "AND. = != text, < > decimal, JSON === !== typed.",
-            "array" => "Object array pointer (default root).",
-            "pointers" => "JSON /http/status paths. Dots stay literal.",
+            "array" => "Array pointer (default root).",
+            "pointers" => "JSON /http/status. Dots stay literal.",
             "count" => "Check exact.",
-            "count_by" => "Count per scalar, highest first.",
+            "count_by" => "Top scalar counts.",
             "first" => "",
             "locations" => "Positions only.",
             "reverse" => "Newest first, from_end ≥ 1.",
@@ -279,7 +287,7 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool) -> Value {
             "max_scan_bytes" => "",
             "path" if op == Op::Write => "Raw JSON Pointer value.",
             "all_matches" => "Copy all matches, minimum one.",
-            "edits" => "Original positions.",
+            "edits" => "Original positions. 64 edits or 4096 byte ranges.",
             "report_fields" => "Receipt only, saves whole row.",
             _ => f.help,
         };

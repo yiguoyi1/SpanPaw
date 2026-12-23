@@ -3,7 +3,7 @@
 mod records;
 mod stream;
 mod text;
-use super::{publish::Destination, INLINE_MAX};
+use super::{copy, publish::Destination, INLINE_MAX};
 use crate::{
     budget::Budget,
     contract::{edit_fields, Request, Span, Type},
@@ -13,13 +13,14 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     rc::Rc,
 };
 
-const MAX_STEPS: usize = 64;
-const MAX_PATCHES: usize = 4096;
+pub(crate) const MAX_STEPS: usize = 64;
+pub(crate) const MAX_PATCHES: usize = 4096;
 const MAX_PREVIEWS: usize = 8;
 const MAX_SCRIPT: usize = 1024 * 1024;
 
@@ -165,9 +166,18 @@ fn actions(req: &Request, mcp: bool) -> Result<Vec<Action<'_>>> {
     let mut size = 0usize;
     let mut result = Vec::new();
     let steps = if let Some(list) = req.args.get("edits").and_then(Value::as_array) {
-        if single != 0 || !(1..=MAX_STEPS).contains(&list.len()) {
+        // Explicit byte offsets require one sort and one splice pass. Other
+        // selectors can trigger another search for each step.
+        if single != 0
+            || list.is_empty()
+            || list.len() > MAX_PATCHES
+            || (list.len() > MAX_STEPS
+                && !list
+                    .iter()
+                    .all(|step| step.get("bytes").is_some_and(Value::is_string)))
+        {
             return Err(Fault::arg(
-                "Provide 1..64 edits. Omit single-edit selectors.",
+                "Use 1..64 edits or 1..4096 byte ranges without single-edit selectors.",
             ));
         }
         list.iter()
@@ -292,25 +302,72 @@ impl Patches {
         receipt["changes"] = changes.into();
         Ok(())
     }
-    fn apply(&self, file: &mut (impl Read + Seek), len: u64, out: &mut dyn Write) -> Result<()> {
-        fn copy_n(input: &mut impl Read, out: &mut dyn Write, n: u64) -> Result<()> {
-            if n != 0 && io::copy(&mut input.take(n), out)? != n {
-                return Err(Fault::conflict());
+    /// Sorted disjoint ranges with unchanged widths preserve every other
+    /// byte. Stop on the first difference, including for binary replacements.
+    fn differs(&self, file: &mut (impl Read + Seek)) -> Result<bool> {
+        let mut buffer = [0u8; 8192];
+        for patch in &self.items {
+            file.seek(SeekFrom::Start(patch.range.start))?;
+            for part in patch.data.chunks(buffer.len()) {
+                let buf = &mut buffer[..part.len()];
+                file.read_exact(buf).map_err(|err| match err.kind() {
+                    io::ErrorKind::UnexpectedEof => Fault::conflict(),
+                    _ => err.into(),
+                })?;
+                if buf != part {
+                    return Ok(true);
+                }
             }
-            Ok(())
         }
+        Ok(false)
+    }
+
+    /// A content plan needs the original *including* the bytes removed by
+    /// each splice. A plain versioned edit can seek over those bytes.
+    fn apply(
+        &self,
+        file: &mut (impl Read + Seek),
+        len: u64,
+        out: &mut dyn Write,
+        plan: bool,
+    ) -> Result<Option<[u8; 32]>> {
         file.rewind()?;
         let mut pos = 0;
         let mut buffered = io::BufWriter::with_capacity(crate::source::BLOCK, out);
-        for p in &self.items {
-            copy_n(file, &mut buffered, p.range.start - pos)?;
-            file.seek(SeekFrom::Start(p.range.end))?;
-            buffered.write_all(&p.data)?;
-            pos = p.range.end;
+        let mut digest = plan.then(Sha256::new);
+        for patch in &self.items {
+            let prefix = patch.range.start - pos;
+            if let Some(hash) = &mut digest {
+                let mut reader = HashReader(file, hash);
+                copy::exact(&mut reader, &mut buffered, prefix)?;
+                copy::exact(
+                    &mut reader,
+                    &mut io::sink(),
+                    patch.range.end - patch.range.start,
+                )?;
+            } else {
+                copy::exact(file, &mut buffered, prefix)?;
+                file.seek(SeekFrom::Start(patch.range.end))?;
+            }
+            buffered.write_all(&patch.data)?;
+            pos = patch.range.end;
         }
-        copy_n(file, &mut buffered, len - pos)?;
+        if let Some(hash) = &mut digest {
+            copy::exact(&mut HashReader(file, hash), &mut buffered, len - pos)?;
+        } else {
+            copy::exact(file, &mut buffered, len - pos)?;
+        }
         buffered.flush()?;
-        Ok(())
+        Ok(digest.map(|hash| hash.finalize().into()))
+    }
+}
+
+struct HashReader<'a, R>(&'a mut R, &'a mut Sha256);
+impl<R: Read> Read for HashReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.read(buf)?;
+        self.1.update(&buf[..n]);
+        Ok(n)
     }
 }
 
@@ -337,9 +394,27 @@ pub(crate) fn run(req: &Request, scope: &Scope, budget: Budget) -> Result<Value>
     let (patches, size, receipt) = prepare(req, scope, file, len, |file, patches, receipt| {
         records::locate(req, scope, file, None, patches, receipt)
     })?;
-    let mut out = dst.result(Some(size))?;
-    let (file, len) = dst.original()?;
-    patches.apply(file, len, &mut out)?;
+    let plan = dst.plan();
+    let change = if !plan
+        && req.s("output").is_none()
+        && receipt["mode"] == "bytes"
+        && patches
+            .items
+            .iter()
+            .all(|p| p.range.end - p.range.start == p.data.len() as u64)
+    {
+        Some(patches.differs(dst.original()?.0)?)
+    } else {
+        None
+    };
+    let mut out = match change {
+        Some(changed) => dst.compared(size, changed)?,
+        None => dst.result(Some(size))?,
+    };
+    if change != Some(false) {
+        let (file, len) = dst.original()?;
+        out.source_digest = patches.apply(file, len, &mut out, plan)?;
+    }
     dst.finish(out, receipt, budget, || Ok(()))
 }
 
@@ -431,6 +506,6 @@ pub(super) fn member(
         return Err(Fault::limit("Resulting archive member exceeds 32 MiB."));
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    patches.apply(&mut reader, len, &mut bytes)?;
+    patches.apply(&mut reader, len, &mut bytes, false)?;
     Ok((bytes, receipt))
 }

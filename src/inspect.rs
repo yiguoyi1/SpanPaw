@@ -204,10 +204,9 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
             out["format"] = "gzip".into();
             out["member"] = json!(crate::archive::gzip_name(name));
         } else if crate::image::describe(sample, &mut out)
-            // A JPEG can put several large APP segments ahead of its SOF.
-            // Retry only for a JPEG signature, keeping inspection bounded.
-            || sample.starts_with(&[0xff,0xd8]) && sample.len() == capacity
-                && crate::image::describe(&input.bytes(1024*1024,true)?, &mut out)
+            || sample.starts_with(&[0xff, 0xd8, 0xff])
+                && sample.len() == capacity
+                && crate::image::long_jpeg(&mut input, &mut out)?
         {
             views.push("image");
         }
