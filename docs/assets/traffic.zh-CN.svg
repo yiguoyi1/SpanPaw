@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="253" viewBox="0 0 920 253" role="img" aria-labelledby="title desc">
+  <title id="title">12,000 条请求里，哪个服务报错最多？</title>
+  <desc id="desc">合成日志共 3,000 条 5xx。api 占 1,500 条，worker 占 1,000 条，余下 500 条。九次 CLI 输出的中位数为 73 个 token。</desc>
+  <!-- Nine CLI runs in examples/workflow-v0.3.0.json. Bar length represents exact 5xx counts. -->
+  <style>
+    svg{--ink:#4e342c;--soft:#745749;--paper:#fff9ef;--line:#e2cbb3;--white:#fff;--rose:#983750;--blue:#225787;--pink:#ffdee4;--strip:#ffefbd;--orange:#8b500e;--a:#e97997;--b:#77acd9;--c:#f2bd52}
+    @media(prefers-color-scheme:dark){svg{--ink:#ffecdc;--soft:#ddc5b5;--paper:#2c2229;--line:#75564b;--white:#3a2e35;--rose:#ffb1c8;--blue:#a6d6ff;--pink:#572f3e;--strip:#543826;--orange:#ffdb9c}}
+    text{font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif;font-variant-numeric:tabular-nums}
+  </style>
+  <rect x="1" y="1" width="918" height="251" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="1.5"/>
+  <text x="30" y="43" font-size="25" font-weight="710" text-anchor="start" fill="var(--ink)">12,000 条请求里，哪个服务报错最多？</text>
+  <rect x="24" y="67" width="308" height="161" rx="17" fill="var(--white)" stroke="var(--line)" stroke-width="1.5"/>
+  <text x="45" y="113" font-size="33" font-weight="750" text-anchor="start" fill="var(--ink)">12,000</text>
+  <text x="307" y="110" font-size="18" font-weight="560" text-anchor="end" fill="var(--soft)">请求总量</text>
+  <path d="M46 141H309" stroke="var(--line)" stroke-dasharray="5 5" stroke-width="2"/>
+  <text x="45" y="192" font-size="33" font-weight="750" text-anchor="start" fill="var(--rose)">3,000</text>
+  <text x="307" y="190" font-size="18" font-weight="560" text-anchor="end" fill="var(--soft)">5xx 响应</text>
+  <rect x="352" y="67" width="544" height="161" rx="17" fill="var(--white)" stroke="var(--line)" stroke-width="1.5"/>
+  <rect x="375" y="90" width="243" height="22" rx="7" fill="var(--a)"/>
+  <rect x="624" y="90" width="162" height="22" rx="7" fill="var(--b)"/>
+  <rect x="792" y="90" width="81" height="22" rx="7" fill="var(--c)"/>
+  <circle cx="423" cy="148" r="6" fill="var(--a)"/>
+  <text x="453" y="154" font-size="18" font-weight="650" text-anchor="middle" fill="var(--soft)">api</text>
+  <text x="446" y="199" font-size="30" font-weight="750" text-anchor="middle" fill="var(--ink)">1,500</text>
+  <circle cx="581" cy="148" r="6" fill="var(--b)"/>
+  <text x="630" y="154" font-size="18" font-weight="650" text-anchor="middle" fill="var(--soft)">worker</text>
+  <text x="623" y="199" font-size="30" font-weight="750" text-anchor="middle" fill="var(--ink)">1,000</text>
+  <circle cx="769" cy="148" r="6" fill="var(--c)"/>
+  <text x="806" y="154" font-size="18" font-weight="650" text-anchor="middle" fill="var(--soft)">其余</text>
+  <text x="799" y="199" font-size="30" font-weight="750" text-anchor="middle" fill="var(--ink)">500</text>
+  <rect x="581" y="15" width="315" height="39" rx="18" fill="var(--pink)"/>
+  <text x="599" y="42" font-size="21" font-weight="740" text-anchor="start" fill="var(--rose)">73 tokens</text>
+  <text x="879" y="41" font-size="16" font-weight="580" text-anchor="end" fill="var(--ink)">CLI 输出 · 9 次中位数</text>
+</svg>

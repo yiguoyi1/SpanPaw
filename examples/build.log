@@ -1,0 +1,6 @@
+INFO build started
+INFO compiling telemetry
+WARN using the default target
+ERROR error[E0308] expected u64, found String at src/report.rs:27
+INFO writing diagnostic.bin
+INFO build failed

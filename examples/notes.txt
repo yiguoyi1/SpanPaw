@@ -1,0 +1,3 @@
+SpanPaw reads local files, directories and standard streams.
+日志可以按行读取，二进制数据可以按字节传输。
+A short receipt can describe a complete copy.

@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="265" viewBox="0 0 920 265" role="img" aria-labelledby="title desc">
+  <title id="title">examples/brand/spanpaw-cover.png → cover-copy.png</title>
+  <desc id="desc">The first directory entry is the cover image. SpanPaw copies all 1987922 bytes and returns a receipt with committed set to true.</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
+      --sheet:#fffffd; --line:#e7cec0; --shadow:#ead9c9; --dim:#82685f;
+      --pink:#ffe2e6; --berry:#963b54; --petal:#ef95a5;
+      --sky:#e0f1ff; --lake:#275784; --pen:#6394c8;
+      --gold:#f7bb54; --sun:#ffe598; --cream:#fff3ce; --sand:#855020;
+      fill:var(--ink); stroke-linejoin:round; stroke-linecap:round;
+      font:19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#282128; --dot:#45383d; --ink:#ffebd9; --edge:#bc9181;
+        --sheet:#342b33; --line:#69504f; --shadow:#19161c; --dim:#d2b9af;
+        --pink:#5c3245; --berry:#ffb7cb; --petal:#eb8fa6;
+        --sky:#263e57; --lake:#b5dfff; --pen:#92c4fa;
+        --gold:#d59044; --sun:#66442b; --cream:#463221; --sand:#ffdfa1;
+      }
+    }
+    .border { stroke:var(--edge); stroke-width:2.1 }
+    .rule { stroke:var(--line); stroke-width:1.4 }
+    .path { fill:none; stroke:var(--edge); stroke-width:2.2 }
+    .name { font:700 22px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .mono { font:20px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .tag { font:700 18px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .title { font-size:20px; font-weight:650 }
+    .row { font-size:20px }
+    .tiny { font-size:16px; font-weight:600 }
+    .index { font:16px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+  </style>
+  <defs>
+    <pattern id="grain" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="var(--dot)"/></pattern>
+    <path id="spark" d="M0-14Q2-2 13 0Q2 2 0 14Q-2 2-13 0Q-2-2 0-14Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.1"/>
+  </defs>
+  <rect x="1" y="1" width="918" height="263" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="1" y="1" width="918" height="263" rx="23" fill="url(#grain)"/>
+  <g transform="translate(36 24) scale(1)">
+    <rect x="5" y="36" width="350" height="182" rx="16" fill="var(--shadow)"/>
+    <path d="M0 73V17Q0 2 16 2H133Q143 2 149 11L159 24H334Q350 24 350 39V73Z" fill="var(--sun)" class="border"/>
+    <path d="M1 49H349" stroke="var(--gold)" stroke-width="6"/>
+    <rect x="0" y="49" width="350" height="165" rx="15" fill="var(--sheet)" class="border"/>
+    <text x="17" y="34" class="tag" fill="var(--sand)">examples/brand</text>
+    <rect x="260" y="11" width="77" height="28" rx="14" fill="var(--cream)" class="rule"/>
+    <text x="298" y="31" class="tag" fill="var(--sand)" text-anchor="middle">more</text>
+    <rect x="14" y="66" width="322" height="41" rx="10" fill="var(--pink)"/>
+    <text x="26" y="94" class="index" fill="var(--dim)">1</text>
+  <g transform="translate(52 72) scale(1)">
+    <rect x="0" y="0" width="27" height="22" rx="3" fill="var(--sheet)" class="path"/>
+<circle cx="19" cy="7" r="3.5" fill="var(--gold)"/>
+<path d="M3 18l8-11 6 9 3-3 4 5Z" fill="var(--pen)"/>
+    </g>
+    <text x="96" y="94" class="name" fill="var(--berry)">spanpaw-cover.png</text>
+    <text x="26" y="138" class="index" fill="var(--dim)">2</text>
+  <g transform="translate(52 116) scale(1)">
+<path d="M3 1H17L23 7V24H3Z" fill="var(--sky)" stroke="var(--edge)" stroke-width="2"/>
+<path d="M17 1V7H23 M8 12H18 M8 17H15" class="path"/>
+    </g>
+    <text x="96" y="138" class="mono" fill="var(--ink)">spanpaw-kit.svg</text>
+    <text x="26" y="182" class="index" fill="var(--dim)">3</text>
+  <g transform="translate(52 160) scale(1)">
+<path d="M3 1H17L23 7V24H3Z" fill="var(--sky)" stroke="var(--edge)" stroke-width="2"/>
+<path d="M17 1V7H23 M8 12H18 M8 17H15" class="path"/>
+    </g>
+    <text x="96" y="182" class="mono" fill="var(--ink)">spanpaw-match.svg</text>
+  </g>
+  <use href="#spark" transform="translate(410 56) scale(0.72)"/>
+  <use href="#spark" transform="translate(502 194) scale(0.6)"/>
+    <text x="459" y="108" class="tag" fill="var(--sand)" text-anchor="middle">inspect</text>
+<path d="M406 130H513m-9-9 9 9-9 9" class="path"/>
+    <text x="459" y="167" class="tag" fill="var(--sand)" text-anchor="middle">write</text>
+  <g transform="translate(532 42) scale(1)">
+    <rect x="4" y="5" width="350" height="170" rx="14" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="350" height="170" rx="14" fill="var(--sheet)" class="border"/>
+    <rect x="14" y="13" width="322" height="46" rx="9" fill="var(--sky)"/>
+    <text x="31" y="44" class="name" fill="var(--lake)">cover-copy.png</text>
+    <circle cx="305" cy="36" r="15" class="border" fill="var(--sheet)"/>
+    <path d="M298 36l5 5 10-11" fill="none" stroke="var(--pen)" stroke-width="4"/>
+    <path d="M17 73H332" stroke-dasharray="3 6" class="rule"/>
+    <text x="25" y="108" class="mono" fill="var(--ink)">committed</text>
+    <text x="322" y="108" class="name" fill="var(--lake)" text-anchor="end">true</text>
+    <text x="25" y="146" class="mono" fill="var(--ink)">bytes_written</text>
+    <text x="322" y="146" class="name" fill="var(--lake)" text-anchor="end">1987922</text>
+  </g>
+</svg>

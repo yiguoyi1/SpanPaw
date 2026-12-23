@@ -1,0 +1,3 @@
+{"id":"001","service":"ingest","ms":112,"ok":true}
+{"id":"002","service":"index","ms":408,"ok":false}
+{"id":"003","service":"ingest","ms":205,"ok":true}

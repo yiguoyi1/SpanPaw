@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="376" height="400" viewBox="0 0 376 400" role="img" aria-labelledby="title desc">
+  <title id="title">Two fields for the agent, one complete record on disk.</title>
+  <desc id="desc">The build-cli job failed in jobs.csv. Chat shows build-cli and E0308. The local file failed.txt keeps all 11 original lines.</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --grain:#ecdcc7; --ink:#563b32; --edge:#855849;
+      --page:#fffeff; --line:#e2ccba; --shade:#f0dfd1; --chalk:#8c7065;
+      --rose:#ffdbdf; --pink:#f49ba9; --cherry:#983448; --berry:#d4697f;
+      --sky:#deefff; --blue:#86bcec; --ocean:#275784; --wave:#507ea6;
+      --sun:#ffe39d; --gold:#f4ba58; --lemon:#fff5cd; --nut:#7c4b20;
+      color:var(--ink); fill:var(--ink); font: 19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif;
+      stroke-linejoin:round; stroke-linecap:round
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#272127; --grain:#483a3c; --ink:#ffebd9; --edge:#c49682;
+        --page:#332b32; --line:#694f4c; --shade:#19151b; --chalk:#cbb0a4;
+        --rose:#5f3543; --pink:#d7718b; --cherry:#ffb3c4; --berry:#f995ac;
+        --sky:#23384f; --blue:#6f9bc9; --ocean:#b7dcff; --wave:#89b8e6;
+        --sun:#614128; --gold:#e6ad54; --lemon:#44301e; --nut:#ffe4ad;
+      }
+    }
+    .code { font: 21px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .key { font: 700 23px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .caption { font-size:19px; font-weight:650 }
+    .outline { stroke:var(--edge); stroke-width:2.3 }
+    .rule { stroke:var(--line); stroke-width:1.5; stroke-dasharray:4 6 }
+    .wire { fill:none; stroke:currentColor; stroke-width:2.5 }
+    .signal { fill:none; stroke:currentColor; stroke-width:5; stroke-dasharray:4 106; opacity:0 }
+    @media (prefers-reduced-motion:no-preference) {
+      .signal { animation:route 4.8s ease-out 2 }
+      .full { animation-delay:.6s }
+      .wash { animation:select 4.8s ease-out 2; transform-origin:left center; transform-box:fill-box }
+      .tick { animation:check 4.8s ease-out 2; transform-origin:center; transform-box:fill-box }
+      @keyframes route { 0%,17%{stroke-dashoffset:4;opacity:0} 20%,50%{opacity:1} 54%,100%{stroke-dashoffset:-100;opacity:0} }
+      @keyframes select { 0%{transform:scaleX(.05)} 17%,100%{transform:scaleX(1)} }
+      @keyframes check { 0%,63%,84%,100%{transform:scale(1)} 71%{transform:scale(1.18)} }
+    }
+  </style>
+  <defs>
+    <pattern id="grid" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.1" fill="var(--grain)"/></pattern>
+    <path id="star" d="M0-15Q2-2 14 0Q2 2 0 15Q-2 2-14 0Q-2-2 0-15Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.2"/>
+  </defs>
+  <rect x="1" y="1" width="374" height="398" rx="24" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="2" y="2" width="372" height="396" rx="23" fill="url(#grid)"/>
+  <g transform="translate(48 22) scale(.81)">
+    <rect x="3" y="7" width="346" height="240" rx="17" fill="var(--shade)"/>
+    <rect width="346" height="240" rx="17" class="outline" fill="var(--page)"/>
+    <path d="M1 17Q1 1 17 1H329Q345 1 345 17V57H1Z" fill="var(--lemon)"/>
+    <path d="M1 57H345" stroke="var(--line)" stroke-width="2"/>
+    <g transform="translate(23 15)" class="outline">
+      <rect width="30" height="27" rx="4" fill="var(--page)"/>
+      <path d="M1 4Q1 1 4 1H26Q29 1 29 4V9H1Z" fill="var(--pink)" stroke="none"/>
+      <path d="M0 9H30M0 18H30M11 9V27" fill="none" stroke-width="1.8"/>
+    </g>
+    <g transform="rotate(12 300 8)">
+      <path d="M285 9V-1Q285-14 296-14Q307-14 307-1V24Q307 33 300 33Q293 33 293 25V5" stroke="var(--edge)" stroke-width="6" fill="none"/>
+      <path d="M285 9V-1Q285-14 296-14Q307-14 307-1V24Q307 33 300 33Q293 33 293 25V5" stroke="var(--pink)" stroke-width="3" fill="none"/>
+    </g>
+    <path class="rule" d="M20 116H326M20 174H326"/>
+    <rect class="wash" x="10" y="121" width="326" height="48" rx="12" fill="var(--rose)"/>
+    <g fill="none" stroke-width="3">
+      <path d="M25 86L32 93 45 79" stroke="var(--wave)"/>
+      <path d="M27 138L42 153M42 138L27 153" stroke="var(--cherry)"/>
+      <path d="M26 203H43" stroke="var(--chalk)"/>
+    </g>
+    <text class="key" x="70" y="38" fill="var(--ink)">jobs.csv</text>
+    <text class="code" x="65" y="94" fill="var(--ink)">fmt</text>
+    <text class="code" x="214" y="94" fill="var(--ocean)">passed</text>
+    <text class="key" x="65" y="153" fill="var(--cherry)">build-cli</text>
+    <text class="key" x="214" y="153" fill="var(--cherry)">failed</text>
+    <text class="code" x="65" y="211" fill="var(--ink)">test</text>
+    <text class="code" x="214" y="211" fill="var(--chalk)">skipped</text>
+  </g>
+  <g color="var(--wave)">
+    <path class="wire" opacity=".66" d="M187 224C187 242 96 226 96 258"/>
+    <path class="signal" pathLength="100" d="M187 224C187 242 96 226 96 258"/>
+    <path class="wire" d="M89 250L96 258 103 250"/>
+  </g>
+  <g color="var(--berry)">
+    <path class="wire" opacity=".66" d="M187 224C187 242 277 226 277 258"/>
+    <path class="signal full" pathLength="100" d="M187 224C187 242 277 226 277 258"/>
+    <path class="wire" d="M270 250L277 258 284 250"/>
+  </g>
+  <use href="#star" transform="translate(23 75) scale(0.66)"/>
+  <use href="#star" transform="translate(353 186) scale(0.7)"/>
+  <g transform="translate(14 270)">
+    <path d="M24 0H144Q168 0 168 24V79Q168 103 144 103H64Q44 119 23 117Q31 111 33 103H24Q0 103 0 79V24Q0 0 24 0Z" fill="var(--sky)" stroke="var(--wave)" stroke-width="2.5"/>
+    <text class="caption" x="84" y="26" fill="var(--ocean)" text-anchor="middle">In chat</text>
+    <text class="key" x="84" y="59" fill="var(--ink)" text-anchor="middle">build-cli</text>
+    <text class="key" x="84" y="87" fill="var(--ocean)" text-anchor="middle">E0308</text>
+  </g>
+  <g transform="translate(196 277)">
+    <path d="M1 30V1Q1-11 14-11H60L77 4H152Q164 4 164 18V92Q164 104 151 104H16Z" class="outline" fill="var(--gold)"/>
+    <g transform="translate(13 0)"><rect x="0" y="0" width="140" height="58" rx="5" fill="var(--page)" class="outline"/><path d="M13 10H122" stroke="var(--line)" stroke-width="3"/></g>
+    <path d="M-3 33Q-5 18 11 18H155Q169 18 168 32L164 93Q163 104 151 104H14Q2 104 1 92Z" class="outline" fill="var(--sun)"/>
+    <text class="key" x="82" y="54" fill="var(--nut)" text-anchor="middle">failed.txt</text>
+    <text class="caption" x="82" y="84" fill="var(--nut)" text-anchor="middle">All 11 lines</text>
+    <g transform="translate(146 9) scale(.74)">
+      <g class="tick"><circle r="22" class="outline" fill="var(--page)"/><path d="M-10 0L-3 7 11-7" fill="none" stroke="var(--berry)" stroke-width="4"/></g>
+    </g>
+  </g>
+</svg>

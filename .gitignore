@@ -1,0 +1,36 @@
+/target/
+/dist/
+/spanpaw
+/spanpaw.exe
+# Old local binaries are never packaged.
+/aio
+/aio.exe
+*.pdb
+**/__pycache__/
+*.pyc
+.DS_Store
+.env
+
+# Local agent settings and bookmarks may contain private paths and filters.
+/.codex/config.toml
+/.vscode/mcp.json
+/.mcp.json
+/mcp.json
+*.spanpaw
+.env.*
+!.env.example
+
+# Copies produced by the README examples.
+/examples/out/
+/failed.txt
+/failed.csv
+/reviewed.txt
+/job.csv
+/case.jsonl
+/approved.jsonl
+/server-copy.json
+/part.csv
+/errors.jsonl
+/server.json
+/cover-copy.png
+/demo-inputs/

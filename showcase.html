@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>SpanPaw · 本地文件实验室</title>
+<style>
+:root{--paper:#fff9f0;--ink:#482f2b;--muted:#785b50;--line:#e8d8c6;--pink:#ffe1e8;--berry:#92344d;--blue:#e4f1ff;--ocean:#225788;--gold:#fff0c3;--plum:#372836;--shadow:0 5px 0 #eddcc952}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(#ebd5c06b 1px,transparent 1px) 0 0/20px 20px,var(--paper);color:var(--ink);font:16px/1.55 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+main,header,footer{max-width:1136px;padding:0 26px;margin:auto}
+h1,h2,h3,p,figure,pre{margin:0}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:.5em;background:none;border:none;font-weight:650;transition:background .12s,color .12s}
+button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #3687bf;outline-offset:3px}
+a{color:var(--ocean);text-underline-offset:.2em}
+a:hover{text-decoration-thickness:2px}
+.top,.hero,.row,.footer,.command-head,.result-head,.graph-tools{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.top{padding:20px 0 0}
+.logo,.label,.unit,.metric,.eyebrow{font-size:13px;font-weight:750;letter-spacing:.05em}
+.logo{font-size:17px;letter-spacing:.01em;display:flex;gap:10px;align-items:center}
+.badge{border:1px solid var(--line);background:#fffdf9;padding:2px 10px;border-radius:20px;font:650 12px/1.6 ui-monospace,Consolas,monospace}
+.tabs{display:inline-flex;align-items:center;background:#f8f1e9;padding:4px;border-radius:13px;border:1px solid var(--line);gap:2px}
+.tabs button{border-radius:9px;padding:5px 13px;font-size:14px;white-space:nowrap}
+.tabs button[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #5b2b2426;color:var(--berry)}
+.tabs button:hover{color:var(--berry)}
+.hero{padding:19px 0 25px;gap:22px}
+.hero img{width:39%;height:auto;border:1px solid #f1e0c8;border-radius:25px;display:block}
+h1{font-size:clamp(28px,3.1vw,43px);letter-spacing:-.035em;line-height:1.24;text-wrap:balance}
+.hero p{max-width:610px;font-size:16px;color:var(--muted);margin-top:10px}
+.eyebrow{color:var(--berry);margin-bottom:7px;text-transform:uppercase}
+.panel{border:1.5px solid var(--line);background:#fffefa;border-radius:24px;box-shadow:var(--shadow);overflow:hidden}
+#paths{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;padding:9px;border-bottom:1px solid var(--line);background:#fff8f4}
+#paths button{font-size:16px;min-height:54px;line-height:1.25;padding:8px;border-radius:15px}
+#paths button[aria-pressed=true]{background:var(--pink);color:var(--berry)}
+#paths button:hover{background:#ffebef}
+.number{font:700 13px/1.4 ui-monospace,Consolas,monospace;color:var(--muted);background:white;border:1px solid var(--line);padding:.22em .46em;border-radius:8px}
+#paths button[aria-pressed=true] .number{background:var(--berry);color:white;border-color:var(--berry)}
+.workspace{padding:26px 29px 28px}
+h2{font-size:clamp(23px,2.15vw,29px);letter-spacing:-.025em;line-height:1.33}
+h3{font-size:19px;line-height:1.35}
+#summary,.note,.scope{color:var(--muted);font-size:15px}
+#summary{margin:7px 0 19px}
+.tag{font-size:13px;font-weight:700;white-space:nowrap;padding:5px 13px;border-radius:23px;background:var(--gold);color:#774713}
+.tiles{display:grid;gap:12px;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+.tile{min-width:0;padding:16px 12px;border:1px solid var(--line);border-radius:15px;background:white;text-align:center;justify-content:center;display:flex;flex-direction:column;align-items:center;gap:3px}
+.tile strong,.bar-val{font-variant-numeric:tabular-nums}
+.tile strong{font-size:clamp(21px,2.45vw,30px);line-height:1.25;overflow-wrap:anywhere;letter-spacing:-.025em}
+.tile small{color:var(--muted);font-size:14px}
+.tile b{display:inline-block;color:var(--ocean);background:var(--blue);font-weight:750;font-size:13px;line-height:1.5;padding:2px 13px;border-radius:11px;margin-bottom:4px}
+.tile:nth-child(2n) b{background:var(--pink);color:var(--berry)}
+.tile:nth-child(3n) b{background:var(--gold);color:#7e470c}
+.tile.highlight{background:#fff9e9;border-color:#ebd5a4}
+.answer{margin:16px 0 19px;padding:12px 16px;background:#fdf5e7;border-radius:12px;font-size:15px}
+.answer strong{color:var(--berry);margin-right:.6em}
+.command{background:var(--plum);color:#fff8ed;border-radius:16px;padding:12px 18px 17px}
+.command-head{gap:8px}
+#mode,#root-mode{display:flex;align-items:center;gap:6px}
+#mcp-root:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;border-top:1px solid #6e5768;margin-top:11px;padding-top:9px}
+#root-label{font-size:13px;color:#f7d8e6}
+#root-mode button{font-size:13px;padding:5px 10px;border:1px solid #876d7d;border-radius:9px;color:#f8ebf1}
+#root-mode button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:var(--ocean)}
+#root-mode button:hover{border-color:white}
+#mode button,#copy{font-size:14px;color:#f1ddee;padding:6px 13px;border-radius:9px}
+#mode button[aria-pressed=true]{background:#614456;color:white}
+#mode button:hover{background:#523f50}
+#copy{background:var(--pink);color:#6e2b42}
+#copy:hover{background:white}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.55;tab-size:2;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace}
+#code{font-size:14px;padding:13px 0 0;color:#fff3cc}
+.scope{margin-top:12px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;justify-content:space-between;font-size:13px}
+.bench{margin:31px 0 17px}
+.bench .row{align-items:flex-end}
+.bench .note{margin-top:9px}
+.graph{padding:23px 28px}
+.graph-tools{margin-bottom:22px;align-items:center}
+select{max-width:100%;min-width:0;background:#fff;border:1px solid #cbb3a4;border-radius:11px;padding:9px 12px;font-size:16px;font-weight:650}
+#bars{display:grid;gap:15px}
+.bar{display:grid;grid-template-columns:180px 1fr 90px;align-items:center;gap:16px;font-size:15px;font-weight:600}
+.track{height:16px;background:#f6efe8;border-radius:12px;overflow:hidden}
+.track span{display:block;background:#85b8e1;height:100%;border-radius:12px;min-width:2px}
+.ours .track span{background:#e97d9c}
+.ours .bar-name{color:var(--berry)}
+.bar-val{text-align:right}
+#insight{font-size:15px;margin-top:21px;padding-top:16px;border-top:1px solid var(--line);font-weight:600}
+.graph .scope{margin-top:6px}
+footer{color:var(--muted);font-size:13px}
+.footer{padding:24px 0 36px;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:800px){
+ main,header,footer{padding:0 17px}
+ .hero{gap:14px}.hero p{font-size:14px}.hero img{width:40%}
+ #paths button{flex-direction:column;font-size:14px;gap:4px}
+ .workspace,.graph{padding:19px}
+ .tiles{gap:8px}.tile{padding:13px 6px}
+ .bar{grid-template-columns:145px 1fr 72px;gap:10px}
+ .graph-tools{align-items:flex-start;flex-wrap:wrap}
+ .bench .row{align-items:flex-start;flex-direction:column}
+}
+@media(max-width:600px){
+ .top{padding-top:13px}.logo{gap:7px;font-size:15px}.badge{padding:2px 6px}
+ .tabs button{padding:5px 10px;font-size:13px}
+ .hero{display:block;padding:15px 0}.hero img{display:none}
+ .hero .eyebrow{font-size:12px}h1{font-size:28px}
+ .panel{border-radius:18px}
+ #paths{padding:6px;gap:2px}#paths button{font-size:13px;padding:7px 1px;border-radius:12px}
+ .number{font-size:11px}.result-head{display:block}.tag{display:inline-block;margin:9px 0 2px}
+ .workspace,.graph{padding:15px 13px}
+ h2{font-size:22px}#summary,.note,#insight{font-size:14px}
+ #summary{margin-bottom:13px}
+ .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tile{padding:12px 7px;gap:1px}
+ .tile:last-child:nth-child(odd){grid-column:1/-1}
+ .tile b{font-size:12px}.tile strong{font-size:23px}.tile small{font-size:13px}
+ .answer{font-size:14px;padding:11px 12px;margin:13px 0}
+ .command{padding:12px}.command-head{align-items:flex-start;flex-wrap:wrap}
+ #mode{gap:2px}#mode button,#copy{font-size:12px;padding:6px 8px}
+ #code{font-size:13px}.scope{gap:6px}
+ .bench{margin:26px 0 13px}
+ .graph-tools{gap:10px;margin-bottom:15px}select{font-size:14px;width:100%}
+ #bars{gap:15px}.bar{grid-template-columns:1fr auto;font-size:14px;gap:4px}
+ .track{grid-row:2;grid-column:1/-1;height:11px}
+ .bar-val{grid-column:2;grid-row:1}
+ .footer{gap:10px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="logo">SpanPaw <span class="badge">v0.6.0</span></div>
+    <div class="tabs" id="language" role="group" aria-label="Language"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
+  </div>
+  <div class="hero">
+    <div>
+      <div class="eyebrow" id="kicker"></div>
+      <h1 id="headline"></h1>
+      <p id="intro"></p>
+    </div>
+    <img src="examples/brand/spanpaw-cover.png" width="2172" height="724" alt="SpanPaw">
+  </div>
+</header>
+<main>
+  <noscript>请打开 JavaScript 以切换本地样例，或阅读 README.md。 Enable JavaScript to explore these local samples or open README.en.md.</noscript>
+  <section class="panel" aria-labelledby="question">
+    <div id="paths" role="group"></div>
+    <div class="workspace">
+      <div aria-live="polite">
+        <div class="result-head"><h2 id="question"></h2><span class="tag" id="tag"></span></div>
+        <p id="summary"></p>
+        <div class="tiles" id="result"></div>
+        <div class="answer"><strong id="finding"></strong><span id="explanation"></span></div>
+      </div>
+      <div class="command">
+        <div class="command-head">
+          <div id="mode" role="group" aria-label="Command format"><button>PowerShell</button><button>Shell</button><button>MCP</button></div>
+          <button id="copy" aria-live="polite"></button>
+        </div>
+        <div id="mcp-root" hidden>
+          <span id="root-label"></span>
+          <div id="root-mode" role="group" aria-labelledby="root-label"></div>
+        </div>
+        <pre id="code" tabindex="0"></pre>
+      </div>
+      <div class="scope"><span id="run-note"></span><a id="sample-link" href="examples/multiformat-v0.6.0.json"></a></div>
+    </div>
+  </section>
+  <section aria-labelledby="bench-title">
+    <div class="bench">
+      <div class="row">
+        <h2 id="bench-title"></h2>
+        <div class="tabs" id="measure" role="group"></div>
+      </div>
+      <p class="note" id="method"></p>
+    </div>
+    <div class="panel graph">
+      <div class="graph-tools">
+        <select id="comparison"></select>
+        <div class="tabs" id="quantile" role="group" aria-label="Statistic"></div>
+      </div>
+      <div aria-live="polite">
+        <div id="bars"></div>
+        <p id="insight"></p>
+      </div>
+      <div class="scope"><span id="method-detail"></span><a id="bench-link"></a></div>
+    </div>
+  </section>
+</main>
+<footer><p id="art-credit"></p><div class="footer"><span id="offline"></span><a href="LICENSE">MITNC-1.0</a></div></footer>
+<script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.6.0","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.2"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":511,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",9.5259,12.689],["SpanPaw MCP",2.145,2.6056],["Python",9.5731,12.0606]],"xlsx":[["SpanPaw CLI",23.1304,28.1508],["SpanPaw MCP",16.224,19.3344],["Python ZIP/XML",123.4953,136.3104],["openpyxl",318.6686,348.0527]],"pdf":[["SpanPaw CLI",19.8662,21.9874],["SpanPaw MCP",9.1421,11.2565],["pdftotext + Python",56.613,63.1205]],"jpeg":[["SpanPaw CLI",7.0706,9.1889],["SpanPaw MCP",0.3744,0.6174],["Windows WIC",0.0894,0.1655],["Pillow",0.176,0.2326]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",75],["jq",20]],"full":[["spanpaw",438],["cat",360],["jq",386]]},"rank_input":191000}</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("measurements").textContent);
+const facts = data.checks;
+const paths = data.files.map(name => "examples/" + name);
+const cover = "examples/brand/spanpaw-cover.png";
+const fmt = n => n.toLocaleString("en-US");
+let en = location.hash === "#en", task = 0, mode = 0, measure = 0, quantile = 0;
+let rootMode = 0;
+const select = [0, 0];
+const t = (zh, english) => en ? english : zh;
+const txt = (id, value) => { $(id).textContent = value; };
+const element = (tag, value) => {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  return node;
+};
+const requests = [
+  ["search", {resource:paths, contains:"web", locations:true, compact:true}],
+  ["query", {resource:paths[3], where:["service = web","status >= 500"], select:["request","status","source_line"], compact:true}],
+  ["read", {resource:"examples/incident.zip", member:"reports/traffic.xlsx", cells:"A22:D22", compact:true}],
+  ["query", {resource:"examples/traffic.jsonl.gz", pointers:true, where:["/http/status >= 500"], count_by:"service", compact:true}],
+  ["read", {resource:cover, max_edge:480}]
+];
+function command() {
+  const [operation, args] = requests[task];
+  if (mode === 2) {
+    // An archive member is relative to its archive, not to the MCP root.
+    const relative = path => rootMode === 0 ? path.replace(/^examples\//, "") : path;
+    const resource = Array.isArray(args.resource) ? args.resource.map(relative) : relative(args.resource);
+    return JSON.stringify({name:"io_" + operation, arguments:{...args, resource}}, null, 2);
+  }
+  const out = [mode === 0 ? ".\\spanpaw.exe" : "./spanpaw", operation, ...[args.resource].flat()];
+  for (const [key,value] of Object.entries(args)) {
+    if (key === "resource") continue;
+    const flag = "--" + key.replaceAll("_","-");
+    if (key === "where") {
+      for (const condition of value) out.push(flag, '"' + condition + '"');
+    } else {
+      out.push(flag);
+      if (value !== true) out.push(Array.isArray(value) ? value.join(",") : value);
+    }
+  }
+  return out.join(" ");
+}
+function setControl(id,index) {
+  Array.from($(id).children).forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+}
+function buttons(id, labels, selected, onChange, numbered=false) {
+  if ($(id).children.length !== labels.length) {
+    $(id).replaceChildren(...labels.map((_, i) => {
+      const button = element("button");
+      button.addEventListener("click", () => onChange(i));
+      return button;
+    }));
+  }
+  labels.forEach((name,i) => {
+    const button = $(id).children[i];
+    button.replaceChildren();
+    if (numbered) {
+      const n = element("span", String(i+1).padStart(2,"0"));
+      n.className = "number";
+      n.setAttribute("aria-hidden","true");
+      button.append(n);
+    }
+    button.append(element("span", name));
+  });
+  setControl(id, selected);
+}
+let copyTimer;
+function renderCode(){
+  clearTimeout(copyTimer);
+  setControl("mode", mode);
+  $("mcp-root").hidden = mode !== 2;
+  txt("root-label", t("已授权的 MCP 根目录", "Configured MCP root"));
+  buttons("root-mode", ["examples", t("解压目录", "Kit folder")], rootMode,
+    i => { rootMode = i; renderCode(); });
+  txt("code",command());
+  txt("copy",t("复制","Copy"));
+  txt("run-note",mode === 2
+    ? t("按客户端已授权的目录选择。上方为 tools/call 的 params。切换只会改变复制的路径。","Match the folder allowed by your client. This changes only the paths in the tools/call params.")
+    : t("在解压目录运行。这里只展示已核验的样例，复制不会执行命令。","Run in the extracted folder. Results are recorded. Copying never executes commands."));
+}
+$("copy").addEventListener("click",async () => {
+  const content = command();
+  try {
+    await navigator.clipboard.writeText(content);
+    txt("copy", t("已复制","Copied"));
+  } catch {
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    const range = document.createRange();
+    range.selectNodeContents($("code"));
+    selection.addRange(range);
+    txt("copy", t("请手动复制","Copy selection"));
+  }
+  clearTimeout(copyTimer);
+  copyTimer = setTimeout(() => txt("copy", t("复制","Copy")), 2400);
+});
+function results(){
+  const issue = facts.failure.value;
+  const tag = (num,zh,english) => num + t(zh," " + english);
+  const hits = Object.values(facts.positions).flat().length;
+  const coordinates = t(["Word 段落","PDF 页码","幻灯片","表格行","日志行"],
+                        ["Word paragraph","PDF pages","Slides","Excel rows","Log lines"]);
+  const loc = Object.values(facts.positions).map((v,i) => [
+    data.files[i].split(".").pop().toUpperCase(),
+    v.length === 1 ? v[0] : v[0] + "–" + v[v.length-1], coordinates[i]]);
+  const cells = facts.embedded_cells;
+  const img = data.preview;
+  const saving = Math.round(100 * (1 - img.png_bytes / img.source_bytes));
+  const total = Object.values(facts.ranking).reduce((a,b) => a + b, 0);
+  return [
+    [t("在哪些文件里提到了 web？","Which files mention web?"),
+     tag(hits," 处命中","locations"),
+     t("一次搜索覆盖 Word 正文、PDF 文字层、PPT、Excel 的 Requests 表和原始日志。Services 表需要另查。",
+       "Search the Word body, PDF text, slides, the Requests worksheet and the log together. Search the Services sheet separately."),
+     loc,t("下一步","Next"),
+     t("同一条请求会在多份材料里出现。用工作表的状态码筛选，确认有几次失败。",
+       "One request can appear in several documents. Filter the workbook by status code to count actual failures.")],
+    [t("到底是哪一条请求失败？","Which web request failed?"),
+     t("1 条匹配","1 matching row"),
+     t("在 Requests 表里同时筛选 service = web 和 status ≥ 500。只返回要核对的列和来源位置。",
+       "Match service = web and status ≥ 500 in Requests. Return only the selected columns and source position."),
+     [["at.row",facts.failure.at.row,t("Excel 行号","Worksheet row")],["request",issue.request,t("请求编号","Request ID")],
+      ["status",issue.status,t("HTTP 状态码","HTTP status")],["source_line",issue.source_line,t("原始日志行","Log line")]],
+     t("已交叉核对","Cross-checked"),
+     t("PDF 第 2 页、幻灯片第 3 页和日志第 21 行都指向请求 20。工作表多一行表头，行号是 22。",
+       "PDF page 2, slide 3 and log line 21 all identify request 20. The header shifts it to worksheet row 22.")],
+    [t("能直接看压缩包里的 Excel 吗？","Can I read the workbook inside a ZIP?"),
+     "A22:D22",
+     t("用成员名选中 reports/traffic.xlsx，直接读取指定单元格。无需将文件解压到磁盘。",
+       "Select reports/traffic.xlsx by member name and read a cell range without writing extracted files to disk."),
+     Object.entries(cells).map(([letter,v],i)=>[letter+facts.failure.at.row, v, ["request","service","status","source_line"][i]]),
+     t("坐标范围","Coordinates"),
+     t("A 到 D 四列保留了工作表原本的列字母。读取成员字节时，偏移也属于解压后的成员。",
+       "Cells retain their Excel column letters. When reading member bytes, offsets refer to the expanded entry.")],
+    [t("哪项服务的 5xx 最多？","Which service had the most 5xx responses?"),
+     tag(total," 次失败","failures"),
+     t("直接查询 gzip 压缩的 JSONL。先筛选嵌套的 HTTP 状态码，再按服务分组。",
+       "Query gzipped JSONL directly. Filter on the nested HTTP status, then group by service."),
+     Object.entries(facts.ranking).map(([name,count])=>[name,count,t("次失败","failed requests")]),
+     t("核对总数","Check total"),
+     t("24 条请求共 6 次失败。压缩文件与原始日志返回相同分组，web 只失败了 1 次。",
+       "Six of 24 requests failed. The gzip and original log agree on every group, including one web failure.")],
+    [t("发给视觉模型前，图片能缩多小？","How small is the image preview?"),
+     t("原图不变","Original intact"),
+     t("用仓库封面做样例。限制最长边，生成一张校正方向、移除元数据的图片。",
+       "Use the cover image as input. Cap the long edge to get an oriented preview without metadata."),
+     [[img.source.join(" × "),fmt(img.source_bytes),t("原图字节","Source bytes")],
+      [img.dimensions.join(" × "),fmt(img.png_bytes),t("预览字节","Preview bytes")],
+      ["PNG",saving+"%",t("减少的字节","Fewer bytes")]],
+     t("传图提示","Image delivery"),
+     t("MCP 交付图像块。CLI 返回 Base64。此处比较二进制大小，视觉 token 由具体模型决定。",
+       "MCP sends an image block. CLI returns Base64. These are binary sizes. Vision token counts depend on the model.")]
+  ];
+}
+function renderTask(){
+  setControl("paths",task);
+  const [title,tag,detail,tiles,lead,answer] = results()[task];
+  txt("question",title);
+  txt("tag",tag);
+  txt("summary",detail);
+  $("result").style.setProperty("--n",tiles.length);
+  $("result").replaceChildren(...tiles.map(([heading,value,description],i)=>{
+    const box = element("div");
+    box.className = "tile" + ((task === 1 && i === 2 || task === 3 && i === 0) ? " highlight" : "");
+    box.append(element("b",heading),element("strong",value),element("small",description));
+    return box;
+  }));
+  txt("finding",lead);
+  txt("explanation",answer);
+  renderCode();
+}
+function chart(){
+  const tokens = measure === 1, index = select[measure];
+  const rows = Object.values(tokens ? data.tokens : data.times)[index];
+  const column = tokens ? 1 : 1 + quantile;
+  const unit = tokens ? " tokens" : " ms";
+  const max = Math.max(...rows.map(row => row[column]));
+  const labels = {spanpaw:"SpanPaw CLI",cmp:"cmp -l",fc:"fc /b",jq:index===3?"jq -bRs":"jq reduce",cat:"cat"};
+  setControl("quantile",quantile);
+  $("quantile").hidden = tokens;
+  $("bars").replaceChildren(...rows.map(row => {
+    const name = labels[row[0]] || row[0];
+    const bar = element("div");
+    bar.className = name.startsWith("SpanPaw") ? "bar ours" : "bar";
+    const title = element("span",name), track = element("span"), fill = element("span");
+    title.className = "bar-name";
+    track.className = "track";
+    track.setAttribute("aria-hidden","true");
+    fill.style.width = (100 * row[column] / max) + "%";
+    track.append(fill);
+    const number = row[column];
+    const val = element("span",(tokens ? fmt(number) : number.toFixed(3)) + unit);
+    val.className = "bar-val";
+    bar.append(title,track,val);
+    return bar;
+  }));
+  const total = fmt(data.rank_input);
+  const insight = tokens ? [
+    t("打包离散偏移并保留两侧字节，可以逐处还原差异。系统 fc /b 在此任务上耗时略短。",
+      "Packing offsets preserves both bytes at each change. Windows fc /b ran slightly faster on this task."),
+    t("连续差异可由起止位置和两侧字节表示。每处改动都已验证。",
+      "A contiguous range needs one pair of endpoints and bytes for both sides. Every difference was checked."),
+    t("完整输入有 "+total+" 个 token。只要排名时 jq 更短。SpanPaw 还返回来源版本和完成状态。",
+      "The full log is "+total+" tokens. jq returns a shorter ranking. SpanPaw also returns version and completion state."),
+    t("这份短文件用 cat 传输最省。每次最多 400 token 和 1,536 字节时，SpanPaw 分 "+data.pages+" 页，共 "+data.limited+" 个 token。",
+      "For this short file cat is cheapest. At 400 tokens and 1,536 bytes per call, SpanPaw took "+data.pages+" pages and "+data.limited+" tokens in total.")
+  ] : [
+    t("同一组 13 个位置。常驻 Python 组合使用 ZIP/XML、pypdf、openpyxl 和逐行读取。",
+      "All readers found the same 13 positions. Warm Python combines ZIP/XML, pypdf, openpyxl and line splitting."),
+    t("取工作表第 25,001 行并核对单元格。对于靠前的记录，程序启动成本会更显眼。",
+      "Fetch and verify cells on worksheet row 25,001. Startup matters more for early rows."),
+    t("返回全部 6 个匹配页码。pdftotext 输出由 Python 按页筛选，使用 PDF 的文字层。",
+      "Return all six matching page numbers from the PDF text layer. Python filters pdftotext output by page."),
+    t("取尺寸时 Windows WIC 与 Pillow 都更快。需要格式、版本和后续读取时再选择统一接口。",
+      "Windows WIC and Pillow are faster for dimensions alone. Use the common interface when follow-up reads and versions matter.")
+  ];
+  txt("insight",insight[index]);
+  const single = tokens && index === 3;
+  txt("method",tokens ?
+    (single ? t("同一个 1,286 字节的 JSONL 样例，完整传输一次，按 o200k_base 计数。",
+                "One complete read of the same 1,286-byte JSONL sample, counted with o200k_base.")
+            : t("每条命令实测 31 轮，核对所需答案后统计完整标准输出的 token 中位数。越短越省。",
+                "Median stdout tokens from 31 runs per command, with every answer checked. Shorter is cheaper."))
+    :t("Windows x64 · 每项预热一次，31 轮逐轮核对结果。时间越短越快。",
+       "Windows x64 · One warmup and 31 verified rounds per task. Lower is faster."));
+  txt("method-detail",tokens ?
+    t("包含换行，使用 o200k_base。未计入命令、提示词和模型调用。",
+      "Includes final LF, measured with o200k_base. Excludes arguments, prompts and model calls.")
+    : t("CLI 每次启动。MCP 关闭解析缓存。系统接口与 Python 库常驻。各项文件缓存已预热。",
+        "Fresh CLIs. MCP parsing cache off. Warm APIs and Python libraries. Warm file cache."));
+  $("bench-link").href = "examples/" + (single?"full-read":tokens?"cli-tasks":"compare-documents") + "-v0.6.0.json";
+}
+function comparisons(){
+  setControl("measure",measure);
+  const labels = measure === 0
+    ? t(["5 种文件 · 查 13 个位置","Excel · 查 25,000 条记录的末行","160 页 PDF · 搜索页码","JPEG · 读取一张图片的宽高"],
+        ["Five files · 13 matching locations","Excel · last of 25,000 records","160-page PDF · matching pages","JPEG · one image's dimensions"])
+    : t(["250 个分散字节差异","250 个连续字节差异","12,000 条日志 · 5xx 排名","完整读取短文件"],
+        ["250 scattered byte changes","250 consecutive byte changes","12,000 log entries · 5xx ranking","One complete short file"]);
+  $("comparison").replaceChildren(...labels.map((label,i) => new Option(label,String(i))));
+  $("comparison").selectedIndex = select[measure];
+  chart();
+}
+function render(){
+  document.documentElement.lang = t("zh-CN","en");
+  document.title = t("SpanPaw · 本地文件实验室","SpanPaw · Local file lab");
+  setControl("language",Number(en));
+  txt("kicker",t("本地文件实验室   /   CLI + MCP","Local file lab   /   CLI + MCP"));
+  txt("headline",t("从五份文件里，找出那一次 503。","Trace one HTTP 503 across five files."));
+  txt("intro",t("从一份故障报告出发，看看智能体怎样核对原始记录。选择下方任务，试试同一套本地文件工具。",
+    "Start with an incident report and follow the evidence back to the log. Pick a task to see what a local agent would receive."));
+  $("paths").setAttribute("aria-label",t("选择任务","Select a task"));
+  buttons("paths",t(["定位","筛选","压缩包","统计","预览"],["Locate","Filter","ZIP","Count","Image"]),
+    task, i => {task = i;renderTask();}, true);
+  txt("sample-link",t("核对样例数据 ↗","Check example data ↗"));
+  txt("bench-title",t("同样的答案，花多少时间和 token？","What does the same answer cost?"));
+  $("measure").setAttribute("aria-label",t("指标","Metric"));
+  buttons("measure",t(["耗时","输出 token"],["Time","Output tokens"]),measure,i=>{measure=i;comparisons();});
+  $("comparison").setAttribute("aria-label",t("对照任务","Benchmark task"));
+  buttons("quantile",t(["中位数","P95"],["Median","P95"]),quantile,i=>{quantile=i;chart();});
+  txt("bench-link",t("原始测量记录 ↗","Recorded measurements ↗"));
+  txt("art-credit",t("Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。",
+    "Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders."));
+  txt("offline",t("本地离线演示 · 样例为合成数据 · 页面不会运行命令或上传文件",
+    "Offline demo · Synthetic examples · This page never runs commands or uploads files"));
+  renderTask();
+  comparisons();
+}
+$("comparison").addEventListener("change",()=>{select[measure]=$("comparison").selectedIndex;chart();});
+Array.from($("language").children).forEach((b,i)=>b.addEventListener("click",()=>{en=Boolean(i);render();}));
+Array.from($("mode").children).forEach((b,i)=>b.addEventListener("click",()=>{mode=i;renderCode();}));
+render();
+</script>
+</body>
+</html>

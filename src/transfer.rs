@@ -1,0 +1,468 @@
+//! Byte-preserving transfers. Creation is exclusive, with no fallback to overwrite.
+mod filtered;
+use crate::{
+    budget::Budget,
+    contract::{Request, Span},
+    encoding::Encoding,
+    error::{Fault, Result},
+    line_scan::{raw_prefix, LineScan},
+    scope::{self, Scope},
+    source::{Input, Scan},
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
+
+const PIPE_DEFAULT: u64 = 64 * 1024 * 1024;
+const INLINE_MAX: usize = 64 * 1024;
+
+struct Sink<'a> {
+    writer: &'a mut dyn Write,
+    written: u64,
+    max: u64,
+}
+impl Sink<'_> {
+    fn send(&mut self, mut data: &[u8]) -> Result<()> {
+        if data.len() as u64 > self.max - self.written {
+            return Err(too_large());
+        }
+        while !data.is_empty() {
+            let n = match self.writer.write(data) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
+                r => r?,
+            };
+            self.written += n as u64;
+            data = &data[n..];
+        }
+        Ok(())
+    }
+}
+
+fn too_large() -> Fault {
+    Fault::limit("Input exceeds max_input_bytes.")
+}
+fn input_error(err: Fault) -> Fault {
+    if err.code == "SCAN_LIMIT" {
+        too_large()
+    } else {
+        err
+    }
+}
+fn short() -> Fault {
+    Fault::arg("A transfer range must be nonempty and fully available.")
+}
+enum Source {
+    Inline(Vec<u8>),
+    Stream(Box<Input>),
+}
+impl Source {
+    fn new(req: &Request, scope: &Scope) -> Result<Self> {
+        if let Some(path) = req.s("from") {
+            if path == "-" && req.s("if_source_version").is_some() {
+                return Err(Fault::arg("Standard input has no version."));
+            }
+            // Read at most one byte past the stdin cap to distinguish exact EOF from overflow.
+            let cap = (path == "-").then(|| {
+                req.num("max_input_bytes")
+                    .unwrap_or(PIPE_DEFAULT)
+                    .saturating_add(1)
+            });
+            let input = Input::open(
+                scope,
+                path,
+                Scan::new(cap.or(req.num("max_scan_bytes"))),
+                req.encoding,
+            )?;
+            if req
+                .s("if_source_version")
+                .is_some_and(|v| input.version.as_deref() != Some(v))
+            {
+                return Err(Fault::conflict());
+            }
+            return Ok(Self::Stream(Box::new(input)));
+        }
+        if req.selection()?.is_some() || req.s("if_source_version").is_some() {
+            return Err(Fault::arg("Ranges and source versions require --from."));
+        }
+        let data = if let Some(s) = req.s("text") {
+            s.as_bytes().to_vec()
+        } else {
+            STANDARD
+                .decode(req.s("base64").unwrap_or_default())
+                .map_err(|_| Fault::arg("Expected standard padded Base64."))?
+        };
+        if scope.mcp && data.len() > INLINE_MAX {
+            return Err(Fault::limit(
+                "Inline content exceeds 64 KiB. Use a file source.",
+            ));
+        }
+        Ok(Self::Inline(data))
+    }
+    fn describe(&self, req: &Request) -> Value {
+        match self {
+            Self::Inline(_) => json!({"kind":"inline"}),
+            Self::Stream(s) => {
+                let mut info = json!({"resource":req.s("from"),"version":s.version});
+                for key in ["lines", "rows"] {
+                    if let Some(range) = req.s(key) {
+                        info[key] = range.into();
+                    }
+                }
+                if req.s("lines").is_some() || req.selected_copy() {
+                    if let Some(enc) = s.known_encoding() {
+                        info["encoding"] = enc.name().into();
+                    }
+                }
+                if let Some(bytes) = req.s("bytes") {
+                    info["bytes"] = bytes.into();
+                }
+                info
+            }
+        }
+    }
+    fn verify(&self, scope: &Scope) -> Result<()> {
+        if let Self::Stream(input) = self {
+            input.verify(scope)?;
+        }
+        Ok(())
+    }
+    fn deliver(&mut self, req: &Request, scope: &Scope, sink: &mut Sink<'_>) -> Result<()> {
+        let input = match self {
+            Self::Inline(bytes) => return sink.send(bytes),
+            Self::Stream(s) => s,
+        };
+        if input.is_pipe() {
+            sink.max = req.num("max_input_bytes").unwrap_or(PIPE_DEFAULT);
+        }
+        let selection = req.selection()?;
+        if let Some(("lines", span)) = selection {
+            let mut buf = Vec::new();
+            let mut index = 0;
+            // A pipe's input cap counts skipped bytes too. Preserve its
+            // one-shot behavior and use block skipping only on files.
+            let mut scan = if !input.is_pipe() && span.start != 0 {
+                // Only reuse previously verified text positions on a version-
+                // guarded transfer. A raw copy never creates new checkpoints.
+                if scope.mcp && req.s("if_source_version").is_some() {
+                    if let Some(points) = scope
+                        .checkpoints
+                        .take(input, crate::checkpoints::Layout::Lines)?
+                    {
+                        index = points.seek(input, span.start)?;
+                        scope.checkpoints.remember(points);
+                    }
+                }
+                Some(LineScan::new(input.encoding()?, None, Some(scope)))
+            } else {
+                None
+            };
+            while index < span.end {
+                if let Some(scan) = &mut scan {
+                    if index < span.start {
+                        index = scan.skip(input, index, span, None)?;
+                    }
+                }
+                if index >= span.start && span.end - index >= 32 {
+                    // Write complete lines together. Only a whole line that
+                    // fits the remaining input cap can reach an irreversible
+                    // destination, just as with the one-line fallback.
+                    let consumed = if input.is_pipe() {
+                        input.position()
+                    } else {
+                        sink.written
+                    };
+                    let remaining = sink.max.saturating_sub(consumed);
+                    let enc = input.encoding().map_err(input_error)?;
+                    let block = input.scan_block().map_err(input_error)?;
+                    let bounded = &block[..remaining.min(block.len() as u64) as usize];
+                    let (n, count) = raw_prefix(bounded, enc, span.end - index);
+                    if count > 0 {
+                        sink.send(&bounded[..n])?;
+                        input.advance(n);
+                        index += count;
+                        continue;
+                    }
+                }
+                if !input.raw_line(&mut buf).map_err(input_error)? {
+                    return Err(short());
+                }
+                if input.is_pipe() && input.position() > sink.max {
+                    return Err(too_large());
+                }
+                if index >= span.start {
+                    sink.send(&buf)?;
+                }
+                index += 1;
+            }
+        } else {
+            let span = selection.map_or(Span::ALL, |s| s.1);
+            if selection.is_some()
+                && (span.start == span.end || input.len.is_some_and(|len| len < span.end))
+            {
+                return Err(short());
+            }
+            let end = input.len.unwrap_or(u64::MAX).min(span.end);
+            if (input.is_pipe() && selection.is_some() && end > sink.max)
+                || (!input.is_pipe() && end - span.start > sink.max)
+            {
+                return Err(too_large());
+            }
+            input.seek(span.start)?;
+            while input.position() < end {
+                let remain = end - input.position();
+                let block = input.fill()?;
+                if block.is_empty() {
+                    break;
+                }
+                let n = remain.min(block.len() as u64) as usize;
+                sink.send(&block[..n])?;
+                input.advance(n);
+            }
+            if selection.is_some() && input.position() != end {
+                return Err(short());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ensure_budget(budget: Budget, receipt: &Value) -> Result<()> {
+    if budget.fits(receipt) {
+        Ok(())
+    } else {
+        Err(Fault::budget())
+    }
+}
+
+fn confirm_parent(scope: &Scope, req: &Request, target: &Path, parent: &fs::File) -> Result<()> {
+    let current = scope.resolve(req.resource(), true)?;
+    if current != target
+        || scope::identity(parent)?
+            != scope::identity(&scope.open_dir(target.parent().ok_or_else(Fault::denied)?)?)?
+    {
+        return Err(Fault::denied());
+    }
+    Ok(())
+}
+
+fn raw(
+    req: &Request,
+    scope: &Scope,
+    budget: Budget,
+    mut source: Source,
+    mut receipt: Value,
+) -> Result<Value> {
+    let show = req.args.contains_key("receipt");
+    receipt["committed"] = Value::Null;
+    receipt["mode"] = "stream".into();
+    if show {
+        // The pinned o200k tokenizer splits decimal integers into standalone
+        // groups of up to three digits. Each group is one token, so the
+        // largest possible byte count also bounds the count's token cost.
+        let max_written = match &source {
+            Source::Inline(data) => data.len() as u64,
+            Source::Stream(input) => match req.selection()? {
+                Some(("bytes", span)) => span.end - span.start,
+                _ => input
+                    .len
+                    .unwrap_or_else(|| req.num("max_input_bytes").unwrap_or(PIPE_DEFAULT)),
+            },
+        };
+        receipt["bytes_written"] = max_written
+            .min(req.num("max_input_bytes").unwrap_or(u64::MAX))
+            .into();
+        if req.s("lines").is_some() {
+            // A pipe can reveal its encoding only after reading the BOM.
+            // Test every possible label before emitting irreversible bytes.
+            for enc in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
+                if req.encoding.is_none_or(|hint| hint == enc) {
+                    receipt["source"]["encoding"] = enc.name().into();
+                    ensure_budget(budget, &receipt)?;
+                }
+            }
+        } else {
+            ensure_budget(budget, &receipt)?;
+        }
+    }
+    let mut stdout = io::stdout().lock();
+    let mut sink = Sink {
+        writer: &mut stdout,
+        written: 0,
+        max: req.num("max_input_bytes").unwrap_or(u64::MAX),
+    };
+    let result = source
+        .deliver(req, scope, &mut sink)
+        .and_then(|_| sink.writer.flush().map_err(Fault::from))
+        .and_then(|_| source.verify(scope));
+    if let Err(e) = result {
+        return Err(if sink.written > 0 || e.code == "STREAM_CLOSED" {
+            e.after_output(sink.written)
+        } else {
+            e
+        });
+    }
+    receipt["bytes_written"] = sink.written.into();
+    receipt["source"] = source.describe(req);
+    Ok(receipt)
+}
+
+pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
+    if !scope.allows_write() {
+        return Err(Fault::denied());
+    }
+    filtered::validate(req)?;
+    let directory = match req.s("kind").unwrap_or("file") {
+        "file" => false,
+        "directory" => true,
+        _ => return Err(Fault::arg("Expected kind file or directory.")),
+    };
+    let replace = match req.s("mode").unwrap_or("create") {
+        "create" => false,
+        "replace" => true,
+        _ => return Err(Fault::arg("Expected mode create or replace.")),
+    };
+    let count = ["from", "text", "base64"]
+        .iter()
+        .filter(|k| req.s(k).is_some())
+        .count();
+    if directory {
+        if count != 0
+            || replace
+            || req.raw()
+            || [
+                "bytes",
+                "lines",
+                "rows",
+                "path",
+                "if_source_version",
+                "max_input_bytes",
+                "expect_bytes",
+            ]
+            .iter()
+            .any(|k| req.args.contains_key(*k))
+        {
+            return Err(Fault::arg(
+                "Directory creation takes no input or transfer options.",
+            ));
+        }
+    } else if count != 1 {
+        return Err(Fault::arg("Choose exactly one of from, text and base64."));
+    }
+    if replace != req.s("if_version").is_some() {
+        return Err(Fault::arg("Use --mode replace together with --if-version."));
+    }
+    if replace && (req.raw() || req.s("from") == Some("-")) {
+        return Err(Fault::arg("A stream cannot be used for replacement."));
+    }
+    if !req.raw() && req.args.contains_key("receipt") {
+        return Err(Fault::arg("--receipt is only for raw stdout."));
+    }
+    let mut receipt = json!({"v":1,"op":"write","state":"done","mode":"create","resource":req.resource(),"committed":true});
+    if req.raw() {
+        if req.s("if_source_version").is_some() || req.num("expect_bytes").is_some() {
+            return Err(Fault::arg(
+                "Raw output cannot enforce expected length or source version.",
+            ));
+        }
+        let source = Source::new(req, scope)?;
+        receipt["source"] = source.describe(req);
+        return raw(req, scope, budget, source, receipt);
+    }
+    let target = scope.resolve(req.resource(), true)?;
+    let parent_path = target.parent().ok_or_else(Fault::denied)?;
+    let parent = scope.open_dir(parent_path)?;
+    if replace {
+        if !target.try_exists()? {
+            return Err(Fault::conflict());
+        }
+        let current = scope.open_file(&target)?;
+        if Some(scope::version(&current)?.as_str()) != req.s("if_version") {
+            return Err(Fault::conflict());
+        }
+        return Err(Fault::unsupported(
+            "This adapter cannot atomically replace by version. Create a new destination.",
+        ));
+    }
+    if target.try_exists()? {
+        return Err(Fault::exists());
+    }
+    if directory {
+        receipt["kind"] = "directory".into();
+        ensure_budget(budget, &receipt)?;
+        confirm_parent(scope, req, &target, &parent)?;
+        fs::create_dir(&target)?;
+        return Ok(receipt);
+    }
+    let mut source = Source::new(req, scope)?;
+    receipt["source"] = source.describe(req);
+    receipt["bytes_written"] = 0.into();
+    receipt["version"] = Value::Null;
+    ensure_budget(budget, &receipt)?;
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".spanpaw-")
+        .tempfile_in(parent_path)?;
+    let id = scope::identity(tmp.as_file())?;
+    let written = {
+        let mut sink = Sink {
+            writer: tmp.as_file_mut(),
+            written: 0,
+            max: req.num("max_input_bytes").unwrap_or(u64::MAX),
+        };
+        if req.selected_copy() {
+            let Source::Stream(input) = &mut source else {
+                return Err(Fault::arg("Missing file source."));
+            };
+            let mut buffered =
+                io::BufWriter::with_capacity(crate::source::BLOCK, &mut *sink.writer);
+            let mut staged = Sink {
+                writer: &mut buffered,
+                written: 0,
+                max: sink.max,
+            };
+            filtered::deliver(req, scope, input, &mut staged, &mut receipt)?;
+            staged.writer.flush()?;
+            sink.written = staged.written;
+        } else {
+            source.deliver(req, scope, &mut sink)?;
+            sink.writer.flush()?;
+        }
+        sink.written
+    };
+    if req.num("expect_bytes").is_some_and(|n| n != written) {
+        return Err(Fault::data("Input length differs from expect_bytes."));
+    }
+    // Closing the writer first makes the final modification time visible on Windows.
+    let staged = tmp.into_temp_path();
+    let handle = scope.open_file(&staged)?;
+    if scope::identity(&handle)? != id || handle.metadata()?.len() != written {
+        return Err(Fault::conflict());
+    }
+    let version = scope::version(&handle)?;
+    receipt["bytes_written"] = written.into();
+    receipt["source"] = source.describe(req);
+    receipt["version"] = version.clone().into();
+    ensure_budget(budget, &receipt)?;
+    source.verify(scope)?;
+    confirm_parent(scope, req, &target, &parent)?;
+    if scope::identity(&scope.open_file(&staged)?)? != id {
+        return Err(Fault::conflict());
+    }
+    staged
+        .persist_noclobber(&target)
+        .map_err(|e| Fault::from(e.error))?;
+    if scope
+        .open_file(&target)
+        .and_then(|f| scope::version(&f))
+        .ok()
+        .as_ref()
+        != Some(&version)
+    {
+        return Err(Fault::unknown());
+    }
+    Ok(receipt)
+}

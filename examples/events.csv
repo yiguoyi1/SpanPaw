@@ -1,0 +1,5 @@
+run,stage,message
+a17,test,passed
+a18,build,"type mismatch, expected u64
+found ""String"""
+a19,deploy,skipped

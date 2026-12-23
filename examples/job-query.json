@@ -1,0 +1,22 @@
+{
+  "items": [
+    {
+      "at": {
+        "end": 426,
+        "row": 2,
+        "start": 46
+      },
+      "value": {
+        "code": "E0308",
+        "job": "build-cli"
+      }
+    }
+  ],
+  "next": null,
+  "op": "query",
+  "resource": "examples/jobs.csv",
+  "state": "done",
+  "v": 1,
+  "version": "IAxPudnjKScWa-FItZq_AA",
+  "view": "records"
+}

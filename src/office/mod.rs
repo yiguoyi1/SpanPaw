@@ -1,0 +1,153 @@
+//! Logical reads for spreadsheets and presentations. Package offsets are
+//! intentionally absent, since the data can span several compressed parts.
+mod package;
+mod sheet;
+mod slides;
+mod xml;
+
+use crate::{
+    budget::{Budget, Payload},
+    contract::{Op, Request, Span},
+    error::{Fault, Result},
+    page::Page,
+    source::{Input, MAX_DOCUMENT},
+};
+use std::path::Path;
+
+fn bad() -> Fault {
+    Fault::data("Invalid or incomplete Office XML package. Use a valid, unencrypted XLSX or PPTX, or read the original bytes.")
+}
+pub fn format(name: &str) -> Option<&'static str> {
+    let ext = Path::new(name).extension()?;
+    if ext.eq_ignore_ascii_case("xlsx") {
+        Some("xlsx")
+    } else if ext.eq_ignore_ascii_case("pptx") {
+        Some("pptx")
+    } else {
+        None
+    }
+}
+pub fn validate(req: &Request) -> Result<()> {
+    if req.s("sheet").is_some() || req.s("cells").is_some() {
+        let view = req.selection()?.map(|p| p.0).or(req.s("view"));
+        if req.s("sheet").is_some_and(str::is_empty)
+            || req.args.contains_key("full")
+            || req.args.contains_key("ocr")
+            || req.num("max_edge").is_some()
+            || req.s("as").is_some()
+            || req.encoding.is_some()
+            || req.op == Op::Inspect && !req.args.contains_key("fields")
+            || req.s("cells").is_some() && view.is_some_and(|v| v != "cells")
+            || view.is_some_and(|v| !matches!(v, "cells" | "records"))
+            || req.resource() == "-"
+        {
+            return Err(Fault::arg("Use sheet with XLSX cells, records or field discovery. Use cells for a single A1 range."));
+        }
+    }
+    Ok(())
+}
+pub fn view(req: &Request, requested: Option<&str>) -> Result<Option<&'static str>> {
+    if !matches!(req.op, Op::Read | Op::Sample | Op::Query | Op::Search) {
+        return Ok(None);
+    }
+    let format = format(req.logical_name());
+    let view = match requested {
+        Some("slides") => Some("slides"),
+        Some("sheets") if matches!(req.op, Op::Read | Op::Sample) => Some("sheets"),
+        Some("cells") => Some("cells"),
+        Some("records") if format == Some("xlsx") && req.s("as").is_none() => Some("records"),
+        None if req.s("as").is_none() => match format {
+            Some("xlsx") if req.op == Op::Query => Some("records"),
+            Some("xlsx") => Some("cells"),
+            Some("pptx") if req.op != Op::Query => Some("slides"),
+            _ => None,
+        },
+        _ => None,
+    };
+    if (req.s("sheet").is_some() || req.s("cells").is_some())
+        && !matches!(view, Some("cells" | "records"))
+    {
+        return Err(Fault::arg("Use sheet and cells with XLSX files."));
+    }
+    if let Some(v) = view {
+        if req.resource() == "-"
+            || req.s("as").is_some()
+            || req.encoding.is_some()
+            || req.table_options()
+            || req.args.contains_key("offsets")
+            || req.args.contains_key("reverse")
+            || req.args.contains_key("pointers")
+            || req.num("snippet").is_some()
+            || req.num("context").is_some()
+            || req.op == Op::Query && v != "records"
+        {
+            return Err(Fault::arg("Use Office views on a local file with logical locations. Omit text, offset and CSV/JSON options."));
+        }
+    }
+    Ok(view)
+}
+fn validate_resume(page: &Page, span: Span, end: u64) -> Result<()> {
+    if page
+        .resume
+        .is_some_and(|p| p.index < span.start || p.index >= end || p.offset != 0 || p.other != 0)
+    {
+        return Err(Fault::stale());
+    }
+    Ok(())
+}
+fn load(req: &Request, input: &mut Input) -> Result<Vec<u8>> {
+    let cap = req.num("max_scan_bytes").unwrap_or(u64::MAX);
+    if input.len.is_some_and(|n| n > cap) {
+        return Err(Fault::scan());
+    }
+    let too_large =
+        || Fault::limit("Office file exceeds 32 MiB. Read bytes or use a dedicated reader.");
+    if input.len.is_some_and(|n| n > MAX_DOCUMENT as u64) {
+        return Err(too_large());
+    }
+    let data = input.bytes(MAX_DOCUMENT + 1, true)?;
+    if data.len() > MAX_DOCUMENT {
+        return Err(too_large());
+    }
+    if !input.finished() {
+        return Err(Fault::scan());
+    }
+    Ok(data)
+}
+pub fn read(
+    cache: &crate::extraction::Cache,
+    req: &Request,
+    input: &mut Input,
+    budget: Budget,
+    view: &str,
+    span: Span,
+) -> Result<Payload> {
+    let page = Page::new(req, budget, view, input.version.as_deref(), None)?;
+    let data = match load(req, input) {
+        Err(e)
+            if e.code == "SCAN_LIMIT"
+                && (req.args.contains_key("count") || req.s("count_by").is_some()) =>
+        {
+            return page.partial_count(req.s("count_by"), None);
+        }
+        result => result?,
+    };
+    if view == "slides" {
+        return slides::read(cache, &data, req, page, span);
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sheet::read(cache, &data, req, page, view, span)
+    }))
+    .map_err(|_| bad())?
+}
+pub fn fields(
+    req: &Request,
+    input: &mut Input,
+    cache: &crate::extraction::Cache,
+) -> Result<sheet::Schema> {
+    let data = load(req, input)?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sheet::fields(cache, &data, req)
+    }))
+    .map_err(|_| bad())?
+}

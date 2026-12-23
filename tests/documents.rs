@@ -1,0 +1,476 @@
+mod common;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use common::*;
+use lopdf::{dictionary, Document, Object, Stream};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{Cursor, Write},
+    path::Path,
+};
+use zip::{write::SimpleFileOptions, ZipWriter};
+
+fn word(xml: &str) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("word/document.xml", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(xml.as_bytes()).unwrap();
+    zip.start_file("word/header1.xml", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"header-secret").unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+fn docx() -> Vec<u8> {
+    word(
+        r#"<d:document xmlns:d="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <d:body>
+    <d:p><d:r><d:t xml:space="preserve"> a &amp; </d:t></d:r><d:r><d:t>雪&#x1f600;</d:t>
+    <d:tab/><d:t>&lt;ok&gt;</d:t><d:br/><d:t>end</d:t></d:r></d:p>
+    <d:p/>
+    <d:tbl><d:tr><d:tc><d:p><d:r><d:t>service</d:t></d:r></d:p></d:tc>
+    <d:tc><d:p><d:r><d:t>api 503</d:t></d:r></d:p></d:tc></d:tr></d:tbl>
+    <d:p><d:del><d:r><d:t>old</d:t></d:r></d:del><d:r><d:instrText>field-code</d:instrText>
+    <d:t>final 503</d:t></d:r></d:p>
+    </d:body></d:document>"#,
+    )
+}
+
+fn pdf() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let tree = doc.new_object_id();
+    let font = doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"});
+    let mut pages = vec![];
+    for label in ["Alpha 503", "", "Omega 503"] {
+        let data = format!("BT /F1 12 Tf 20 80 Td ({label}) Tj ET");
+        let stream = doc.add_object(Stream::new(dictionary! {}, data.into_bytes()));
+        let page = doc.add_object(dictionary! {
+            "Type"=>"Page","Parent"=>tree,"Contents"=>stream,
+            "Resources"=>dictionary!{"Font"=>dictionary!{"F1"=>font}},
+            "MediaBox"=>vec![0.into(),0.into(),400.into(),200.into()]
+        });
+        pages.push(Object::Reference(page));
+    }
+    doc.objects.insert(
+        tree,
+        Object::Dictionary(dictionary! {"Type"=>"Pages","Kids"=>pages,"Count"=>3}),
+    );
+    let root = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>tree});
+    doc.trailer.set("Root", root);
+    let mut data = Vec::new();
+    doc.save_to(&mut data).unwrap();
+    data
+}
+
+#[test]
+fn pdf_walk_keeps_inherited_fonts_original_order_and_page_positions() {
+    let w = workspace();
+    let r = w.path();
+    let mut doc = Document::load_mem(&pdf()).unwrap();
+    let root = doc
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let mut kids = doc
+        .get_dictionary(root)
+        .unwrap()
+        .get(b"Kids")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .clone();
+    kids.reverse();
+    let group = doc
+        .add_object(dictionary! {"Type"=>"Pages","Parent"=>root,"Count"=>3,"Kids"=>kids.clone()});
+    for kid in &kids {
+        let page = doc.get_dictionary_mut(kid.as_reference().unwrap()).unwrap();
+        page.set("Parent", group);
+        let fonts = page.remove(b"Resources").unwrap();
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("Resources", fonts);
+    }
+    doc.get_dictionary_mut(root)
+        .unwrap()
+        .set("Kids", vec![Object::Reference(group)]);
+    doc.save(r.join("chapters.pdf")).unwrap();
+    let found = run(
+        r,
+        &[
+            "search",
+            "chapters.pdf",
+            "--contains",
+            "503",
+            "--limit",
+            "1",
+        ],
+    );
+    assert_eq!(found["page_count"], 3);
+    assert_eq!(
+        found["items"],
+        json!([{"at":{"page":1},"value":"Omega 503"}])
+    );
+    let last = run(
+        r,
+        &[
+            "search",
+            "chapters.pdf",
+            "--contains",
+            "503",
+            "--cursor",
+            found["next"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(last["state"], "done");
+    assert_eq!(
+        last["items"],
+        json!([{"at":{"page":3},"value":"Alpha 503"}])
+    );
+    let all = run(r, &["read", "chapters.pdf"]);
+    assert_eq!(all["items"][1]["no_text"], true);
+    assert_eq!(all["items"][2]["value"], "Alpha 503");
+}
+
+fn call(r: &Path, op: &str, args: Value) -> Value {
+    let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+         "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+         "name":format!("io_{op}"),"arguments":args}});
+    let out = pipe(r, &["mcp", "--root", "."], format!("{rpc}\n").as_bytes());
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(value.get("result").is_some(), "{value}");
+    value["result"].clone()
+}
+
+#[test]
+fn word_paragraphs_preserve_runs_spaces_breaks_and_table_order_without_instructions() {
+    let w = workspace();
+    let r = w.path();
+    fs::write(r.join("note.docx"), docx()).unwrap();
+    let info = run(r, &["inspect", "note.docx"]);
+    assert_eq!(info["format"], "docx");
+    assert!(info["views"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("paragraphs")));
+    let a = run(r, &["read", "note.docx", "--limit", "2"]);
+    assert_eq!(a["view"], "paragraphs");
+    assert_eq!(a["items"][0]["value"], " a & 雪😀\t<ok>\nend");
+    assert_eq!(a["items"][1]["value"], "");
+    assert_eq!(a["state"], "more");
+    let b = run(
+        r,
+        &["read", "note.docx", "--cursor", a["next"].as_str().unwrap()],
+    );
+    assert_eq!(b["items"][0]["at"]["paragraph"], 3);
+    assert_eq!(b["items"][1]["value"], "api 503");
+    assert_eq!(b["items"][2]["value"], "final 503");
+    assert_eq!(b["state"], "done");
+    let selected = run(r, &["read", "note.docx", "--paragraphs", "3-4"]);
+    assert_eq!(selected["items"].as_array().unwrap().len(), 2);
+    assert_eq!(selected["items"][0]["value"], "service");
+    assert_eq!(
+        selected,
+        call(
+            r,
+            "read",
+            json!({"resource":"note.docx","view":"paragraphs","range":{"first":3,"last":4}})
+        )["structuredContent"]
+    );
+    let found = run(r, &["search", "note.docx", "--contains", "503", "--count"]);
+    assert_eq!(found["count"], 2);
+    assert_eq!(found["exact"], true);
+    let raw = run(r, &["read", "note.docx", "--full"]);
+    assert_eq!(
+        STANDARD.decode(raw["data_b64"].as_str().unwrap()).unwrap(),
+        docx()
+    );
+}
+
+#[test]
+fn pdf_items_use_real_page_numbers_blank_pages_have_a_warning_and_no_false_ocr_claim() {
+    let w = workspace();
+    let r = w.path();
+    fs::write(r.join("note.pdf"), pdf()).unwrap();
+    assert_eq!(run(r, &["inspect", "note.pdf"])["format"], "pdf");
+    let page = run(r, &["read", "note.pdf", "--pages", "2-3"]);
+    assert_eq!(page["view"], "pages");
+    assert_eq!(page["page_count"], 3);
+    assert_eq!(page["items"][0]["at"]["page"], 2);
+    assert_eq!(page["items"][0]["no_text"], true);
+    assert_eq!(page["items"][1]["value"], "Omega 503");
+    assert_eq!(page["state"], "done");
+    assert_eq!(
+        page,
+        call(
+            r,
+            "read",
+            json!({"resource":"note.pdf","view":"pages","range":{"first":2,"last":3}})
+        )["structuredContent"]
+    );
+    let hit = run(
+        r,
+        &["search", "note.pdf", "--contains", "503", "--locations"],
+    );
+    assert_eq!(hit["items"], json!([{"at":{"page":1}},{"at":{"page":3}}]));
+    let count = run(r, &["search", "note.pdf", "--contains", "503", "--count"]);
+    assert_eq!(count["count"], 2);
+    assert_eq!(count["text_only"], true);
+    assert_eq!(
+        run(r, &["read", "note.pdf", "--bytes", "0:5"])["items"][0]["data_b64"],
+        "JVBERi0="
+    );
+    let a = run(r, &["read", "note.pdf", "--limit", "1"]);
+    fs::write(r.join("note.pdf"), b"%PDF-changed").unwrap();
+    let out = cmd(
+        r,
+        &["read", "note.pdf", "--cursor", a["next"].as_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(decode(&out, 4)["error"]["code"], "STALE_CURSOR");
+}
+
+#[test]
+fn document_reading_rejects_ambiguous_options_bad_packages_and_short_scans() {
+    let w = workspace();
+    let r = w.path();
+    for (name, data) in [("note.pdf", pdf()), ("note.docx", docx())] {
+        fs::write(r.join(name), &data).unwrap();
+        let out = cmd(r, &["read", name, "--max-scan-bytes", "8"])
+            .output()
+            .unwrap();
+        assert_eq!(decode(&out, 5)["state"], "partial");
+        let opts = ["read", name, "--offsets"];
+        assert_eq!(
+            decode(&cmd(r, &opts).output().unwrap(), 2)["error"]["code"],
+            "INVALID_ARGUMENT"
+        );
+        let out = cmd(
+            r,
+            &["read", name, "--max-scan-bytes", &data.len().to_string()],
+        )
+        .output()
+        .unwrap();
+        assert_eq!(decode(&out, 0)["state"], "done");
+    }
+    for raw in [
+        b"PK\x03\x04broken".to_vec(),
+        word("<broken>"),
+        word("<!DOCTYPE xml><root/>"),
+        word("<root/>"),
+    ] {
+        fs::write(r.join("x.docx"), raw).unwrap();
+        let err = cmd(r, &["read", "x.docx", "--view", "paragraphs"])
+            .output()
+            .unwrap();
+        assert_eq!(decode(&err, 3)["error"]["code"], "INVALID_DATA");
+    }
+    fs::write(r.join("broken.pdf"), b"%PDF-broken").unwrap();
+    assert_eq!(
+        decode(
+            &cmd(r, &["read", "broken.pdf", "--pages", "1"])
+                .output()
+                .unwrap(),
+            3
+        )["state"],
+        "error"
+    );
+    for args in [
+        &["read", "note.docx", "--paragraphs", "1", "--full"][..],
+        &["read", "note.pdf", "--pages", "0"],
+        &["read", "note.pdf", "--pages", "1", "--lines", "2"],
+        &["read", "note.pdf", "--pages", "1", "--as", "text"],
+        &["read", "note.pdf", "--pages", "1", "--encoding", "utf-8"],
+    ] {
+        assert_eq!(decode(&cmd(r, args).output().unwrap(), 2)["state"], "error");
+    }
+}
+
+#[test]
+fn image_inspection_uses_the_header_and_mcp_returns_one_image_block_without_textual_base64() {
+    let w = workspace();
+    let r = w.path();
+    let png=STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+    fs::write(r.join("picture.dat"), &png).unwrap();
+    let meta = run(r, &["inspect", "picture.dat"]);
+    assert_eq!(meta["format"], "png");
+    assert_eq!(meta["width"], 1);
+    assert_eq!(meta["height"], 1);
+    assert!(meta.get("data_b64").is_none());
+    let cli = run(r, &["read", "picture.dat", "--view", "image"]);
+    assert_eq!(cli["mime_type"], "image/png");
+    assert_eq!(
+        STANDARD.decode(cli["data_b64"].as_str().unwrap()).unwrap(),
+        png
+    );
+    let answer = call(r, "read", json!({"resource":"picture.dat","view":"image"}));
+    assert_eq!(answer["isError"], false);
+    let content = answer["content"].as_array().unwrap();
+    let images: Vec<_> = content.iter().filter(|b| b["type"] == "image").collect();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0]["mimeType"], "image/png");
+    assert_eq!(images[0]["data"], cli["data_b64"]);
+    assert!(answer["structuredContent"].get("data_b64").is_none());
+    assert_eq!(answer["structuredContent"]["width"], 1);
+    assert_eq!(
+        answer
+            .to_string()
+            .matches(cli["data_b64"].as_str().unwrap())
+            .count(),
+        1
+    );
+    let small = call(
+        r,
+        "read",
+        json!({"resource":"picture.dat","view":"image","max_bytes":190}),
+    );
+    assert_eq!(small["isError"], true);
+    assert_eq!(
+        small["structuredContent"]["error"]["code"],
+        "BUDGET_TOO_SMALL"
+    );
+    assert!(!small.to_string().contains("iVBOR"));
+    fs::write(r.join("fake.jpg"), b"this is just a text string").unwrap();
+    assert_eq!(
+        decode(
+            &cmd(r, &["read", "fake.jpg", "--view", "image"])
+                .output()
+                .unwrap(),
+            3
+        )["state"],
+        "error"
+    );
+}
+
+#[test]
+fn pdf_search_distinguishes_unreadable_or_blank_pages_from_a_complete_visual_search() {
+    let w = workspace();
+    let r = w.path();
+    fs::write(r.join("note.pdf"), pdf()).unwrap();
+    let count = run(
+        r,
+        &[
+            "search",
+            "note.pdf",
+            "--contains",
+            "unseen",
+            "--count",
+            "--compact",
+        ],
+    );
+    assert_eq!(count["count"], 0);
+    assert_eq!(count["pages_without_text"], 1);
+    assert_eq!(count["text_only"], true);
+    let hits = run(
+        r,
+        &["search", "note.pdf", "--contains", "absent", "--locations"],
+    );
+    assert_eq!(hits["pages_without_text"], 1);
+    assert_eq!(hits["items"], json!([]));
+    let short = call(
+        r,
+        "search",
+        json!({"resource":"note.pdf","contains":"missing","count":true,"max_scan_bytes":0}),
+    );
+    assert_eq!(short["isError"], true);
+    assert_eq!(short["structuredContent"]["state"], "partial");
+    assert_eq!(short["structuredContent"]["exact"], false);
+}
+
+#[test]
+fn word_uses_local_namespace_bindings_skips_unrelated_elements_and_resumes_at_real_paragraphs() {
+    let w = workspace();
+    let r = w.path();
+    let body = r#"<document xmlns="http://purl.oclc.org/ooxml/wordprocessingml/main" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    <body><p><t>first</t></p>
+    <w:p><w:t>here</w:t><w:t xmlns:w="urn:example">other</w:t><w:t>!</w:t></w:p>
+    <w:p xmlns:w="urn:example"><w:t>skipped</w:t></w:p>
+    <p><t>not selected</t></p><p><t>here 2</t></p>
+    <p><t>here 3</t></p></body></document>"#;
+    fs::write(r.join("样本.docx"), word(body)).unwrap();
+    let args = ["search", "样本.docx", "--contains", "here", "--limit", "1"];
+    let first = run(r, &args);
+    assert_eq!(first["paragraph_count"], 5);
+    assert_eq!(first["items"][0]["value"], "here!");
+    let next = cmd(r, &args)
+        .args(["--cursor", first["next"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    let b = decode(&next, 0);
+    assert_eq!(b["items"][0]["at"]["paragraph"], 4);
+    assert_eq!(b["state"], "more");
+    let third = cmd(r, &args)
+        .args(["--cursor", b["next"].as_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(decode(&third, 0)["items"][0]["at"]["paragraph"], 5);
+    let counts = run(r, &["search", "样本.docx", "--contains", "here", "--count"]);
+    assert_eq!(counts["count"], 3);
+}
+
+#[test]
+fn docx_and_pdf_text_use_bounded_fragments_and_preserve_original_bytes_on_demand() {
+    let w = workspace();
+    let r = w.path();
+    let text = "中文引号 &amp; 文本 ".repeat(95);
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let raw = word(&xml);
+    fs::write(r.join("memo.docx"), &raw).unwrap();
+    let mut cursor = String::new();
+    let mut joined = String::new();
+    for _ in 0..100 {
+        let mut c = cmd(r, &["read", "memo.docx", "--compact", "--max-bytes", "460"]);
+        if !cursor.is_empty() {
+            c.args(["--cursor", &cursor]);
+        }
+        let out = c.output().unwrap();
+        assert!(out.stdout.len() <= 460);
+        let p = decode(&out, 0);
+        assert_eq!(p["fragment"]["offset"], joined.len());
+        joined.push_str(p["fragment"]["text"].as_str().unwrap());
+        if p["state"] == "done" {
+            assert_eq!(p["fragment"]["last"], true);
+            break;
+        }
+        cursor = p["next"].as_str().unwrap().into();
+    }
+    let item: Value = serde_json::from_str(&joined).unwrap();
+    assert_eq!(item["value"], text.replace("&amp;", "&"));
+    for (name, raw) in [("memo.docx", raw), ("report.pdf", pdf())] {
+        fs::write(r.join(name), &raw).unwrap();
+        assert_eq!(pipe(r, &["write", "-", "--from", name], b"").stdout, raw);
+        let found = run(r, &["read", name, "--full"]);
+        assert_eq!(
+            STANDARD
+                .decode(found["data_b64"].as_str().unwrap())
+                .unwrap(),
+            raw
+        );
+    }
+}
+
+#[test]
+fn jpeg_header_after_large_application_segments_is_still_detected_without_image_output() {
+    let w = workspace();
+    let r = w.path();
+    let mut bytes = vec![0xff, 0xd8];
+    for _ in 0..2 {
+        bytes.extend([0xff, 0xe2, 0x9c, 0x42]);
+        bytes.extend(vec![0x20; 40000]);
+    }
+    bytes.extend([
+        0xff, 0xc0, 0x00, 0x0b, 8, 0, 11, 0, 17, 1, 1, 0x11, 0, 0xff, 0xd9,
+    ]);
+    fs::write(r.join("header.jpg"), &bytes).unwrap();
+    let info = run(r, &["inspect", "header.jpg"]);
+    assert_eq!(info["format"], "jpeg");
+    assert_eq!(info["width"], 17);
+    assert_eq!(info["height"], 11);
+    assert!(info.get("data_b64").is_none());
+}

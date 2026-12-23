@@ -1,0 +1,117 @@
+{
+  "versions": {
+    "spanpaw": "spanpaw 0.5.0",
+    "cat": "cat (GNU coreutils) 8.32",
+    "jq": "jq-1.8.2",
+    "tiktoken": "0.14.0",
+    "encoding": "o200k_base"
+  },
+  "limits": {
+    "max_bytes": 32768,
+    "max_tokens": null
+  },
+  "files": 6,
+  "cli_mcp_pairs": 8,
+  "single_page": 5,
+  "source_bytes": 93314,
+  "results": [
+    {
+      "file": "examples/probes.csv",
+      "bytes": 48,
+      "sha256": "8545ac1d3b99f1e30bf2d2e59ce3554df82f35fd9fb5ffcc16a72cef42b7536a",
+      "encoding": "utf-8",
+      "pages": 1,
+      "spanpaw": {
+        "bytes": 185,
+        "tokens": 74
+      },
+      "cat": {
+        "bytes": 48,
+        "tokens": 21
+      },
+      "jq": {
+        "bytes": 54,
+        "tokens": 23
+      }
+    },
+    {
+      "file": "examples/traffic.jsonl",
+      "bytes": 1286,
+      "sha256": "da8af9ccc5c04c6afdf21632c0fd1017442e9e443f643f3b9ae03fbc3126e638",
+      "encoding": "utf-8",
+      "pages": 1,
+      "spanpaw": {
+        "bytes": 1688,
+        "tokens": 440
+      },
+      "cat": {
+        "bytes": 1286,
+        "tokens": 360
+      },
+      "jq": {
+        "bytes": 1553,
+        "tokens": 386
+      }
+    },
+    {
+      "file": "examples/workflow-v0.4.1.json",
+      "bytes": 17946,
+      "sha256": "b28ea2105e0a1db90858fee288b7da26afbf0c90dfaee7a78c77844e4277e41e",
+      "encoding": "utf-8",
+      "pages": 1,
+      "spanpaw": {
+        "bytes": 20477,
+        "tokens": 6598
+      },
+      "cat": {
+        "bytes": 17946,
+        "tokens": 5574
+      },
+      "jq": {
+        "bytes": 20340,
+        "tokens": 6543
+      }
+    },
+    {
+      "file": "examples/cli-tasks-v0.4.0.json",
+      "bytes": 69840,
+      "sha256": "8a5cb95fe7c35d2bffc643939e712ec4f77fd654fd3a5814359387b12b0b5c3f",
+      "encoding": "utf-8",
+      "pages": 3,
+      "spanpaw": {
+        "bytes": 78408,
+        "tokens": 30131
+      },
+      "cat": {
+        "bytes": 69840,
+        "tokens": 27026
+      },
+      "jq": {
+        "bytes": 77923,
+        "tokens": 29926
+      }
+    },
+    {
+      "file": "examples/bench-v0.1.0.jsonl",
+      "bytes": 4174,
+      "sha256": "51ba5129d30bda83ea89f0bb1f356374d94b9a3c33c85c0d4fc52fbeb9044a24",
+      "encoding": "utf-16le",
+      "pages": 1,
+      "spanpaw": {
+        "bytes": 2520,
+        "tokens": 985
+      }
+    },
+    {
+      "file": "examples/diagnostic.bin",
+      "bytes": 20,
+      "sha256": "b58f97f3ac073704660e68a6cfcb42abb4307f027d3e6ee03bc97fc30b7eafb5",
+      "encoding": "binary",
+      "pages": 1,
+      "spanpaw": {
+        "bytes": 147,
+        "tokens": 66
+      }
+    }
+  ]
+}

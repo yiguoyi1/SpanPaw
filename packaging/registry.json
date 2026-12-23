@@ -1,0 +1,10 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.yiguoyi1/spanpaw",
+  "title": "SpanPaw · Local files",
+  "description": "Search local PDF, DOCX, XLSX, PPTX, logs and ZIP. Preview images. Query CSV/JSON with token limits.",
+  "repository": {
+    "url": "https://github.com/yiguoyi1/SpanPaw",
+    "source": "github"
+  }
+}

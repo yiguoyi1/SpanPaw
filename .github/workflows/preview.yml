@@ -1,0 +1,52 @@
+name: Build and verify preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+          rustup default stable
+          rustc -vV
+      - name: Check and test
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          export TEST_TMPDIR="$(python -c 'from pathlib import Path; import tempfile; print(Path(tempfile.gettempdir()).resolve())')"
+          cargo test --release --locked
+          cargo build --release --locked
+      - name: Test installed CLI and bundle
+        run: |
+          program=target/release/spanpaw
+          if [[ "$RUNNER_OS" == "Windows" ]]; then program+=.exe; fi
+          python -B tools/package_release.py "$program" --output dist
+          python -B tools/check_release.py dist/SpanPaw-*.zip
+      - name: Save verified artifacts for private review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SpanPaw-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

@@ -1,0 +1,3 @@
+api;503;edge-a
+web;200;edge-b
+worker;502;edge-c

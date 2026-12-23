@@ -1,0 +1,82 @@
+{
+  "windows": {
+    "original_bytes": 153960,
+    "preview_bytes": 18743,
+    "preview": [
+      360,
+      180
+    ],
+    "exif_removed": true,
+    "exact_original": true,
+    "engine": "windows",
+    "language": "zh-Hans-CN",
+    "blank_page": 3,
+    "numbers": [
+      73121,
+      73122
+    ],
+    "no_implicit_ocr": true,
+    "mixed_script": true,
+    "native_image_blocks": 1,
+    "mcp_three_pages_ms": 454.332,
+    "mcp_three_cursor_calls_ms": 1.279,
+    "pages_roundtrip": [
+      1,
+      2,
+      3
+    ],
+    "long_scan_pages": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "long_scan_calls": 2
+  },
+  "tesseract": {
+    "original_bytes": 153960,
+    "preview_bytes": 18743,
+    "preview": [
+      360,
+      180
+    ],
+    "exif_removed": true,
+    "exact_original": true,
+    "engine": "tesseract",
+    "language": "chi_sim+eng",
+    "blank_page": 3,
+    "numbers": [
+      73121,
+      73122
+    ],
+    "no_implicit_ocr": true,
+    "mixed_script": true,
+    "native_image_blocks": 1,
+    "mcp_three_pages_ms": 1450.068,
+    "mcp_three_cursor_calls_ms": 1.587,
+    "pages_roundtrip": [
+      1,
+      2,
+      3
+    ],
+    "long_scan_pages": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "long_scan_calls": 2
+  }
+}

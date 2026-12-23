@@ -1,0 +1,214 @@
+mod fields;
+use crate::{
+    budget::Budget,
+    contract::Request,
+    error::{Fault, Result},
+    scope::{self, Scope},
+    source::{Resource, Scan},
+};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path};
+
+pub struct Entry {
+    pub name: String,
+    pub kind: &'static str,
+}
+
+fn entry_kind(item: &fs::DirEntry) -> Result<&'static str> {
+    // Use the directory enumeration's type information. In particular, keep
+    // all Windows reparse points classified as links, including junctions.
+    #[cfg(windows)]
+    let ty = {
+        let m = item.metadata()?;
+        if scope::is_link(&m) {
+            return Ok("link");
+        }
+        m.file_type()
+    };
+    #[cfg(not(windows))]
+    let ty = item.file_type()?;
+    Ok(if ty.is_symlink() {
+        "link"
+    } else if ty.is_file() {
+        "file"
+    } else if ty.is_dir() {
+        "directory"
+    } else {
+        "other"
+    })
+}
+
+pub fn directory(scope: &Scope, p: &Path, cap: Option<u64>) -> Result<(Vec<Entry>, String)> {
+    let handle = scope.open_dir(p)?;
+    let before = scope::version(&handle)?;
+    let mut names = Vec::new();
+    let mut total = 0usize;
+    for item in fs::read_dir(p)? {
+        let item = item?;
+        let name = item
+            .file_name()
+            .into_string()
+            .map_err(|_| Fault::unsupported("Cannot represent this directory name in UTF-8."))?;
+        total += name.len();
+        if names.len() >= 50_000 || total > 16 * 1024 * 1024 {
+            return Err(Fault::limit(
+                "Sorted listing exceeds 50000 entries or 16 MiB of names.",
+            ));
+        }
+        if cap.is_some_and(|c| c < total as u64) {
+            return Err(Fault::scan());
+        }
+        names.push(Entry {
+            name,
+            kind: entry_kind(&item)?,
+        });
+    }
+    names.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    let mut hash = Sha256::new();
+    hash.update(scope::identity(&handle)?);
+    for item in &names {
+        hash.update(item.name.as_bytes());
+        hash.update([0]);
+        hash.update(item.kind);
+        hash.update([0]);
+    }
+    if scope::version(&handle)? != before || scope::version(&scope.open_dir(p)?)? != before {
+        return Err(Fault::conflict());
+    }
+    Ok((names, scope::tag(hash.finalize())))
+}
+
+pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
+    let name = req.resource();
+    let mut out = json!({"v":1,"op":"inspect","state":"done","resource":name,"version":null,"size_bytes":null});
+    let resource = Resource::resolve(scope, name)?;
+    if let Some(path) = resource.directory() {
+        if req.s("member").is_some()
+            || req.table_options()
+            || req.s("as").is_some()
+            || req.encoding.is_some()
+            || req.args.contains_key("fields")
+        {
+            return Err(Fault::arg("A directory has only the entries view."));
+        }
+        let (entries, version) = directory(scope, path, None)?;
+        let mut caps = vec!["list", "read", "resume"];
+        if scope.can_create(path) && !path.metadata()?.permissions().readonly() {
+            caps.push("create_child");
+        }
+        if scope.mcp && scope.relative(path)?.is_empty() {
+            if let Some(dir) = scope.write_root()? {
+                out["write_root"] = dir.into();
+            }
+        }
+        out["kind"] = "directory".into();
+        out["views"] = json!(["entries"]);
+        out["capabilities"] = json!(caps);
+        out["version"] = version.into();
+        out["entries"] = entries.len().into();
+        return Ok(out);
+    }
+    // Known image names usually need only the first header. Keep full-size
+    // scanning for text discovery and retry unusual JPEGs with long APP data.
+    let small = req.s("as").is_none()
+        && req.encoding.is_none()
+        && !req.args.contains_key("fields")
+        && Path::new(name).extension().is_some_and(|e| {
+            ["jpg", "jpeg", "png", "bmp", "gif", "webp"]
+                .iter()
+                .any(|s| e.eq_ignore_ascii_case(s))
+        });
+    let capacity = if small { 4096 } else { crate::source::BLOCK };
+    let mut input =
+        resource.buffered(Scan::new(req.num("max_scan_bytes")), req.encoding, capacity)?;
+    crate::archive::select(req, &mut input)?;
+    req.describe_member(&mut out);
+    let name = req.logical_name();
+    let kind = input.format(name, req)?;
+    if req.args.contains_key("fields") {
+        let workbook = crate::office::format(name) == Some("xlsx") && req.s("as").is_none();
+        if req.s("sheet").is_some() && !workbook {
+            return Err(Fault::arg("Use sheet with XLSX."));
+        }
+        if workbook && (req.table_options() || req.encoding.is_some()) {
+            return Err(Fault::arg("Omit encoding and CSV options for XLSX."));
+        }
+        let out = fields::discover(
+            &scope.extraction,
+            req,
+            &mut input,
+            if workbook { "xlsx" } else { kind },
+            budget,
+        )?;
+        input.verify(scope)?;
+        return Ok(out);
+    }
+    out["kind"] = if input.is_pipe() { "stdin" } else { "file" }.into();
+    out["format"] = kind.into();
+    if let Some(dialect) = crate::delimited::Dialect::for_format(kind, req) {
+        dialect.describe(&mut out);
+    }
+    let mut views = vec!["bytes"];
+    if kind != "binary" {
+        if !input.is_pipe() {
+            out["encoding"] = input.encoding()?.name().into();
+        } else if let Some(enc) = req.encoding {
+            out["encoding"] = enc.name().into();
+        }
+        views.push("lines");
+    }
+    if matches!(kind, "csv" | "tsv" | "jsonl") {
+        views.push("records");
+    }
+    if kind == "json" {
+        views.push("node");
+    }
+    if kind == "binary" && !input.is_pipe() && req.s("as").is_none() {
+        let sample = input.fill()?;
+        if sample.starts_with(b"%PDF-") {
+            out["format"] = "pdf".into();
+            views.push("pages");
+        } else if sample.starts_with(b"PK\x03\x04") && crate::document::is_docx(name) {
+            out["format"] = "docx".into();
+            views.push("paragraphs");
+        } else if sample.starts_with(b"PK\x03\x04") && crate::office::format(name).is_some() {
+            let kind = crate::office::format(name).unwrap();
+            out["format"] = kind.into();
+            if kind == "xlsx" {
+                views.extend(["sheets", "cells", "records"]);
+            } else {
+                views.push("slides");
+            }
+        } else if req.member().is_none()
+            && crate::archive::zip_name(name)
+            && (sample.starts_with(b"PK\x03\x04") || sample.starts_with(b"PK\x05\x06"))
+        {
+            out["format"] = "zip".into();
+            views.push("entries");
+        } else if req.member().is_none()
+            && sample.starts_with(&[0x1f, 0x8b])
+            && crate::archive::gzip_name(name).is_some()
+        {
+            out["format"] = "gzip".into();
+            out["member"] = json!(crate::archive::gzip_name(name));
+        } else if crate::image::describe(sample, &mut out)
+            // A JPEG can put several large APP segments ahead of its SOF.
+            // Retry only for a JPEG signature, keeping inspection bounded.
+            || sample.starts_with(&[0xff,0xd8]) && sample.len() == capacity
+                && crate::image::describe(&input.bytes(1024*1024,true)?, &mut out)
+        {
+            views.push("image");
+        }
+    }
+    out["views"] = json!(views);
+    out["capabilities"] = if input.is_pipe() {
+        json!(["read"])
+    } else {
+        json!(["read", "seek", "resume"])
+    };
+    out["version"] = json!(input.version);
+    out["size_bytes"] = json!(input.len);
+    input.verify(scope)?;
+    Ok(out)
+}

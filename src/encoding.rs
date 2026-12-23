@@ -1,0 +1,188 @@
+//! Decode textual views after locating boundaries in the original byte stream.
+use crate::error::{Fault, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+    Gbk,
+    Gb18030,
+    Windows1252,
+}
+
+impl Encoding {
+    pub fn parse(name: &str) -> Result<Self> {
+        match name {
+            "utf-8" => Ok(Self::Utf8),
+            "utf-16le" => Ok(Self::Utf16Le),
+            "utf-16be" => Ok(Self::Utf16Be),
+            "gbk" => Ok(Self::Gbk),
+            "gb18030" => Ok(Self::Gb18030),
+            "windows-1252" => Ok(Self::Windows1252),
+            _ => Err(Fault::arg(
+                "Use utf-8, utf-16le, utf-16be, gbk, gb18030 or windows-1252.",
+            )),
+        }
+    }
+    pub fn marker(data: &[u8]) -> Option<Self> {
+        match data {
+            [0xff, 0xfe, ..] => Some(Self::Utf16Le),
+            [0xfe, 0xff, ..] => Some(Self::Utf16Be),
+            [0xef, 0xbb, 0xbf, ..] => Some(Self::Utf8),
+            _ => None,
+        }
+    }
+
+    pub fn marker_len(data: &[u8]) -> usize {
+        match Self::marker(data) {
+            None => 0,
+            Some(Self::Utf8) => 3,
+            Some(_) => 2,
+        }
+    }
+
+    pub fn detect(head: &[u8], hint: Option<Self>) -> Result<Self> {
+        let marker = Self::marker(head);
+        if marker.is_some() && hint.is_some() && marker != hint {
+            return Err(Fault::data(
+                "Requested encoding conflicts with the byte order mark.",
+            ));
+        }
+        Ok(marker.or(hint).unwrap_or(Self::Utf8))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf-8",
+            Self::Utf16Le => "utf-16le",
+            Self::Utf16Be => "utf-16be",
+            Self::Gbk => "gbk",
+            Self::Gb18030 => "gb18030",
+            Self::Windows1252 => "windows-1252",
+        }
+    }
+
+    pub fn is_wide(self) -> bool {
+        matches!(self, Self::Utf16Le | Self::Utf16Be)
+    }
+    pub fn legacy(self) -> Option<&'static encoding_rs::Encoding> {
+        match self {
+            Self::Gbk => Some(encoding_rs::GBK),
+            Self::Gb18030 => Some(encoding_rs::GB18030),
+            Self::Windows1252 => Some(encoding_rs::WINDOWS_1252),
+            _ => None,
+        }
+    }
+    /// Length in the original encoding. Legacy values were verified for a
+    /// lossless round trip before offsets, snippets or cursors can use this.
+    pub fn source_len(self, text: &str) -> usize {
+        match self {
+            Self::Utf8 => text.len(),
+            Self::Utf16Le | Self::Utf16Be => text.encode_utf16().count() * 2,
+            Self::Windows1252 => text.chars().count(),
+            Self::Gbk | Self::Gb18030 if text.is_ascii() => text.len(),
+            Self::Gbk | Self::Gb18030 => self.legacy().unwrap().encode(text).0.len(),
+        }
+    }
+    /// Drop only an incomplete trailing GB sequence at a non-final read
+    /// boundary. A malformed sequence within the page still fails decoding.
+    pub fn complete_prefix(self, bytes: &[u8]) -> usize {
+        if !matches!(self, Self::Gbk | Self::Gb18030) {
+            return bytes.len();
+        }
+        let mut i = 0;
+        while i < bytes.len() {
+            if (0x81..=0xfe).contains(&bytes[i]) {
+                let width =
+                    if self == Self::Gb18030 && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+                        4
+                    } else {
+                        2
+                    };
+                if i + width > bytes.len() {
+                    return i;
+                }
+                i += width;
+            } else {
+                i += 1;
+            }
+        }
+        i
+    }
+
+    /// Return the number of NEW bytes through LF. A pipe read may split
+    /// a code unit, and the byte 0x0A can occur inside other code units.
+    pub fn line_end(self, pending: &[u8], block: &[u8]) -> Option<usize> {
+        let lf = match self {
+            Self::Utf8 | Self::Gbk | Self::Gb18030 | Self::Windows1252 => {
+                return memchr::memchr(b'\n', block).map(|i| i + 1)
+            }
+            Self::Utf16Le => [10, 0],
+            Self::Utf16Be => [0, 10],
+        };
+        let split = pending.len() % 2;
+        if split == 1 && [*pending.last()?, *block.first()?] == lf {
+            return Some(1);
+        }
+        block[split..]
+            .chunks_exact(2)
+            .position(|pair| pair == lf)
+            .map(|i| split + (i + 1) * 2)
+    }
+
+    /// Only offset zero may have a BOM. Never insert replacement characters.
+    pub fn decode(self, buf: &mut Vec<u8>, offset: u64) -> Result<()> {
+        if self == Self::Utf8 {
+            if offset == 0 && buf.starts_with(b"\xef\xbb\xbf") {
+                buf.drain(..3);
+            }
+            return Ok(());
+        }
+        let invalid = || {
+            Fault::data(format!(
+                "Invalid {} content starting at byte {offset}. Use bytes.",
+                self.name()
+            ))
+        };
+        if let Some(codec) = self.legacy() {
+            if buf.is_ascii() {
+                return Ok(());
+            }
+            let text = codec
+                .decode_without_bom_handling_and_without_replacement(buf)
+                .ok_or_else(invalid)?;
+            // Some noncanonical sequences decode to a character whose preferred
+            // bytes have a different length. Refuse ambiguous source positions.
+            let (raw, _, lossy) = codec.encode(&text);
+            if lossy || raw.as_ref() != buf.as_slice() {
+                return Err(Fault::data(format!("Non-round-tripping {} input at byte {offset}. Use bytes to preserve the source.",self.name())));
+            }
+            *buf = text.into_owned().into_bytes();
+            return Ok(());
+        }
+        if buf.len() % 2 != 0 {
+            return Err(invalid());
+        }
+        let skip = if offset == 0 && Self::marker(buf) == Some(self) {
+            2
+        } else {
+            0
+        };
+        let raw = buf.get(skip..).ok_or_else(invalid)?;
+        let units = raw.chunks_exact(2).map(|bytes| {
+            let pair = [bytes[0], bytes[1]];
+            if self == Self::Utf16Le {
+                u16::from_le_bytes(pair)
+            } else {
+                u16::from_be_bytes(pair)
+            }
+        });
+        let mut text = String::with_capacity(raw.len());
+        for ch in char::decode_utf16(units) {
+            text.push(ch.map_err(|_| invalid())?);
+        }
+        *buf = text.into_bytes();
+        Ok(())
+    }
+}

@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="248" viewBox="0 0 920 248" role="img" aria-labelledby="title desc">
+  <title id="title">io_write · --write-root out</title>
+  <desc id="desc">Creating out/failed.txt succeeds once. Writing it again returns EXISTS. Writing blocked.txt outside out returns ACCESS_DENIED.</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
+      --sheet:#fffffd; --line:#e7cec0; --shadow:#ead9c9; --dim:#82685f;
+      --pink:#ffe2e6; --berry:#963b54; --petal:#ef95a5;
+      --sky:#e0f1ff; --lake:#275784; --pen:#6394c8;
+      --gold:#f7bb54; --sun:#ffe598; --cream:#fff3ce; --sand:#855020;
+      fill:var(--ink); stroke-linejoin:round; stroke-linecap:round;
+      font:19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#282128; --dot:#45383d; --ink:#ffebd9; --edge:#bc9181;
+        --sheet:#342b33; --line:#69504f; --shadow:#19161c; --dim:#d2b9af;
+        --pink:#5c3245; --berry:#ffb7cb; --petal:#eb8fa6;
+        --sky:#263e57; --lake:#b5dfff; --pen:#92c4fa;
+        --gold:#d59044; --sun:#66442b; --cream:#463221; --sand:#ffdfa1;
+      }
+    }
+    .border { stroke:var(--edge); stroke-width:2.1 }
+    .rule { stroke:var(--line); stroke-width:1.4 }
+    .path { fill:none; stroke:var(--edge); stroke-width:2.2 }
+    .name { font:700 22px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .mono { font:20px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .tag { font:700 18px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .title { font-size:20px; font-weight:650 }
+    .row { font-size:20px }
+    .tiny { font-size:16px; font-weight:600 }
+    .index { font:16px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+  </style>
+  <defs>
+    <pattern id="grain" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="var(--dot)"/></pattern>
+    <path id="spark" d="M0-14Q2-2 13 0Q2 2 0 14Q-2 2-13 0Q-2-2 0-14Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.1"/>
+  </defs>
+  <rect x="1" y="1" width="918" height="246" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="1" y="1" width="918" height="246" rx="23" fill="url(#grain)"/>
+  <g transform="translate(94 46) scale(1.13)">
+    <path d="M0 24V8Q0 1 7 1H37L47 10H81Q89 10 89 18V60Q89 68 81 68H8Q0 68 0 60Z" fill="var(--gold)" class="border"/>
+    <path d="M-3 29Q-4 19 6 19H84Q94 19 93 29L89 61Q88 69 81 69H8Q0 69 0 60Z" class="border" fill="var(--sun)"/>
+    <path d="M36 41V34A9 9 0 1 1 54 34V41" fill="none" stroke="var(--edge)" stroke-width="4"/>
+    <rect x="30" y="38" width="30" height="23" rx="5" fill="var(--sheet)" class="border"/>
+<circle cx="45" cy="48" r="3" fill="var(--edge)"/>
+    <path d="M45 48v5" class="path"/>
+  </g>
+  <use href="#spark" transform="translate(47 64) scale(0.66)"/>
+  <use href="#spark" transform="translate(207 50) scale(0.86)"/>
+    <text x="145" y="160" class="name" fill="var(--ink)" text-anchor="middle">io_write</text>
+    <rect x="42" y="172" width="206" height="37" rx="18" fill="var(--cream)" class="rule"/>
+    <text x="145" y="196" class="tag" fill="var(--sand)" text-anchor="middle">--write-root out</text>
+<path d="M264 123H308m-8-8 8 8-8 8" class="path"/>
+  <g transform="translate(330 24) scale(1)">
+    <rect x="3" y="4" width="558" height="55" rx="10" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="558" height="55" rx="10" fill="var(--sheet)" class="border"/>
+    <text x="19" y="34" class="index" fill="var(--dim)">1</text>
+    <text x="50" y="34" class="mono" fill="var(--ink)">out/failed.txt</text>
+    <rect x="323" y="6" width="228" height="43" rx="7" fill="var(--sky)"/>
+  <g transform="translate(348 27.5) scale(1)">
+<path d="M-7 0l5 5 10-11" stroke="var(--lake)" stroke-width="3.5" fill="none"/>
+    </g>
+    <text x="377" y="34" class="tag" fill="var(--lake)">committed</text>
+  </g>
+  <g transform="translate(330 94) scale(1)">
+    <rect x="3" y="4" width="558" height="55" rx="10" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="558" height="55" rx="10" fill="var(--sheet)" class="border"/>
+    <text x="19" y="34" class="index" fill="var(--dim)">2</text>
+    <text x="50" y="34" class="mono" fill="var(--ink)">out/failed.txt</text>
+    <rect x="323" y="6" width="228" height="43" rx="7" fill="var(--pink)"/>
+  <g transform="translate(348 27.5) scale(1)">
+<path d="M-6-6 6 6M-6 6 6-6" stroke="var(--berry)" stroke-width="3.5" fill="none"/>
+    </g>
+    <text x="377" y="34" class="tag" fill="var(--berry)">EXISTS</text>
+  </g>
+  <g transform="translate(330 164) scale(1)">
+    <rect x="3" y="4" width="558" height="55" rx="10" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="558" height="55" rx="10" fill="var(--sheet)" class="border"/>
+    <text x="19" y="34" class="index" fill="var(--dim)">3</text>
+    <text x="50" y="34" class="mono" fill="var(--ink)">blocked.txt</text>
+    <rect x="323" y="6" width="228" height="43" rx="7" fill="var(--pink)"/>
+  <g transform="translate(348 27.5) scale(1)">
+<path d="M-6-6 6 6M-6 6 6-6" stroke="var(--berry)" stroke-width="3.5" fill="none"/>
+    </g>
+    <text x="377" y="34" class="tag" fill="var(--berry)">ACCESS_DENIED</text>
+  </g>
+</svg>

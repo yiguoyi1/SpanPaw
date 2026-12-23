@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="416" viewBox="0 0 920 416" role="img" aria-label="常用工具和 AgentIO 的中位耗时，单位为毫秒">
+  <title>常用工具和 AgentIO 的中位耗时，单位为毫秒</title>
+  <!-- Source: examples/tool-comparison-v0.1.3.jsonl. Bar length = 1 - agentio_median_ms / tool_median_ms. -->
+  <style>
+    svg { font: 19px 'Segoe UI','Microsoft YaHei',sans-serif; fill: #543c36 }
+    .panel { fill: #fffbf4; stroke: #e7cfc0; stroke-width: 2 }
+    .line { stroke: #ebd8cb; stroke-dasharray: 5 5; stroke-width: 1.4 }
+    .head { font-size: 18px; font-weight: 650 }
+    .other { fill: #785249; font-size: 19px }
+    .number { font: 20px 'Cascadia Mono', Consolas, monospace }
+    .aio { font-weight: 700; fill: #285b8e }
+    .track { fill: #efe4dc }
+    .bar { fill: #de8397 }
+    @media (prefers-color-scheme: dark) {
+      svg { fill: #f9ece2 }
+      .panel { fill: #282127; stroke: #5a4848 }
+      .line { stroke: #58474a }
+      .other { fill: #d6bdb3 }
+      .aio { fill: #9ed5ff }
+      .track { fill: #513e46 }
+      .bar { fill: #f29cae }
+    }
+  </style>
+  <rect x="1" y="1" width="918" height="414" rx="16" class="panel"/>
+  <g class="head"><text x="26" y="33">任务</text><text x="205" y="33">对照工具</text><text x="438" y="33" text-anchor="end">对照 (ms)</text><text x="594" y="33" text-anchor="end">AgentIO (ms)</text><text x="635" y="33">耗时降幅</text></g>
+  <g transform="translate(0 50)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">日志开头</text>
+    <text class="other" x="205" y="33">rg</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">12.68</text>
+      <text class="aio" x="594" y="33">10.61</text>
+      <text x="885" y="33">16%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="29.06" height="12" rx="6"/>
+  </g>
+  <g transform="translate(0 102)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">日志末尾</text>
+    <text class="other" x="205" y="33">rg</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">89.87</text>
+      <text class="aio" x="594" y="33">41.37</text>
+      <text x="885" y="33">54%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="96.06" height="12" rx="6"/>
+  </g>
+  <g transform="translate(0 154)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">筛选 CSV</text>
+    <text class="other" x="205" y="33">DuckDB</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">131.88</text>
+      <text class="aio" x="594" y="33">25.88</text>
+      <text x="885" y="33">80%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="143.06" height="12" rx="6"/>
+  </g>
+  <g transform="translate(0 206)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">筛选 CSV</text>
+    <text class="other" x="205" y="33">Python</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">222.78</text>
+      <text class="aio" x="594" y="33">26.18</text>
+      <text x="885" y="33">88%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="157.08" height="12" rx="6"/>
+  </g>
+  <g transform="translate(0 258)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">筛选 JSONL</text>
+    <text class="other" x="205" y="33">DuckDB</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">113.21</text>
+      <text class="aio" x="594" y="33">64.85</text>
+      <text x="885" y="33">43%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="76.03" height="12" rx="6"/>
+  </g>
+  <g transform="translate(0 310)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">筛选 JSONL</text>
+    <text class="other" x="205" y="33">jq</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">1073.32</text>
+      <text class="aio" x="594" y="33">65.27</text>
+      <text x="885" y="33">94%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="167.18" height="12" rx="6"/>
+  </g>
+  <g transform="translate(0 362)">
+    <path d="M23 0H897" class="line"/>
+    <text x="26" y="33">读 JSON 字段</text>
+    <text class="other" x="205" y="33">jq</text>
+    <g class="number" text-anchor="end">
+      <text x="438" y="33">13.17</text>
+      <text class="aio" x="594" y="33">10.54</text>
+      <text x="885" y="33">20%</text>
+    </g>
+    <rect class="track" x="635" y="20" width="178" height="12" rx="6"/>
+    <rect class="bar" x="635" y="20" width="35.56" height="12" rx="6"/>
+  </g>
+</svg>

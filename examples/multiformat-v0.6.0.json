@@ -1,0 +1,109 @@
+{
+  "versions": {
+    "spanpaw": "spanpaw 0.6.0",
+    "encoding": "o200k_base",
+    "tiktoken": "0.14.0",
+    "jq": "jq-1.8.2"
+  },
+  "verified": {
+    "positions": {
+      "paragraph": [
+        14
+      ],
+      "page": [
+        1,
+        2
+      ],
+      "slide": [
+        2,
+        3
+      ],
+      "row": [
+        22,
+        23,
+        24,
+        25
+      ],
+      "line": [
+        21,
+        22,
+        23,
+        24
+      ]
+    },
+    "ranking": {
+      "api": 3,
+      "worker": 2,
+      "web": 1
+    },
+    "failure": {
+      "at": {
+        "row": 22
+      },
+      "value": {
+        "request": 20,
+        "source_line": 21,
+        "status": 503
+      }
+    },
+    "embedded_cells": {
+      "A": 20,
+      "B": "web",
+      "C": 503,
+      "D": 21
+    },
+    "slide": 3,
+    "pdf_page": 2
+  },
+  "preview": {
+    "source": [
+      2172,
+      724
+    ],
+    "source_bytes": 1987922,
+    "dimensions": [
+      480,
+      160
+    ],
+    "png_bytes": 116455
+  },
+  "method": "UTF-8 stdout including LF. SpanPaw includes state and version. Version strings vary per file. Image sizes are binary bytes, not vision tokens.",
+  "cost": {
+    "jsonl_source": {
+      "bytes": 1286,
+      "tokens": 360
+    },
+    "jq_ranking": {
+      "bytes": 83,
+      "tokens": 26
+    },
+    "jsonl_ranking": {
+      "bytes": 219,
+      "tokens": 80
+    },
+    "gzip_ranking": {
+      "bytes": 244,
+      "tokens": 84
+    },
+    "five_file_locations": {
+      "bytes": 1112,
+      "tokens": 381
+    },
+    "excel_failure": {
+      "bytes": 256,
+      "tokens": 83
+    },
+    "zip_cells": {
+      "bytes": 277,
+      "tokens": 93
+    },
+    "slide_3": {
+      "bytes": 375,
+      "tokens": 128
+    },
+    "page_2": {
+      "bytes": 604,
+      "tokens": 212
+    }
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "input": {
+    "path": "examples/tool-comparison-v0.1.3.jsonl",
+    "sha256": "8dcbecbcddff1bfbb056e80bdad601122c5af12503824058d712ccf010fe14e1",
+    "bytes": 11066,
+    "tokens": 5889
+  },
+  "case": "rg_last_buffered",
+  "outputs": {
+    "agentio": {
+      "bytes": 291,
+      "tokens": 106,
+      "stdout": "{\"items\":[{\"at\":{\"end\":4083,\"row\":6,\"start\":3394},\"value\":{\"agentio_median_ms\":41.3695,\"case\":\"rg_last_buffered\",\"tool_median_ms\":89.8722}}],\"next\":null,\"op\":\"query\",\"resource\":\"examples/tool-comparison-v0.1.3.jsonl\",\"state\":\"done\",\"v\":1,\"version\":\"D5ZakfnfM7BvWlHPiW5RtQ\",\"view\":\"records\"}\n"
+    },
+    "rg": {
+      "bytes": 696,
+      "tokens": 378,
+      "stdout": "6:3394:{\"case\":\"rg_last_buffered\",\"tool\":\"rg --no-mmap\",\"input_bytes\":209715200,\"runs\":30,\"tool_ms\":[90.3665,63.0827,84.6909,91.3664,87.8902,96.3557,89.7659,88.2744,88.7695,89.9784,89.593,92.2487,97.6985,88.4738,98.6197,98.1459,94.6523,90.9651,85.276,88.3619,86.3298,88.7849,92.8482,87.5106,86.6356,90.2041,100.4381,91.5686,97.6639,77.5911],\"tool_median_ms\":89.8722,\"tool_p95_ms\":98.6197,\"agentio_ms\":[40.9647,41.3629,39.7592,42.2848,41.1703,41.3761,44.7657,39.9722,41.1653,39.5532,42.1571,44.4326,40.6483,39.3079,47.655,40.6567,38.6499,40.1213,45.6854,41.0708,41.4209,41.4569,41.5249,40.3357,42.2875,41.7741,42.2269,43.0596,45.8104,40.8172],\"agentio_median_ms\":41.3695,\"agentio_p95_ms\":45.8104}\n"
+    },
+    "jq": {
+      "bytes": 89,
+      "tokens": 33,
+      "stdout": "{\"row\":6,\"case\":\"rg_last_buffered\",\"tool_median_ms\":89.8722,\"agentio_median_ms\":41.3695}\n"
+    }
+  },
+  "pages": [
+    {
+      "bytes": 471,
+      "tokens": 173,
+      "rows": [
+        1,
+        2
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 476,
+      "tokens": 177,
+      "rows": [
+        3,
+        4
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 474,
+      "tokens": 174,
+      "rows": [
+        5,
+        6
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 481,
+      "tokens": 178,
+      "rows": [
+        7,
+        8
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 483,
+      "tokens": 174,
+      "rows": [
+        9,
+        10
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 475,
+      "tokens": 171,
+      "rows": [
+        11,
+        12
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 479,
+      "tokens": 179,
+      "rows": [
+        13,
+        14
+      ],
+      "state": "more"
+    },
+    {
+      "bytes": 412,
+      "tokens": 151,
+      "rows": [
+        15,
+        16
+      ],
+      "state": "done"
+    }
+  ],
+  "scan": {
+    "first_2048_bytes": "partial",
+    "absent_full_scan": "done"
+  },
+  "copy": {
+    "end": 4083,
+    "row": 6,
+    "start": 3394,
+    "bytes": 689,
+    "identical": true,
+    "timings": 60,
+    "existing_destination": "EXISTS"
+  },
+  "after_insert": {
+    "cursor": "STALE_CURSOR",
+    "copy": "VERSION_CONFLICT",
+    "created": false,
+    "fresh_row": 7,
+    "jq_by_old_row": "rg_last",
+    "jq_by_case_row": 7
+  },
+  "tokenizer": {
+    "encoding": "o200k_base",
+    "tiktoken": "0.14.0"
+  }
+}

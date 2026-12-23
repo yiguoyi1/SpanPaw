@@ -1,0 +1,7 @@
+{
+  "targets": [
+    {"name": "desktop", "features": ["cli", "mcp"]},
+    {"name": "server", "features": ["mcp"]}
+  ],
+  "paths": {"reports/daily": "artifacts"}
+}

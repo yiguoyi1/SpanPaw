@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="284" viewBox="0 0 920 284" role="img" aria-labelledby="title desc">
+  <title id="title">metrics.csv · region = ap · p95_ms ≥ 200</title>
+  <desc id="desc">Only row 3 satisfies both conditions. Its name contains a comma. The projected fields are index, compact and 380.</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
+      --sheet:#fffffd; --line:#e7cec0; --shadow:#ead9c9; --dim:#82685f;
+      --pink:#ffe2e6; --berry:#963b54; --petal:#ef95a5;
+      --sky:#e0f1ff; --lake:#275784; --pen:#6394c8;
+      --gold:#f7bb54; --sun:#ffe598; --cream:#fff3ce; --sand:#855020;
+      fill:var(--ink); stroke-linejoin:round; stroke-linecap:round;
+      font:19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#282128; --dot:#45383d; --ink:#ffebd9; --edge:#bc9181;
+        --sheet:#342b33; --line:#69504f; --shadow:#19161c; --dim:#d2b9af;
+        --pink:#5c3245; --berry:#ffb7cb; --petal:#eb8fa6;
+        --sky:#263e57; --lake:#b5dfff; --pen:#92c4fa;
+        --gold:#d59044; --sun:#66442b; --cream:#463221; --sand:#ffdfa1;
+      }
+    }
+    .border { stroke:var(--edge); stroke-width:2.1 }
+    .rule { stroke:var(--line); stroke-width:1.4 }
+    .path { fill:none; stroke:var(--edge); stroke-width:2.2 }
+    .name { font:700 22px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .mono { font:20px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .tag { font:700 18px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .title { font-size:20px; font-weight:650 }
+    .row { font-size:20px }
+    .tiny { font-size:16px; font-weight:600 }
+    .index { font:16px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+  </style>
+  <defs>
+    <pattern id="grain" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="var(--dot)"/></pattern>
+    <path id="spark" d="M0-14Q2-2 13 0Q2 2 0 14Q-2 2-13 0Q-2-2 0-14Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.1"/>
+  </defs>
+  <rect x="1" y="1" width="918" height="282" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="1" y="1" width="918" height="282" rx="23" fill="url(#grain)"/>
+  <g transform="translate(28 21)">
+    <rect x="3" y="4" width="466" height="238" rx="14" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="466" height="238" rx="14" fill="var(--sheet)" class="border"/>
+    <rect x="12" y="10" width="158" height="33" rx="8" fill="var(--cream)"/>
+    <text x="23" y="34" class="name" fill="var(--sand)">metrics.csv</text>
+    <text x="57" y="69" class="tag" fill="var(--ink)">name</text>
+    <text x="306" y="69" class="tag" fill="var(--lake)" text-anchor="middle">p95_ms</text>
+    <text x="403" y="69" class="tag" fill="var(--berry)" text-anchor="middle">region</text>
+    <text x="18" y="101" class="index" fill="var(--dim)">1</text>
+    <text x="57" y="101" class="mono" fill="var(--ink)">search</text>
+    <text x="306" y="101" class="index" fill="var(--dim)" text-anchor="middle">120</text>
+    <text x="403" y="101" class="index" fill="var(--dim)" text-anchor="middle">eu</text>
+    <text x="18" y="139" class="index" fill="var(--dim)">2</text>
+    <text x="57" y="139" class="mono" fill="var(--ink)">ingest</text>
+    <rect x="282" y="119" width="48" height="26" rx="7" fill="var(--sky)"/>
+    <text x="306" y="139" class="tag" fill="var(--lake)" text-anchor="middle">250</text>
+    <text x="403" y="139" class="index" fill="var(--dim)" text-anchor="middle">eu</text>
+    <rect x="8" y="155" width="450" height="30" rx="7" fill="var(--cream)"/>
+    <text x="18" y="177" class="index" fill="var(--sand)">3</text>
+    <text x="57" y="177" class="tag" fill="var(--sand)">index, compact</text>
+    <rect x="282" y="157" width="48" height="26" rx="7" fill="var(--sky)"/>
+    <text x="306" y="177" class="tag" fill="var(--lake)" text-anchor="middle">380</text>
+    <rect x="379" y="157" width="48" height="26" rx="7" fill="var(--pink)"/>
+    <text x="403" y="177" class="tag" fill="var(--berry)" text-anchor="middle">ap</text>
+    <text x="18" y="215" class="index" fill="var(--dim)">4</text>
+    <text x="57" y="215" class="mono" fill="var(--ink)">preview</text>
+    <text x="306" y="215" class="index" fill="var(--dim)" text-anchor="middle">92</text>
+    <rect x="379" y="195" width="48" height="26" rx="7" fill="var(--pink)"/>
+    <text x="403" y="215" class="tag" fill="var(--berry)" text-anchor="middle">ap</text>
+  </g>
+    <rect x="576" y="36" width="153" height="37" rx="17" fill="var(--sky)" class="rule"/>
+    <rect x="746" y="36" width="145" height="37" rx="17" fill="var(--pink)" class="rule"/>
+    <text x="652" y="61" class="tag" fill="var(--lake)" text-anchor="middle">p95_ms ≥ 200</text>
+    <text x="819" y="61" class="tag" fill="var(--berry)" text-anchor="middle">region = ap</text>
+    <path d="M642 82v9h187v-9M735 91v17m-6-6 6 6 6-6" fill="none" stroke="var(--edge)" stroke-width="2.2"/>
+    <path d="M507 197H557m-9-9 9 9-9 9" fill="none" stroke="var(--edge)" stroke-width="2.2"/>
+  <use href="#spark" transform="translate(532 82) scale(0.85)"/>
+  <g transform="translate(573 119)">
+    <rect x="3" y="4" width="322" height="129" rx="12" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="322" height="129" rx="12" fill="var(--sheet)" class="border"/>
+    <rect x="10" y="9" width="70" height="30" rx="6" fill="var(--cream)"/>
+    <text x="45" y="30" class="tag" fill="var(--sand)" text-anchor="middle">row 3</text>
+    <text x="304" y="30" class="tag" fill="var(--dim)" text-anchor="end">[47, 71)</text>
+    <text x="21" y="76" class="index" fill="var(--dim)">name</text>
+    <text x="302" y="76" class="name" fill="var(--ink)" text-anchor="end">index, compact</text>
+    <text x="21" y="109" class="index" fill="var(--dim)">p95_ms</text>
+    <text x="302" y="109" class="name" fill="var(--lake)" text-anchor="end">380</text>
+  </g>
+</svg>

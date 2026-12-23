@@ -1,0 +1,12 @@
+{"case":"rg_first","runs":30,"before_ms":8.2114,"before_p95_ms":9.4431,"before_peak_mib":6.398,"after_ms":6.9107,"after_p95_ms":7.9939,"after_peak_mib":4.824,"speedup":1.19}
+{"case":"rg_first_buffered","runs":30,"before_ms":8.4212,"before_p95_ms":9.6735,"before_peak_mib":6.34,"after_ms":7.0108,"after_p95_ms":7.9566,"after_peak_mib":4.824,"speedup":1.2}
+{"case":"rg_early","runs":30,"before_ms":8.4288,"before_p95_ms":10.3062,"before_peak_mib":6.418,"after_ms":7.0939,"after_p95_ms":8.2161,"after_peak_mib":4.824,"speedup":1.19}
+{"case":"rg_early_buffered","runs":30,"before_ms":8.2658,"before_p95_ms":9.6138,"before_peak_mib":6.332,"after_ms":6.936,"after_p95_ms":8.1029,"after_peak_mib":4.809,"speedup":1.19}
+{"case":"rg_last","runs":30,"before_ms":105.3018,"before_p95_ms":115.8893,"before_peak_mib":205.871,"after_ms":24.6456,"after_p95_ms":26.202,"after_peak_mib":6.078,"speedup":4.27}
+{"case":"rg_last_buffered","runs":30,"before_ms":50.3978,"before_p95_ms":56.5915,"before_peak_mib":6.348,"after_ms":25.1456,"after_p95_ms":36.4858,"after_peak_mib":6.074,"speedup":2}
+{"case":"rg_missing","runs":30,"before_ms":92.1094,"before_p95_ms":101.7166,"before_peak_mib":205.84,"after_ms":24.166,"after_p95_ms":27.4608,"after_peak_mib":6.074,"speedup":3.81}
+{"case":"rg_missing_buffered","runs":30,"before_ms":49.3778,"before_p95_ms":53.4538,"before_peak_mib":6.336,"after_ms":23.9931,"after_p95_ms":25.3658,"after_peak_mib":6.086,"speedup":2.06}
+{"case":"rg_variable","runs":30,"before_ms":113.6701,"before_p95_ms":120.0036,"before_peak_mib":205.902,"after_ms":28.6014,"after_p95_ms":30.3715,"after_peak_mib":6.09,"speedup":3.97}
+{"case":"rg_variable_buffered","runs":30,"before_ms":52.6026,"before_p95_ms":55.8102,"before_peak_mib":6.359,"after_ms":28.9443,"after_p95_ms":30.7615,"after_peak_mib":6.086,"speedup":1.82}
+{"case":"python_csv","runs":30,"before_ms":148.5505,"before_p95_ms":156.1903,"before_peak_mib":16.887,"after_ms":15.6701,"after_p95_ms":17.7287,"after_peak_mib":4.906,"speedup":9.48}
+{"case":"python_jsonl","runs":30,"before_ms":320.3356,"before_p95_ms":332.9285,"before_peak_mib":17.059,"after_ms":38.9648,"after_p95_ms":45.2057,"after_peak_mib":4.938,"speedup":8.22}

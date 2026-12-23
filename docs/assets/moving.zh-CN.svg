@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="235" viewBox="0 0 920 235" role="img" aria-labelledby="title desc">
+<title id="title">同样的字节数，不同的请求</title><desc id="desc">53 bytes. 20 → 99 → 20. VERSION_CONFLICT.</desc>
+<style>
+svg{--paper:#fff9ef;--ink:#50352d;--note:#735348;--line:#e6ccae;--card:#fffefa;
+    --rose:#ffe3eb;--berry:#8f3353;--pink:#e57596;--sky:#e0efff;--blue:#23547f;
+    --denim:#659ed2;--honey:#ffedba;--amber:#80500e;--rail:#f1e8df;
+    font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif}
+path{stroke-linejoin:round;stroke-linecap:round}
+@media(prefers-color-scheme:dark){
+svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
+    --rose:#5a3045;--berry:#ffd1df;--pink:#ffa0bc;--sky:#223f5e;--blue:#d2eaff;
+    --denim:#97c7fd;--honey:#543818;--amber:#ffdd91;--rail:#53404b}}
+</style>
+<rect x="1" y="1" width="918" height="233" rx="22" fill="var(--paper)" stroke="var(--line)" stroke-width="1.5"/>
+<rect x="16" y="15" width="277" height="153" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="155" y="49" font-size="19" fill="var(--ink)" font-weight="650" text-anchor="middle">查到目标</text>
+<rect x="31" y="65" width="247" height="47" rx="12" fill="var(--sky)"/>
+<text x="155" y="96" font-size="22" fill="var(--blue)" font-weight="720" text-anchor="middle">请求 20   ·   53 B</text>
+<text x="155" y="145" font-size="18" fill="var(--note)" font-weight="500" text-anchor="middle">第 21 行   [1074, 1127)</text>
+<path d="M300 90h14m-6-6 6 6-6 6" fill="none" stroke="var(--note)" stroke-width="2.5"/>
+<rect x="321" y="15" width="277" height="153" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="460" y="49" font-size="19" fill="var(--ink)" font-weight="650" text-anchor="middle">插行后沿用旧位置</text>
+<rect x="336" y="65" width="247" height="47" rx="12" fill="var(--rose)"/>
+<text x="460" y="96" font-size="22" fill="var(--berry)" font-weight="720" text-anchor="middle">请求 99   ·   53 B</text>
+<text x="460" y="145" font-size="18" fill="var(--note)" font-weight="500" text-anchor="middle">第 21 行   [1074, 1127)</text>
+<path d="M605 90h14m-6-6 6 6-6 6" fill="none" stroke="var(--note)" stroke-width="2.5"/>
+<rect x="626" y="15" width="277" height="153" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="765" y="49" font-size="19" fill="var(--ink)" font-weight="650" text-anchor="middle">按编号重新定位</text>
+<rect x="641" y="65" width="247" height="47" rx="12" fill="var(--sky)"/>
+<text x="765" y="96" font-size="22" fill="var(--blue)" font-weight="720" text-anchor="middle">请求 20   ·   53 B</text>
+<text x="765" y="145" font-size="18" fill="var(--note)" font-weight="500" text-anchor="middle">第 22 行   [1127, 1180)</text>
+<text x="460" y="212" font-size="21" fill="var(--berry)" font-weight="660" text-anchor="middle">版本不符，停止写入  ·  VERSION_CONFLICT</text>
+</svg>

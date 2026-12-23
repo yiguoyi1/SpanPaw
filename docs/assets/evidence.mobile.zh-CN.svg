@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="407" viewBox="0 0 420 407" role="img" aria-labelledby="title desc">
+<title id="title">搜索 web · 5 个文件 · 13 处命中</title>
+<desc id="desc">请求 20  ·  HTTP 503. Excel 第 22 行  →  日志第 21 行</desc>
+<style>text{font-family:'Segoe UI','Microsoft YaHei','PingFang SC',sans-serif}</style>
+<rect x="1" y="1" width="418" height="405" rx="22" fill="#fff9ef" stroke="#e2cbb3" stroke-width="1.5"/>
+<rect x="18" y="14" width="120" height="36" rx="18" fill="white" stroke="#e2cbb3" stroke-width="1.5"/>
+<circle cx="40" cy="30" r="7" fill="none" stroke="#50352d" stroke-width="3"/>
+<path d="M45 35l6 6" stroke="#50352d" stroke-width="3" stroke-linecap="round"/>
+<text x="89" y="38" font-size="21" text-anchor="middle" font-weight="750" fill="#225787">web</text>
+<text x="397" y="38" font-size="18" text-anchor="end" font-weight="650" fill="#50352d">5 个文件  ·  13 处命中</text>
+<rect x="17" y="62" width="386" height="44" rx="12" fill="white" stroke="#e2cbb3" stroke-width="1.5"/>
+<rect x="24" y="68" width="85" height="32" rx="9" fill="#deefff" stroke="none" stroke-width="1.5"/>
+<text x="67" y="90" font-size="17" text-anchor="middle" font-weight="750" fill="#225787">DOCX</text>
+<text x="124" y="90" font-size="16" text-anchor="start" font-weight="500" fill="#735548">段落</text>
+<text x="308" y="91" font-size="22" text-anchor="end" font-weight="750" fill="#225787">14</text>
+<circle cx="338" cy="84" r="4.5" fill="#77acd9"/>
+<rect x="17" y="112" width="386" height="44" rx="12" fill="white" stroke="#e2cbb3" stroke-width="1.5"/>
+<rect x="24" y="118" width="85" height="32" rx="9" fill="#ffdee4" stroke="none" stroke-width="1.5"/>
+<text x="67" y="140" font-size="17" text-anchor="middle" font-weight="750" fill="#983750">PDF</text>
+<text x="124" y="140" font-size="16" text-anchor="start" font-weight="500" fill="#735548">页码</text>
+<text x="308" y="141" font-size="22" text-anchor="end" font-weight="750" fill="#983750">1–2</text>
+<circle cx="338" cy="134" r="4.5" fill="#e97997"/>
+<circle cx="352" cy="134" r="4.5" fill="#e97997"/>
+<rect x="17" y="162" width="386" height="44" rx="12" fill="white" stroke="#e2cbb3" stroke-width="1.5"/>
+<rect x="24" y="168" width="85" height="32" rx="9" fill="#ffefbd" stroke="none" stroke-width="1.5"/>
+<text x="67" y="190" font-size="17" text-anchor="middle" font-weight="750" fill="#814808">PPTX</text>
+<text x="124" y="190" font-size="16" text-anchor="start" font-weight="500" fill="#735548">幻灯片</text>
+<text x="308" y="191" font-size="22" text-anchor="end" font-weight="750" fill="#814808">2–3</text>
+<circle cx="338" cy="184" r="4.5" fill="#f2bd52"/>
+<circle cx="352" cy="184" r="4.5" fill="#f2bd52"/>
+<rect x="17" y="212" width="386" height="44" rx="12" fill="white" stroke="#e2cbb3" stroke-width="1.5"/>
+<rect x="24" y="218" width="85" height="32" rx="9" fill="#ffdee4" stroke="none" stroke-width="1.5"/>
+<text x="67" y="240" font-size="17" text-anchor="middle" font-weight="750" fill="#983750">XLSX</text>
+<text x="124" y="240" font-size="16" text-anchor="start" font-weight="500" fill="#735548">表格行</text>
+<text x="308" y="241" font-size="22" text-anchor="end" font-weight="750" fill="#983750">22–25</text>
+<circle cx="338" cy="234" r="4.5" fill="#e97997"/>
+<circle cx="352" cy="234" r="4.5" fill="#e97997"/>
+<circle cx="366" cy="234" r="4.5" fill="#e97997"/>
+<circle cx="380" cy="234" r="4.5" fill="#e97997"/>
+<rect x="17" y="262" width="386" height="44" rx="12" fill="white" stroke="#e2cbb3" stroke-width="1.5"/>
+<rect x="24" y="268" width="85" height="32" rx="9" fill="#deefff" stroke="none" stroke-width="1.5"/>
+<text x="67" y="290" font-size="17" text-anchor="middle" font-weight="750" fill="#225787">JSONL</text>
+<text x="124" y="290" font-size="16" text-anchor="start" font-weight="500" fill="#735548">日志行</text>
+<text x="308" y="291" font-size="22" text-anchor="end" font-weight="750" fill="#225787">21–24</text>
+<circle cx="338" cy="284" r="4.5" fill="#77acd9"/>
+<circle cx="352" cy="284" r="4.5" fill="#77acd9"/>
+<circle cx="366" cy="284" r="4.5" fill="#77acd9"/>
+<circle cx="380" cy="284" r="4.5" fill="#77acd9"/>
+<rect x="17" y="319" width="386" height="73" rx="14" fill="#ffefbd" stroke="none" stroke-width="1.5"/>
+<text x="210" y="347" font-size="20" text-anchor="middle" font-weight="750" fill="#983750">请求 20  ·  HTTP 503</text>
+<text x="210" y="376" font-size="18" text-anchor="middle" font-weight="650" fill="#50352d">Excel 第 22 行  →  日志第 21 行</text>
+</svg>

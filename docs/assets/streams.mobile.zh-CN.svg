@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="376" height="415" viewBox="0 0 376 415" role="img" aria-labelledby="title desc">
+  <title id="title">管道的两种用法</title>
+  <desc id="desc">标准输入保持打开时，首条失败即可返回。另一次传输中，标准输出给下游 66 字节原文，标准错误单独给出 JSON 回执。</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
+      --sheet:#fffffd; --line:#e7cec0; --shadow:#ead9c9; --dim:#82685f;
+      --pink:#ffe2e6; --berry:#963b54; --petal:#ef95a5;
+      --sky:#e0f1ff; --lake:#275784; --pen:#6394c8;
+      --gold:#f7bb54; --sun:#ffe598; --cream:#fff3ce; --sand:#855020;
+      fill:var(--ink); stroke-linejoin:round; stroke-linecap:round;
+      font:19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#282128; --dot:#45383d; --ink:#ffebd9; --edge:#bc9181;
+        --sheet:#342b33; --line:#69504f; --shadow:#19161c; --dim:#d2b9af;
+        --pink:#5c3245; --berry:#ffb7cb; --petal:#eb8fa6;
+        --sky:#263e57; --lake:#b5dfff; --pen:#92c4fa;
+        --gold:#d59044; --sun:#66442b; --cream:#463221; --sand:#ffdfa1;
+      }
+    }
+    .border { stroke:var(--edge); stroke-width:2.1 }
+    .rule { stroke:var(--line); stroke-width:1.4 }
+    .path { fill:none; stroke:var(--edge); stroke-width:2.2 }
+    .name { font:700 22px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .mono { font:20px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .tag { font:700 18px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .title { font-size:20px; font-weight:650 }
+    .row { font-size:20px }
+    .tiny { font-size:16px; font-weight:600 }
+    .index { font:16px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+  </style>
+  <defs>
+    <pattern id="grain" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="var(--dot)"/></pattern>
+    <path id="spark" d="M0-14Q2-2 13 0Q2 2 0 14Q-2 2-13 0Q-2-2 0-14Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.1"/>
+  </defs>
+  <rect x="1" y="1" width="374" height="413" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="1" y="1" width="374" height="413" rx="23" fill="url(#grain)"/>
+  <g transform="translate(12 13)">
+    <rect x="3" y="4" width="351" height="175" rx="14" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="351" height="175" rx="14" fill="var(--sheet)" class="border"/>
+    <rect x="11" y="12" width="196" height="30" rx="8" fill="var(--cream)"/>
+    <text x="24" y="33" class="tag" fill="var(--sand)">query - --first</text>
+    <text x="20" y="68" font-size="16" font-weight="600" text-anchor="start" fill="var(--dim)">输入仍打开</text>
+    <rect x="14" y="77" width="124" height="29" rx="8" fill="var(--sky)"/>
+    <text x="27" y="98" class="tag" fill="var(--lake)">001  true</text>
+    <rect x="14" y="112" width="124" height="29" rx="8" fill="var(--pink)"/>
+    <text x="27" y="133" class="tag" fill="var(--berry)">002 false</text>
+    <text x="76" y="161" class="name" fill="var(--dim)" text-anchor="middle">···</text>
+    <path d="M148 126H181m-6-6 6 6-6 6" fill="none" stroke="var(--edge)" stroke-width="2.2"/>
+    <text x="198" y="92" font-size="16" font-weight="650" text-anchor="start" fill="var(--berry)">首条命中</text>
+    <rect x="189" y="104" width="151" height="42" rx="9" fill="var(--pink)"/>
+    <text x="264" y="131" class="tag" fill="var(--berry)" text-anchor="middle">{"id":"002"}</text>
+  </g>
+  <g transform="translate(12 203)">
+    <rect x="3" y="4" width="351" height="195" rx="14" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="351" height="195" rx="14" fill="var(--sheet)" class="border"/>
+    <rect x="11" y="12" width="217" height="31" rx="8" fill="var(--cream)"/>
+    <text x="24" y="34" class="tag" fill="var(--sand)">write - --receipt</text>
+    <text x="20" y="104" class="tag" fill="var(--ink)">build.log</text>
+    <text x="20" y="129" class="tag" fill="var(--dim)">line 4</text>
+    <path d="M114 111H136V79H163m-5-5 5 5-5 5M136 111V150H163m-5-5 5 5-5 5" fill="none" stroke="var(--edge)" stroke-width="2.2"/>
+    <rect x="171" y="52" width="168" height="60" rx="9" fill="var(--sky)"/>
+    <rect x="171" y="120" width="168" height="60" rx="9" fill="var(--cream)"/>
+    <text x="186" y="77" class="tag" fill="var(--lake)">stdout</text>
+    <text x="186" y="99" font-size="17" font-weight="600" text-anchor="start" fill="var(--ink)">66 字节原文</text>
+    <text x="186" y="145" class="tag" fill="var(--sand)">stderr</text>
+    <text x="186" y="167" font-size="17" font-weight="600" text-anchor="start" fill="var(--ink)">JSON 回执</text>
+  </g>
+</svg>

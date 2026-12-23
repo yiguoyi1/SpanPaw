@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="376" height="478" viewBox="0 0 376 478" role="img" aria-labelledby="title desc">
+  <title id="title">Three open tasks for the photo show</title>
+  <desc id="desc">Filter the five tasks in gallery.jsonl for done = false. Page one shows Print photos and Write labels. Follow next to get Send invites on page two.</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
+      --sheet:#fffffd; --line:#e7cec0; --shadow:#ead9c9; --dim:#82685f;
+      --pink:#ffe2e6; --berry:#963b54; --petal:#ef95a5;
+      --sky:#e0f1ff; --lake:#275784; --pen:#6394c8;
+      --gold:#f7bb54; --sun:#ffe598; --cream:#fff3ce; --sand:#855020;
+      fill:var(--ink); stroke-linejoin:round; stroke-linecap:round;
+      font:19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#282128; --dot:#45383d; --ink:#ffebd9; --edge:#bc9181;
+        --sheet:#342b33; --line:#69504f; --shadow:#19161c; --dim:#d2b9af;
+        --pink:#5c3245; --berry:#ffb7cb; --petal:#eb8fa6;
+        --sky:#263e57; --lake:#b5dfff; --pen:#92c4fa;
+        --gold:#d59044; --sun:#66442b; --cream:#463221; --sand:#ffdfa1;
+      }
+    }
+    .border { stroke:var(--edge); stroke-width:2.1 }
+    .rule { stroke:var(--line); stroke-width:1.4 }
+    .path { fill:none; stroke:var(--edge); stroke-width:2.2 }
+    .name { font:700 22px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .mono { font:20px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .tag { font:700 18px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .title { font-size:20px; font-weight:650 }
+    .row { font-size:20px }
+    .tiny { font-size:16px; font-weight:600 }
+    .index { font:16px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+  </style>
+  <defs>
+    <pattern id="grain" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="var(--dot)"/></pattern>
+    <path id="spark" d="M0-14Q2-2 13 0Q2 2 0 14Q-2 2-13 0Q-2-2 0-14Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.1"/>
+  </defs>
+  <rect x="1" y="1" width="374" height="476" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="1" y="1" width="374" height="476" rx="23" fill="url(#grain)"/>
+  <g transform="translate(29 18)">
+    <rect x="4" y="5" width="318" height="242" rx="15" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="318" height="242" rx="15" fill="var(--sheet)" class="border"/>
+    <rect x="17" y="14" width="199" height="35" rx="8" fill="var(--cream)"/>
+    <text x="32" y="39" class="name" fill="var(--sand)">gallery.jsonl</text>
+    <g transform="translate(237 -1) rotate(10 30 30)">
+    <rect x="3" y="3" width="65" height="65" rx="4" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="65" height="65" rx="4" fill="var(--sheet)" class="border"/>
+    <rect x="6" y="6" width="53" height="44" rx="1" fill="var(--sky)"/>
+      <circle cx="44" cy="19" r="8" fill="var(--gold)"/>
+      <path d="M6 43 L21 20 L40 50 H6Z" fill="var(--pen)"/>
+      <path d="M23 50 L42 29 L59 46 V50Z" fill="var(--petal)"/>
+    <rect x="19" y="-5" width="27" height="12" rx="2" fill="var(--sun)"/>
+    </g>
+    <text x="20" y="85" class="index" fill="var(--dim)">1</text>
+    <rect x="50" y="69" width="19" height="19" rx="5" fill="var(--sun)" class="border"/>
+    <path d="M54 78l5 5 9-13" class="path"/>
+    <text x="85" y="85" class="row" fill="var(--dim)">Book venue</text>
+    <path d="M82 78h109" class="path" opacity=".75"/>
+    <path d="M18 95H299" class="rule" stroke-dasharray="3 6"/>
+    <text x="20" y="119" class="index" fill="var(--dim)">2</text>
+    <rect x="50" y="103" width="19" height="19" rx="5" fill="var(--sheet)" class="border"/>
+    <text x="85" y="119" class="title" fill="var(--ink)">Print photos</text>
+    <path d="M18 129H299" class="rule" stroke-dasharray="3 6"/>
+    <text x="20" y="153" class="index" fill="var(--dim)">3</text>
+    <rect x="50" y="137" width="19" height="19" rx="5" fill="var(--sun)" class="border"/>
+    <path d="M54 146l5 5 9-13" class="path"/>
+    <text x="85" y="153" class="row" fill="var(--dim)">Pick frames</text>
+    <path d="M82 146h112" class="path" opacity=".75"/>
+    <path d="M18 163H299" class="rule" stroke-dasharray="3 6"/>
+    <text x="20" y="187" class="index" fill="var(--dim)">4</text>
+    <rect x="50" y="171" width="19" height="19" rx="5" fill="var(--sheet)" class="border"/>
+    <text x="85" y="187" class="title" fill="var(--ink)">Write labels</text>
+    <path d="M18 197H299" class="rule" stroke-dasharray="3 6"/>
+    <text x="20" y="221" class="index" fill="var(--dim)">5</text>
+    <rect x="50" y="205" width="19" height="19" rx="5" fill="var(--sheet)" class="border"/>
+    <text x="85" y="221" class="title" fill="var(--ink)">Send invites</text>
+  </g>
+  <use href="#spark" transform="translate(72 297) scale(0.67)"/>
+  <use href="#spark" transform="translate(300 291) scale(0.88)"/>
+    <rect x="107" y="274" width="162" height="33" rx="16" fill="var(--cream)" class="rule"/>
+    <text x="188" y="296" class="tag" fill="var(--sand)" text-anchor="middle">done = false</text>
+    <path d="M188 308v16m-6-6 6 6 6-6" class="path"/>
+  <g transform="translate(14 336)">
+    <rect x="4" y="5" width="158" height="122" rx="15" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="158" height="122" rx="15" fill="var(--sheet)" class="border"/>
+    <rect x="7" y="7" width="144" height="31" rx="10" fill="var(--pink)"/>
+    <text x="79" y="29" class="tag" fill="var(--berry)" text-anchor="middle">more</text>
+    <rect x="9" y="49" width="23" height="26" rx="7" fill="var(--pink)"/>
+    <text x="20.5" y="69" class="tag" fill="var(--berry)" text-anchor="middle">2</text>
+    <text x="39" y="69" class="row" fill="var(--berry)">Print photos</text>
+    <rect x="9" y="83" width="23" height="26" rx="7" fill="var(--pink)"/>
+    <text x="20.5" y="103" class="tag" fill="var(--berry)" text-anchor="middle">4</text>
+    <text x="39" y="103" class="row" fill="var(--berry)">Write labels</text>
+  </g>
+  <g transform="translate(203 336)">
+    <rect x="4" y="5" width="158" height="122" rx="15" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="158" height="122" rx="15" fill="var(--sheet)" class="border"/>
+    <rect x="7" y="7" width="144" height="31" rx="10" fill="var(--sky)"/>
+    <text x="79" y="29" class="tag" fill="var(--lake)" text-anchor="middle">done</text>
+    <rect x="9" y="65" width="23" height="26" rx="7" fill="var(--sky)"/>
+    <text x="20.5" y="85" class="tag" fill="var(--lake)" text-anchor="middle">5</text>
+    <text x="39" y="85" class="row" fill="var(--lake)">Send invites</text>
+  </g>
+    <path d="M177 395h21m-6-6 6 6-6 6" class="path"/>
+</svg>

@@ -1,0 +1,323 @@
+//! JSON document selection with byte ranges in the original encoding.
+//! Keep the bounded source once. Borrow the slice for each object,
+//! so paginating or filtering an array never needs a Vec of all its rows.
+use super::{json_filter, json_value, validate_pointer, Records};
+use crate::{
+    budget::Payload,
+    contract::{Request, Span},
+    encoding::Encoding,
+    error::{Fault, Result},
+    page::{At, Item, Page, Pos},
+    source::{self, Input, MAX_DOCUMENT, MAX_RECORD},
+};
+use serde::{de::IgnoredAny, Deserialize};
+use serde_json::{json, Value};
+
+pub(super) fn load(input: &mut Input) -> Result<(Encoding, Vec<u8>)> {
+    let too_big = || Fault::limit("JSON input exceeds 32 MiB. Use bytes or lines.");
+    if input.len.is_some_and(|n| n > MAX_DOCUMENT as u64) {
+        return Err(too_big());
+    }
+    let enc = input.encoding()?;
+    let bytes = input.bytes(MAX_DOCUMENT + 1, true)?;
+    if bytes.len() > MAX_DOCUMENT {
+        return Err(too_big());
+    }
+    Ok((enc, bytes))
+}
+
+pub(crate) fn unsupported_text(format: &str) -> Fault {
+    Fault::unsupported(format!("Structured {format} is unsupported. Use read --lines or search. Document paths require strict JSON."))
+}
+
+pub(super) fn syntax_error(error: serde_json::Error, hint: Option<&str>) -> Fault {
+    if let Some(format) = hint {
+        return unsupported_text(format);
+    }
+    Fault::data(format!("Expected strict JSON at line {}, column {}. For comments or trailing commas, use read --lines or search.", error.line(),error.column()))
+}
+
+fn invalid(error: serde_json::Error) -> Fault {
+    Fault::data(format!(
+        "Malformed JSON at line {}, column {}.",
+        error.line(),
+        error.column()
+    ))
+}
+
+fn byte_len(enc: Encoding, s: &str) -> usize {
+    enc.source_len(s)
+}
+
+/// Split a single token from an already validated JSON container. Use
+/// serde's stream boundary so quoted delimiters, escapes and nested values
+/// cannot be mistaken for separators. This keeps literal keys intact.
+pub(crate) fn token<'de, T: Deserialize<'de>>(s: &'de str) -> Result<(T, usize)> {
+    let mut stream = serde_json::Deserializer::from_str(s).into_iter::<T>();
+    let value = stream
+        .next()
+        .ok_or_else(|| Fault::data("Missing JSON token."))?
+        .map_err(invalid)?;
+    Ok((value, stream.byte_offset()))
+}
+
+fn child<'a>(s: &'a str, key: &str) -> Result<Option<&'a str>> {
+    let object = match s.as_bytes()[0] {
+        b'{' => true,
+        b'[' => false,
+        _ => return Ok(None),
+    };
+    let idx = super::pointer::array_index(key);
+    let mut remaining = &s[1..s.len() - 1];
+    let mut index = 0;
+    let mut selected = None;
+    loop {
+        let mut value = remaining.trim_start_matches([' ', '\t', '\n', '\r', ',']);
+        if value.is_empty() {
+            break;
+        }
+        let matched = if object {
+            let (name, len) = token::<String>(value)?;
+            value = value[len..].trim_start_matches([' ', '\t', '\n', '\r', ':']);
+            name == key
+        } else {
+            Some(index) == idx
+        };
+        let (_, len) = token::<IgnoredAny>(value)?;
+        if matched {
+            selected = Some(&value[..len]);
+            // Objects can have duplicate keys. As in Value::pointer, the last wins.
+            if !object {
+                break;
+            }
+        }
+        index += 1;
+        remaining = &value[len..];
+    }
+    Ok(selected)
+}
+
+pub struct Document {
+    raw: Vec<u8>,
+    wide: Option<Vec<u8>>,
+    enc: Encoding,
+    bom: usize,
+    hint: Option<&'static str>,
+}
+struct Node<'a> {
+    eligible: bool,
+    text: &'a str,
+    start: usize,
+}
+
+impl Document {
+    pub fn read(input: &mut Input) -> Result<Self> {
+        let (enc, raw) = load(input)?;
+        let bom = Encoding::marker_len(&raw);
+        let wide = if enc == Encoding::Utf8 {
+            None
+        } else {
+            let mut buf = raw.clone();
+            enc.decode(&mut buf, 0)?;
+            Some(buf)
+        };
+        Ok(Self {
+            raw,
+            wide,
+            enc,
+            bom,
+            hint: input.text_format_hint(),
+        })
+    }
+    fn select(&self, path: &str) -> Result<Node<'_>> {
+        validate_pointer(path)?;
+        let bytes = self.wide.as_deref().unwrap_or(&self.raw[self.bom..]);
+        // IgnoredAny skips checks such as surrogate pairing and depth.
+        // Preserve the normal parser's strictness before returning any hit.
+        let eligible = json_filter::eligible(bytes);
+        let text = if let Some(t) = eligible {
+            t
+        } else {
+            super::literal::parse(bytes).map_err(|err| syntax_error(err, self.hint))?;
+            source::text(bytes, 0)?
+        };
+        serde_json::from_str::<IgnoredAny>(text).map_err(|err| syntax_error(err, self.hint))?;
+        let mut selected = text.trim_matches([' ', '\n', '\r', '\t']);
+        if let Some(keys) = path.strip_prefix('/') {
+            for key in keys.split('/') {
+                let name = key.replace("~1", "/").replace("~0", "~");
+                selected = child(selected, &name)?.ok_or_else(|| {
+                    Fault::new("NOT_FOUND", "JSON Pointer does not select a value.", 3)
+                })?;
+            }
+        }
+        // Each selected value is a subslice of text. Convert the prefix once,
+        // then advance through array elements without recounting previous text.
+        let prefix = selected.as_ptr() as usize - text.as_ptr() as usize;
+        Ok(Node {
+            eligible: eligible.is_some(),
+            text: selected,
+            start: self.bom + byte_len(self.enc, &text[..prefix]),
+        })
+    }
+    pub fn raw_node(&self, path: &str) -> Result<(usize, &[u8])> {
+        let node = self.select(path)?;
+        let end = node.start + byte_len(self.enc, node.text);
+        Ok((node.start, &self.raw[node.start..end]))
+    }
+    pub fn rows<'a>(&'a self, input: &mut Input, req: &Request) -> Result<Rows<'a>> {
+        let node = self.select(req.s("array").unwrap_or_default())?;
+        if !node.text.starts_with('[') {
+            return Err(Fault::data(
+                "Expected an array of objects. Use --array /path to select one.",
+            ));
+        }
+        Ok(Rows {
+            eligible: node.eligible,
+            raw: &self.raw,
+            remaining: &node.text[1..node.text.len() - 1],
+            byte: node.start + byte_len(self.enc, "["),
+            enc: self.enc,
+            row: 0,
+            records: Records::new(input, "jsonl", req)?,
+        })
+    }
+}
+
+pub fn located_node(input: &mut Input, path: &str) -> Result<Value> {
+    let doc = Document::read(input)?;
+    let node = doc.select(path)?;
+    let end = node.start + byte_len(doc.enc, node.text);
+    let mut item = json!({"at":{"path":path,"start":node.start,"end":end}});
+    item["value"] = json_value(node.text.as_bytes(), "node")?;
+    Ok(item)
+}
+
+pub struct Rows<'a> {
+    eligible: bool,
+    raw: &'a [u8],
+    remaining: &'a str,
+    byte: usize,
+    enc: Encoding,
+    row: u64,
+    records: Records,
+}
+pub struct Hit<'a> {
+    pub raw: &'a [u8],
+    pub row: u64,
+    pub start: u64,
+    pub end: u64,
+    pub value: Value,
+}
+
+impl<'a> Rows<'a> {
+    pub fn finish(&self) -> Result<()> {
+        self.records.finish()
+    }
+    pub fn next(&mut self, span: Span) -> Result<Option<Hit<'a>>> {
+        while self.row < span.end {
+            // select() already validated commas and whitespace throughout.
+            let tail = self
+                .remaining
+                .trim_start_matches([' ', '\n', '\r', '\t', ',']);
+            if tail.is_empty() {
+                break;
+            }
+            let skipped = self.remaining.len() - tail.len();
+            let start = self.byte + byte_len(self.enc, &self.remaining[..skipped]);
+            let decision = if self.eligible && self.row >= span.start && !self.records.pointers {
+                json_filter::array_decision(tail, &mut self.records.filters)
+            } else {
+                None
+            };
+            let len = match decision {
+                Some((_, len)) => len,
+                None => token::<IgnoredAny>(tail)?.1,
+            };
+            let text = &tail[..len];
+            self.remaining = &tail[text.len()..];
+            self.byte = start + byte_len(self.enc, text);
+            self.row += 1;
+            if self.row <= span.start {
+                continue;
+            }
+            if self.byte - start > MAX_RECORD {
+                return Err(source::record_limit(start as u64));
+            }
+            if !text.starts_with('{') {
+                return Err(Fault::data("Query requires an array of JSON objects."));
+            }
+            self.records.scanned = true;
+            if matches!(decision, Some((false, _))) {
+                continue;
+            }
+            let matched = if self.records.metadata_only
+                && (decision.is_some() || self.records.filters.is_empty())
+            {
+                Some(Value::Null)
+            } else {
+                let value = json_value(text.as_bytes(), "array element")?;
+                self.records.apply(value)?
+            };
+            if let Some(value) = matched {
+                return Ok(Some(Hit {
+                    raw: &self.raw[start..self.byte],
+                    row: self.row,
+                    start: start as u64,
+                    end: self.byte as u64,
+                    value,
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+pub fn query(input: &mut Input, req: &Request, page: &Page, mut span: Span) -> Result<Payload> {
+    if let Some(pos) = page.resume {
+        if pos.index < span.start || pos.index >= span.end {
+            return Err(Fault::stale());
+        }
+        span.start = pos.index;
+    }
+    let doc = Document::read(input)?;
+    let mut rows = doc.rows(input, req)?;
+    let mut next = || {
+        let Some(Hit {
+            row,
+            start,
+            end,
+            value,
+            ..
+        }) = rows.next(span)?
+        else {
+            if page.resume.is_none() {
+                rows.finish()?;
+            }
+            return Ok(None);
+        };
+        let pos = Pos {
+            index: row - 1,
+            offset: start,
+            ..Default::default()
+        };
+        let at = if req.offsets() {
+            At::RecordRange { row, start, end }
+        } else {
+            At::Row { row }
+        };
+        let item = if req.metadata_only() {
+            Item::Position { at }
+        } else {
+            Item::Located { at, value }
+        };
+        Ok(Some((pos, item)))
+    };
+    if let Some(field) = req.s("count_by") {
+        page.grouped(field, next)
+    } else if req.args.contains_key("count") {
+        page.count(|| next().map(|item| item.is_some()))
+    } else {
+        page.collect(next)
+    }
+}

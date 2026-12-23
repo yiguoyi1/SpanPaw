@@ -1,0 +1,683 @@
+//! Cursor encoding and final response sizing. No cursor grants access.
+mod full;
+mod groups;
+use crate::{
+    budget::{Budget, Payload},
+    contract::Request,
+    error::{Fault, Result},
+    tokens::Prefix,
+};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
+pub(crate) use groups::Histogram;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pos {
+    pub index: u64,
+    pub offset: u64,
+    pub other: u64,
+    pub fragment: u64,
+}
+
+/// Common items need no per-row JSON maps. Field order
+/// matches the canonical serialization used for cursor fragments.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum At {
+    Line { line: u64 },
+    Row { row: u64 },
+    LineRange { end: u64, line: u64, start: u64 },
+    ReverseLine { end: u64, from_end: u64, start: u64 },
+    RecordRange { end: u64, row: u64, start: u64 },
+}
+
+#[derive(Serialize)]
+pub struct ByteRange {
+    pub end: u64,
+    pub start: u64,
+}
+
+#[derive(Serialize)]
+pub struct ByteOffsets {
+    pub offsets: Vec<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum Item {
+    Located {
+        at: At,
+        value: Value,
+    },
+    Position {
+        at: At,
+    },
+    ByteDiff {
+        at: ByteRange,
+        left_b64: String,
+        right_b64: String,
+    },
+    SparseDiff {
+        at: ByteOffsets,
+        left_b64: String,
+        right_b64: String,
+    },
+    Other(Value),
+}
+
+impl From<Value> for Item {
+    fn from(value: Value) -> Self {
+        Self::Other(value)
+    }
+}
+
+impl Item {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Located { value, .. } => value.as_str(),
+            Self::Position { .. } | Self::ByteDiff { .. } | Self::SparseDiff { .. } => None,
+            Self::Other(item) => item["value"].as_str(),
+        }
+    }
+}
+
+/// Count JSON bytes, retaining only the interval needed for one page or fragment.
+/// Escapes and offsets come from the same serializer used by the transport.
+struct Window {
+    start: usize,
+    cap: usize,
+    size: usize,
+    data: Vec<u8>,
+}
+
+impl Window {
+    fn new(start: usize, cap: usize) -> Self {
+        Self {
+            start,
+            cap,
+            size: 0,
+            data: Vec::new(),
+        }
+    }
+    fn append(&mut self, item: &Item) -> Result<()> {
+        serde_json::to_writer(self, item).map_err(|_| Fault::data("Could not serialize the item."))
+    }
+    fn encode(item: &Item, start: usize, cap: usize) -> Result<Self> {
+        let mut out = Self::new(start, cap);
+        out.append(item)?;
+        Ok(out)
+    }
+}
+
+impl std::io::Write for Window {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.data.len() < self.cap {
+            let skip = self.start.saturating_sub(self.size).min(bytes.len());
+            let take = (self.cap - self.data.len()).min(bytes.len() - skip);
+            self.data.extend_from_slice(&bytes[skip..skip + take]);
+        }
+        self.size += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub struct Page {
+    base: Value,
+    empty_len: usize,
+    binding: [u8; 32],
+    pub resume: Option<Pos>,
+    budget: Budget,
+    stream: bool,
+    compact: bool,
+    first_only: bool,
+    limit: usize,
+}
+#[derive(Clone, Copy)]
+enum End {
+    Done,
+    More(Pos),
+    Partial,
+}
+
+impl Page {
+    pub fn new(
+        req: &Request,
+        budget: Budget,
+        view: &str,
+        version: Option<&str>,
+        right: Option<&str>,
+    ) -> Result<Self> {
+        let mut base = json!({"v":1,"op":req.op.name(),"resource":req.resource(),"version":version,"view":view,"items":[],"state":"done","next":null});
+        req.describe_member(&mut base);
+        let first_only = req.args.contains_key("first");
+        if first_only {
+            base["first"] = true.into();
+        }
+        if let Some(other) = right {
+            base["other"] = json!(req.s("other"));
+            base["other_version"] = other.into();
+        }
+        let empty = base.to_string();
+        let binding = Sha256::new()
+            // This v1 domain separator is part of saved cursors, independent of branding.
+            .chain_update(b"AgentIO/v1\0")
+            .chain_update(req.binding())
+            .chain_update(&empty)
+            .finalize()
+            .into();
+        // Bind even the request details omitted from the compact wire format.
+        let compact = req.args.contains_key("compact");
+        let empty_len = if compact {
+            let fields = base.as_object_mut().expect("page envelope");
+            for key in ["op", "resource", "other", "view"] {
+                fields.remove(key);
+            }
+            base.to_string().len()
+        } else {
+            empty.len()
+        };
+        let mut page = Self {
+            base,
+            compact,
+            empty_len,
+            binding,
+            resume: None,
+            budget,
+            stream: version.is_none(),
+            first_only,
+            limit: req.num("limit").unwrap_or(50) as usize,
+        };
+        if let Some(cursor) = req.s("cursor") {
+            page.resume = Some(page.parse(cursor)?);
+        }
+        Ok(page)
+    }
+    fn token(&self, pos: Pos) -> String {
+        let mut data = [0u8; 48];
+        // Retain the v1 layout by default. Compact positions use the smallest
+        // common byte width for all four counters and the same 16-byte check.
+        let width = if self.compact {
+            let max_bits = pos.index | pos.offset | pos.other | pos.fragment | 1;
+            (max_bits.ilog2() as usize / 8) + 1
+        } else {
+            8
+        };
+        let size = width * 4;
+        for (slot, n) in data[..size].chunks_exact_mut(width).zip([
+            pos.index,
+            pos.offset,
+            pos.other,
+            pos.fragment,
+        ]) {
+            slot.copy_from_slice(&n.to_le_bytes()[..width]);
+        }
+        let checksum = Sha256::new()
+            .chain_update(self.binding)
+            .chain_update(&data[..size])
+            .finalize();
+        data[size..size + 16].copy_from_slice(&checksum[..16]);
+        URL_SAFE_NO_PAD.encode(&data[..size + 16])
+    }
+    fn parse(&self, cursor: &str) -> Result<Pos> {
+        if self.stream
+            || !(27..=64).contains(&cursor.len())
+            || (!self.compact && cursor.len() != 64)
+        {
+            return Err(Fault::stale());
+        }
+        let data = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| Fault::stale())?;
+        if !(20..=48).contains(&data.len()) || data.len() % 4 != 0 {
+            return Err(Fault::stale());
+        }
+        let width = (data.len() - 16) / 4;
+        let at = |i: usize| {
+            let mut buf = [0; 8];
+            buf[..width].copy_from_slice(&data[i * width..(i + 1) * width]);
+            u64::from_le_bytes(buf)
+        };
+        let pos = Pos {
+            index: at(0),
+            offset: at(1),
+            other: at(2),
+            fragment: at(3),
+        };
+        if self.token(pos) != cursor {
+            return Err(Fault::stale());
+        }
+        Ok(pos)
+    }
+    fn more(&self, pos: Pos) -> End {
+        if self.stream {
+            End::Partial
+        } else {
+            End::More(pos)
+        }
+    }
+    fn envelope(&self, end: End) -> Value {
+        let mut out = self.base.clone();
+        match end {
+            End::More(pos) => {
+                out["state"] = "more".into();
+                out["next"] = self.token(pos).into();
+            }
+            End::Partial => out["state"] = "partial".into(),
+            End::Done => {}
+        }
+        out
+    }
+
+    /// Counts have no cursors. Report the assumptions behind the total
+    /// without changing the wire format or bindings of ordinary pages.
+    pub fn describe_count(&mut self, records: &crate::query::Records) {
+        records.describe_table(&mut self.base);
+    }
+
+    /// Only the already computed window may be published on this call.
+    pub fn cap_items(&mut self, available: usize) {
+        debug_assert!(available > 0);
+        self.limit = self.limit.min(available);
+    }
+    pub fn annotate(&mut self, fields: Value) {
+        let Value::Object(extra) = fields else {
+            unreachable!()
+        };
+        self.base.as_object_mut().unwrap().extend(extra);
+        self.empty_len = self.base.to_string().len();
+    }
+
+    pub fn document(&mut self, view: &str, count: usize) {
+        self.base["text_only"] = true.into();
+        if view == "pages" {
+            self.base["page_count"] = count.into();
+        } else {
+            self.base["paragraph_count"] = count.into();
+            self.base["story"] = "main".into();
+        }
+        self.empty_len = self.base.to_string().len();
+    }
+
+    pub fn partial_count(
+        mut self,
+        group: Option<&str>,
+        dialect: Option<crate::delimited::Dialect>,
+    ) -> Result<Payload> {
+        if let Some(table) = dialect {
+            table.describe(&mut self.base);
+        }
+        match group {
+            Some(field) => self.grouped(field, || Err(Fault::scan())),
+            None => self.count_result(0, false),
+        }
+    }
+
+    pub fn count(&self, mut next: impl FnMut() -> Result<bool>) -> Result<Payload> {
+        let mut total = 0u64;
+        let end = loop {
+            match next() {
+                Ok(true) => total += 1,
+                Ok(false) => break End::Done,
+                Err(e) if e.code == "SCAN_LIMIT" => break End::Partial,
+                Err(e) => return Err(e),
+            }
+        };
+        self.count_result(total, matches!(end, End::Done))
+    }
+
+    pub fn count_result(&self, total: u64, exact: bool) -> Result<Payload> {
+        let mut body = self.envelope(if exact { End::Done } else { End::Partial });
+        body["count"] = total.into();
+        body["exact"] = exact.into();
+        self.budget.pack(body)
+    }
+
+    /// Keep the lookahead position, even when a smaller budget moves a whole item
+    /// to the next page. Never speculatively read beyond a stream's item limit.
+    pub fn collect<T: Into<Item>>(
+        &self,
+        mut next: impl FnMut() -> Result<Option<(Pos, T)>>,
+    ) -> Result<Payload> {
+        let mut first = None;
+        let mut count = 0;
+        let mut positions = Vec::new();
+        let offset = self.resume.map_or(0, |p| p.fragment);
+        let mut items = Window::new(
+            0,
+            self.budget.encoded_limit().saturating_sub(self.empty_len),
+        );
+        let end = loop {
+            let full = count >= self.limit
+                || count != 0 && (self.empty_len + items.size >= self.budget.bytes || offset != 0);
+            if self.stream && full {
+                break End::Partial;
+            }
+            match next() {
+                Ok(None) => break End::Done,
+                Err(e) if e.code == "SCAN_LIMIT" => break End::Partial,
+                Err(e) => return Err(e),
+                Ok(Some((pos, _))) if full => break self.more(pos),
+                Ok(Some((pos, item))) => {
+                    let item = item.into();
+                    // Keep only prefix boundaries that can fit and the next
+                    // position for a possible fragment of the first item.
+                    if items.size <= items.cap || count < 2 {
+                        positions.push((pos, items.size));
+                    }
+                    if offset != 0
+                        || item.text().is_some_and(|s| {
+                            s.len()
+                                >= self
+                                    .budget
+                                    .bytes
+                                    .saturating_sub(self.empty_len + items.size)
+                        })
+                    {
+                        items.size = self.budget.bytes + 1;
+                    } else {
+                        // Still count and validate the original lookahead even
+                        // when the token limit rules out retaining more bytes.
+                        items.append(&item)?;
+                        // Account for separators, using the final comma's
+                        // position for the LF required by the wire budget.
+                        if items.size < items.cap {
+                            items.data.push(b',');
+                        }
+                        items.size += 1;
+                    }
+                    if first.is_none() {
+                        first = Some(item);
+                    }
+                    count += 1;
+                    // A first-match selection is complete here. Unlike a page
+                    // limit, it never needs a second match to establish "more".
+                    // A large first item can still span multiple fragments.
+                    if self.first_only {
+                        break End::Done;
+                    }
+                }
+            }
+        };
+        let Some(first) = first else {
+            if self.resume.is_some() && matches!(end, End::Done) {
+                return Err(Fault::stale());
+            }
+            return self.budget.pack(self.envelope(end));
+        };
+        if offset == 0 {
+            if let Some(body) = self.try_items(end, &items, items.size, None) {
+                return Ok(body);
+            }
+            // Keep the same probes even with a token cap: the cursor itself
+            // can change token count. Each probe reuses serialized item bytes.
+            let mut best = None;
+            let mut prefix = Prefix::default();
+            let mut low = 0;
+            let mut high = count;
+            let mut n = high - 1;
+            while low + 1 < high {
+                let body = positions.get(n).and_then(|&(pos, len)| {
+                    self.try_items(self.more(pos), &items, len, Some(&mut prefix))
+                });
+                if body.is_some() {
+                    best = body;
+                    low = n;
+                } else {
+                    high = n;
+                }
+                n = (low + high) / 2;
+            }
+            if let Some(body) = best {
+                return Ok(body);
+            }
+        }
+        let after = positions.get(1).map_or(end, |&(pos, _)| self.more(pos));
+        self.fragment(positions[0].0, &first, offset, after)
+    }
+
+    fn try_items(
+        &self,
+        end: End,
+        items: &Window,
+        size: usize,
+        prefix: Option<&mut Prefix>,
+    ) -> Option<Payload> {
+        if size > items.cap {
+            return None;
+        }
+        let mut body = self.envelope(end).to_string();
+        if body.len() + size > self.budget.encoded_limit() {
+            return None;
+        }
+        // Only splice complete, previously serialized JSON values into the
+        // envelope's own empty array. Quotes inside strings are escaped.
+        const SLOT: &str = r#""items":[]"#;
+        let at = body.find(SLOT).expect("items array") + SLOT.len() - 1;
+        let encoded = std::str::from_utf8(&items.data[..size - 1]).expect("complete item prefix");
+        body.insert_str(at, encoded);
+        self.budget
+            .pack_encoded(body, matches!(end, End::Partial), prefix)
+    }
+
+    fn fragment(&self, mut pos: Pos, item: &Item, offset: u64, after: End) -> Result<Payload> {
+        let at = match item {
+            Item::Located { at, .. } | Item::Position { at } => json!(at),
+            Item::ByteDiff { at, .. } => {
+                // Only a cursor within a run needs its length. Leave whole
+                // item cursors byte-for-byte compatible with earlier clients.
+                pos.offset = at.end - at.start;
+                json!(at)
+            }
+            Item::SparseDiff { at, .. } => {
+                // A fragment must not repeat hundreds of offsets. Pin the
+                // original scan extent so a new budget cannot regroup bytes.
+                let first = at.offsets[0];
+                pos.offset = at.offsets[at.offsets.len() - 1] - first + 1;
+                json!({"byte":first})
+            }
+            Item::Other(item) => item["at"].clone(),
+        };
+        let start = usize::try_from(offset).map_err(|_| Fault::stale())?;
+        let cap = if self.compact {
+            self.budget.encoded_limit()
+        } else {
+            self.budget.base64_input_limit()
+        };
+        let window = Window::encode(item, start, cap)?;
+        if start >= window.size {
+            return Err(Fault::stale());
+        }
+        let available = window.size - start;
+        if self.compact {
+            return self.text_fragment(
+                Pos {
+                    fragment: offset,
+                    ..pos
+                },
+                &at,
+                &window.data,
+                available,
+                after,
+            );
+        }
+        self.fit_data(&window.data, available, |n, data| {
+            let last = n == available;
+            pos.fragment = offset + n as u64;
+            let mut out = self.envelope(if last { after } else { self.more(pos) });
+            out["fragment"] = json!({"at":at, "offset":offset, "last":last});
+            out["fragment"]["data_b64"] = data.into();
+            out
+        })
+    }
+
+    /// Use one UTF-8 substring of the canonical JSON item. The inner text
+    /// (not its escaped representation on the wire) advances the byte offset.
+    fn text_fragment(
+        &self,
+        pos: Pos,
+        at: &Value,
+        bytes: &[u8],
+        available: usize,
+        after: End,
+    ) -> Result<Payload> {
+        // Window may end in the middle of a code point. An invalid start
+        // cannot come from a text cursor issued by this reader.
+        let text = match std::str::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(e) if e.error_len().is_none() => {
+                std::str::from_utf8(&bytes[..e.valid_up_to()]).expect("valid prefix")
+            }
+            Err(_) => return Err(Fault::stale()),
+        };
+        let mut prefix = Prefix::default();
+        let mut fit = |n: usize| {
+            let last = n == available;
+            let end = if last {
+                after
+            } else {
+                self.more(Pos {
+                    fragment: pos.fragment + n as u64,
+                    ..pos
+                })
+            };
+            let mut out = self.envelope(end);
+            out["fragment"] = json!({"at":at,"offset":pos.fragment,"last":last,"text":&text[..n]});
+            self.budget.pack_encoded(
+                out.to_string(),
+                matches!(end, End::Partial),
+                Some(&mut prefix),
+            )
+        };
+
+        let mut high = text.len();
+        if high == available {
+            // A terminal fragment may fit even when a shorter one with
+            // another continuation token would not.
+            if let Some(body) = fit(high) {
+                return Ok(body);
+            }
+            high -= 1;
+        }
+        let mut low = 1;
+        let mut best = None;
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            let mut end = mid;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            if end < low {
+                low = mid + 1;
+            } else if let Some(body) = fit(end) {
+                best = Some(body);
+                low = mid + 1;
+            } else {
+                high = end - 1;
+            }
+        }
+        best.ok_or_else(Fault::budget)
+    }
+
+    fn fit_data(
+        &self,
+        bytes: &[u8],
+        available: usize,
+        mut make: impl FnMut(usize, String) -> Value,
+    ) -> Result<Payload> {
+        let mut high = available.min(self.budget.bytes / 4 * 3);
+        let limit = self.budget.base64_input_limit();
+        debug_assert!(bytes.len() >= available.min(limit));
+        let count_tokens = self
+            .budget
+            .token_limit()
+            .is_some_and(|n| n < self.budget.bytes as u64);
+        let mut packed = None;
+        let mut prefix = Prefix::default();
+        let mut best = 0;
+        let mut low = 1;
+        while low <= high {
+            let n = if low == 1 && high == available {
+                high
+            } else {
+                low + (high - low) / 2
+            };
+            let fits = if n > limit {
+                false
+            } else if count_tokens {
+                let value = make(n, STANDARD.encode(&bytes[..n]));
+                let text = value.to_string();
+                // Byte offsets change before the Base64 field on every probe.
+                prefix.start_at(text.find(r#""data_b64":"#).unwrap_or(0));
+                let reuse = (n < available).then_some(&mut prefix);
+                if let Some(body) =
+                    self.budget
+                        .pack_encoded(text, value["state"] == "partial", reuse)
+                {
+                    packed = Some(body);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                // Base64 is ASCII and needs no JSON escaping. Include exact
+                // cursor and offset lengths, and reserve the final LF.
+                make(n, String::new()).to_string().len() + n.div_ceil(3) * 4 < self.budget.bytes
+            };
+            if fits {
+                best = n;
+                low = n + 1;
+            } else {
+                high = n - 1;
+            }
+        }
+        if let Some(body) = packed {
+            return Ok(body);
+        }
+        if best == 0 {
+            return Err(Fault::budget());
+        }
+        self.budget
+            .pack(make(best, STANDARD.encode(&bytes[..best])))
+    }
+
+    pub fn byte_page(
+        &self,
+        start: u64,
+        bytes: &[u8],
+        available: usize,
+        complete: bool,
+        limited: bool,
+    ) -> Result<Payload> {
+        if bytes.is_empty() {
+            return self.budget.pack(self.envelope(if complete {
+                End::Done
+            } else {
+                End::Partial
+            }));
+        }
+        self.fit_data(bytes, available, |n, data| {
+            let end = start + n as u64;
+            let stop = if n == available && complete {
+                End::Done
+            } else if n == available && limited {
+                End::Partial
+            } else {
+                self.more(Pos {
+                    offset: end,
+                    ..Default::default()
+                })
+            };
+            let mut out = self.envelope(stop);
+            out["items"] = json!([{"at":{"start":start,"end":end}}]);
+            out["items"][0]["data_b64"] = data.into();
+            out
+        })
+    }
+}

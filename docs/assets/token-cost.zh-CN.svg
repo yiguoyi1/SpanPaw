@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="211" viewBox="0 0 920 211" role="img" aria-labelledby="title desc">
+  <title id="title">这次查询和保存一共返回 195 个 token</title>
+  <desc id="desc">完整报告为 5,889 个 token。AgentIO 的查询结果占 102 个，写入回执占 93 个。689 字节原文保存在本地。</desc>
+  <!-- Measured CLI output in examples/workflow-v0.2.0.json, o200k_base. -->
+  <style>
+    svg{--paper:#fffaf1;--line:#e5cbb8;--ink:#55392f;--soft:#795446;--white:#fffefd;--pink:#ffdee4;--rose:#963548;--gold:#efb445;--sky:#dfedff;--blue:#275887;--spark:#e77992;--butter:#ffefb5}
+    @media(prefers-color-scheme:dark){svg{--paper:#28212a;--line:#6e5146;--ink:#ffe8d6;--soft:#e1c3b4;--white:#372b32;--pink:#572f3e;--rose:#ffb6c8;--gold:#edba62;--sky:#203e5a;--blue:#afd6ff;--spark:#ec8aa0;--butter:#604320}}
+    text{font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:var(--ink)}
+    .n,.b,.r{font-variant-numeric:tabular-nums;letter-spacing:-1px}.b,.blue{fill:var(--blue)}.r,.rose{fill:var(--rose)}.muted{fill:var(--soft)}
+  </style>
+  <rect x="1.5" y="1.5" width="917" height="208" rx="22" fill="var(--paper)" stroke="var(--line)" stroke-width="1.8"/>
+  <rect x="20" y="19" width="192" height="126" rx="17" fill="var(--white)" stroke="var(--line)" stroke-width="1.8"/>
+  <rect x="280" y="19" width="168" height="126" rx="17" fill="var(--sky)" stroke="none" stroke-width="1.8"/>
+  <rect x="490" y="19" width="168" height="126" rx="17" fill="var(--butter)" stroke="none" stroke-width="1.8"/>
+  <rect x="700" y="19" width="200" height="126" rx="17" fill="var(--pink)" stroke="none" stroke-width="1.8"/>
+  <text x="116" y="50" text-anchor="middle" font-size="20" font-weight="650" class="muted">整份报告</text>
+  <text x="116" y="98" text-anchor="middle" font-size="44" font-weight="740" class="n">5,889</text>
+  <text x="116" y="125" text-anchor="middle" font-size="17" font-weight="600" class="muted">tokens</text>
+  <text x="364" y="50" text-anchor="middle" font-size="20" font-weight="650" class="blue">查询结果</text>
+  <text x="364" y="98" text-anchor="middle" font-size="44" font-weight="740" class="b">102</text>
+  <text x="364" y="125" text-anchor="middle" font-size="17" font-weight="600" class="blue">tokens</text>
+  <text x="574" y="50" text-anchor="middle" font-size="20" font-weight="650">写入回执</text>
+  <text x="574" y="98" text-anchor="middle" font-size="44" font-weight="740" class="n">93</text>
+  <text x="574" y="125" text-anchor="middle" font-size="17" font-weight="600">tokens</text>
+  <text x="800" y="50" text-anchor="middle" font-size="20" font-weight="650" class="rose">两次合计</text>
+  <text x="800" y="98" text-anchor="middle" font-size="47" font-weight="740" class="r">195</text>
+  <text x="800" y="125" text-anchor="middle" font-size="17" font-weight="600" class="rose">tokens</text>
+  <path d="M230 82H262M251 71L262 82 251 93" stroke="var(--soft)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="469" y="93" text-anchor="middle" font-size="33" font-weight="600" class="muted">+</text>
+  <text x="679" y="92" text-anchor="middle" font-size="32" font-weight="600" class="muted">=</text>
+  <path d="M0 -12 Q2 -2 11 0 Q2 2 0 12 Q-2 2 -11 0 Q-2 -2 0 -12Z" fill="var(--spark)" transform="translate(874 41) scale(0.8)"/>
+  <path d="M0 -12 Q2 -2 11 0 Q2 2 0 12 Q-2 2 -11 0 Q-2 -2 0 -12Z" fill="var(--gold)" transform="translate(879 60) scale(0.44)"/>
+  <text x="460" y="184" text-anchor="middle" font-size="21" font-weight="620">本地另存 689 字节原文，完整保留 60 个测量值</text>
+  <path d="M0 -12 Q2 -2 11 0 Q2 2 0 12 Q-2 2 -11 0 Q-2 -2 0 -12Z" fill="var(--gold)" transform="translate(205 176) scale(0.75)"/>
+  <path d="M0 -12 Q2 -2 11 0 Q2 2 0 12 Q-2 2 -11 0 Q-2 -2 0 -12Z" fill="var(--spark)" transform="translate(715 176) scale(0.75)"/>
+</svg>

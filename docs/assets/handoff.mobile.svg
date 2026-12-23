@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="372" height="336" viewBox="0 0 372 336" role="img" aria-labelledby="title desc">
+  <title id="title">3 fields for the agent → 60 raw timings</title>
+  <desc id="desc">Read the summary, then retrieve the source by file version and byte range. Each dot represents one timing.</desc>
+  <!-- examples/workflow-v0.1.3.json · rg_last_buffered. 2 rows of 30 samples, grouped by 5. -->
+  <style>
+    svg { font: 19px 'Segoe UI','Microsoft YaHei',sans-serif; fill: #503a33 }
+    .sheet { fill: #fffbf4; stroke: #e6c9b6; stroke-width: 2 }
+    .rose { fill: #ffe6e6 }
+    .blue { fill: #e4f1ff }
+    .redInk { fill: #93465d }
+    .blueInk { fill: #285b8e }
+    .dotsA { fill: #d97189 }
+    .dotsB { fill: #5994cc }
+    .rule { fill: none; stroke: #e5cbbb; stroke-width: 1.5; stroke-dasharray: 4 5 }
+    .arrow { fill: none; stroke: #a47d70; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .head { font-size: 21px; font-weight: 650 }
+    .code { font: 20px 'Cascadia Mono', Consolas, monospace }
+    .small { font-size: 18px; font-weight: 600 }
+    .check { fill: none; stroke: #4777ab; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round }
+    @media (prefers-color-scheme: dark) {
+      svg { fill: #f9ece2 }
+      .sheet { fill: #282127; stroke: #624b49 }
+      .rose { fill: #4b2e39 }
+      .blue { fill: #253850 }
+      .redInk { fill: #ffaabe }
+      .blueInk { fill: #a5d4ff }
+      .dotsA { fill: #f097ac }
+      .dotsB { fill: #8abcf2 }
+      .rule { stroke: #71554d }
+      .arrow { stroke: #d6b4a6 }
+      .check { stroke: #a5d4ff }
+    }
+  </style>
+  <g transform="translate(18 1)">
+    <rect class="sheet" x="1" y="1" width="334" height="134" rx="17"/>
+    <path class="rose" d="M2 18Q2 2 18 2H318Q334 2 334 18V40H2Z"/>
+    <text class="head redInk" x="21" y="28">3 fields for the agent</text>
+    <g transform="translate(290 11)" class="redInk">
+      <path d="M0 1H27L17 12V19L10 22V12Z"/>
+    </g>
+    <text class="code redInk" x="21" y="65">rg_last_buffered</text>
+    <path class="rule" d="M21 74H315"/>
+    <text class="code" x="21" y="98">rg</text>
+    <text class="code redInk" x="315" y="98" text-anchor="end">89.8722 ms</text>
+    <text class="code" x="21" y="123">AgentIO</text>
+    <text class="code blueInk" x="315" y="123" text-anchor="end">41.3695 ms</text>
+  </g>
+  <path class="arrow" d="M177 150V186M170 179L177 186 184 179"/>
+    <text class="small" x="157" y="175" text-anchor="end">Check version</text>
+    <text class="code" x="198" y="175">[3394, 4083)</text>
+  <g transform="translate(18 199)">
+    <rect class="sheet" x="1" y="1" width="334" height="134" rx="17"/>
+    <path class="blue" d="M2 18Q2 2 18 2H318Q334 2 334 18V40H2Z"/>
+    <text class="head blueInk" x="21" y="28">60 raw timings</text>
+    <g transform="translate(290 11)" class="blueInk">
+      <rect x="0" y="1" width="24" height="4" rx="2"/><rect x="0" y="9" width="24" height="4" rx="2"/><rect x="0" y="17" width="24" height="4" rx="2"/>
+    </g>
+    <text class="code" x="21" y="67">rg</text>
+    <g class="dotsA" transform="translate(121 57)">
+      <circle cx="0" cy="0" r="3.8"/><circle cx="12" cy="0" r="3.8"/><circle cx="24" cy="0" r="3.8"/><circle cx="36" cy="0" r="3.8"/><circle cx="48" cy="0" r="3.8"/><circle cx="69" cy="0" r="3.8"/><circle cx="81" cy="0" r="3.8"/><circle cx="93" cy="0" r="3.8"/><circle cx="105" cy="0" r="3.8"/><circle cx="117" cy="0" r="3.8"/><circle cx="138" cy="0" r="3.8"/><circle cx="150" cy="0" r="3.8"/><circle cx="162" cy="0" r="3.8"/><circle cx="174" cy="0" r="3.8"/><circle cx="186" cy="0" r="3.8"/>
+      <circle cx="0" cy="10" r="3.8"/><circle cx="12" cy="10" r="3.8"/><circle cx="24" cy="10" r="3.8"/><circle cx="36" cy="10" r="3.8"/><circle cx="48" cy="10" r="3.8"/><circle cx="69" cy="10" r="3.8"/><circle cx="81" cy="10" r="3.8"/><circle cx="93" cy="10" r="3.8"/><circle cx="105" cy="10" r="3.8"/><circle cx="117" cy="10" r="3.8"/><circle cx="138" cy="10" r="3.8"/><circle cx="150" cy="10" r="3.8"/><circle cx="162" cy="10" r="3.8"/><circle cx="174" cy="10" r="3.8"/><circle cx="186" cy="10" r="3.8"/>
+    </g>
+    <text class="code" x="21" y="95">AgentIO</text>
+    <g class="dotsB" transform="translate(121 85)">
+      <circle cx="0" cy="0" r="3.8"/><circle cx="12" cy="0" r="3.8"/><circle cx="24" cy="0" r="3.8"/><circle cx="36" cy="0" r="3.8"/><circle cx="48" cy="0" r="3.8"/><circle cx="69" cy="0" r="3.8"/><circle cx="81" cy="0" r="3.8"/><circle cx="93" cy="0" r="3.8"/><circle cx="105" cy="0" r="3.8"/><circle cx="117" cy="0" r="3.8"/><circle cx="138" cy="0" r="3.8"/><circle cx="150" cy="0" r="3.8"/><circle cx="162" cy="0" r="3.8"/><circle cx="174" cy="0" r="3.8"/><circle cx="186" cy="0" r="3.8"/>
+      <circle cx="0" cy="10" r="3.8"/><circle cx="12" cy="10" r="3.8"/><circle cx="24" cy="10" r="3.8"/><circle cx="36" cy="10" r="3.8"/><circle cx="48" cy="10" r="3.8"/><circle cx="69" cy="10" r="3.8"/><circle cx="81" cy="10" r="3.8"/><circle cx="93" cy="10" r="3.8"/><circle cx="105" cy="10" r="3.8"/><circle cx="117" cy="10" r="3.8"/><circle cx="138" cy="10" r="3.8"/><circle cx="150" cy="10" r="3.8"/><circle cx="162" cy="10" r="3.8"/><circle cx="174" cy="10" r="3.8"/><circle cx="186" cy="10" r="3.8"/>
+    </g>
+    <path class="rule" d="M21 104H315"/>
+    <g transform="translate(21 125)">
+      <path class="check" d="M1 -7L7 -1 19 -14"/>
+    <text class="small blueInk" x="31" y="0">689 bytes, identical copy</text>
+    </g>
+  </g>
+</svg>

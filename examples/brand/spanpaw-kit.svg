@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="344" height="34" viewBox="0 0 344 34" role="img" aria-labelledby="title">
+  <title id="title">Rust · CLI + MCP · Offline</title>
+  <g fill="#513326" font-family="ui-rounded,'Segoe UI',sans-serif" font-weight="650" font-size="15">
+    <rect x="1" y="1" width="87" height="32" rx="16" fill="#ffe3e4" stroke="#eeb0ab"/>
+    <path d="M21 7q2 8 9 10-7 2-9 10-2-8-9-10 7-2 9-10Z" fill="#ffe277" stroke="#673e2a" stroke-width="1.8" stroke-linejoin="round"/>
+    <text x="36" y="22">Rust</text>
+    <rect x="98" y="1" width="131" height="32" rx="16" fill="#ddf1ff" stroke="#a8c5e2"/>
+    <g fill="none" stroke="#553c32" stroke-linejoin="round" stroke-width="1.7" stroke-linecap="round">
+      <rect x="112" y="9" width="20" height="16" rx="3" fill="#fffdf3"/>
+      <path d="m116 14 3 3-3 3m6 0h5"/>
+    </g>
+    <text x="140" y="22">CLI + MCP</text>
+    <rect x="239" y="1" width="104" height="32" rx="16" fill="#fff0cd" stroke="#edca9e"/>
+    <g stroke="#603a29" stroke-width="1.7" stroke-linejoin="round">
+      <path d="M254 25q-2 0-2-2V11q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2Z" fill="#f5abae"/>
+      <path d="M252 16h20" fill="none"/>
+    </g>
+    <text x="279" y="22">Offline</text>
+  </g>
+</svg>

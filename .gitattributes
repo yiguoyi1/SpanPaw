@@ -1,0 +1,35 @@
+* text=auto
+.gitattributes text eol=lf
+.gitignore text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.ipynb text eol=lf
+*.jsonl text eol=lf
+examples/bench-v0.1.0.jsonl binary -eol
+*.pdf binary
+*.docx binary
+*.pptx binary
+*.xlsx binary
+*.jpg binary
+*.cs text eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.svg text eol=lf
+*.zip binary
+*.gz binary
+*.exe binary
+*.bin binary
+*.py text eol=lf
+*.csv text eol=lf
+examples/windows-jobs.csv binary -eol
+*.log text eol=lf
+*.txt text eol=lf
+*.conf text eol=lf
+Cargo.lock text eol=lf
+LICENSE text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.mcpb binary

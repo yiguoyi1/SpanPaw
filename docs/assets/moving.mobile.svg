@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="404" height="348" viewBox="0 0 404 348" role="img" aria-labelledby="title desc">
+<title id="title">Same length, different request</title><desc id="desc">53 bytes. 20 → 99 → 20. VERSION_CONFLICT.</desc>
+<style>
+svg{--paper:#fff9ef;--ink:#50352d;--note:#735348;--line:#e6ccae;--card:#fffefa;
+    --rose:#ffe3eb;--berry:#8f3353;--pink:#e57596;--sky:#e0efff;--blue:#23547f;
+    --denim:#659ed2;--honey:#ffedba;--amber:#80500e;--rail:#f1e8df;
+    font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif}
+path{stroke-linejoin:round;stroke-linecap:round}
+@media(prefers-color-scheme:dark){
+svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
+    --rose:#5a3045;--berry:#ffd1df;--pink:#ffa0bc;--sky:#223f5e;--blue:#d2eaff;
+    --denim:#97c7fd;--honey:#543818;--amber:#ffdd91;--rail:#53404b}}
+</style>
+<rect x="1" y="1" width="402" height="346" rx="22" fill="var(--paper)" stroke="var(--line)" stroke-width="1.5"/>
+<rect x="12" y="12" width="380" height="82" rx="13" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="27" y="41" font-size="17" fill="var(--ink)" font-weight="650" text-anchor="start">Reviewed</text>
+<text x="27" y="73" font-size="16" fill="var(--note)" font-weight="500" text-anchor="start">Row 21   [1074, 1127)</text>
+<rect x="243" y="21" width="136" height="64" rx="12" fill="var(--sky)"/>
+<text x="311" y="47" font-size="19" fill="var(--blue)" font-weight="700" text-anchor="middle">Request 20</text>
+<text x="311" y="70" font-size="16" fill="var(--blue)" font-weight="550" text-anchor="middle">53 B</text>
+<rect x="12" y="103" width="380" height="82" rx="13" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="27" y="132" font-size="17" fill="var(--ink)" font-weight="650" text-anchor="start">Old range after insert</text>
+<text x="27" y="164" font-size="16" fill="var(--note)" font-weight="500" text-anchor="start">Row 21   [1074, 1127)</text>
+<rect x="243" y="112" width="136" height="64" rx="12" fill="var(--rose)"/>
+<text x="311" y="138" font-size="19" fill="var(--berry)" font-weight="700" text-anchor="middle">Request 99</text>
+<text x="311" y="161" font-size="16" fill="var(--berry)" font-weight="550" text-anchor="middle">53 B</text>
+<rect x="12" y="194" width="380" height="82" rx="13" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="27" y="223" font-size="17" fill="var(--ink)" font-weight="650" text-anchor="start">Find by ID again</text>
+<text x="27" y="255" font-size="16" fill="var(--note)" font-weight="500" text-anchor="start">Row 22   [1127, 1180)</text>
+<rect x="243" y="203" width="136" height="64" rx="12" fill="var(--sky)"/>
+<text x="311" y="229" font-size="19" fill="var(--blue)" font-weight="700" text-anchor="middle">Request 20</text>
+<text x="311" y="252" font-size="16" fill="var(--blue)" font-weight="550" text-anchor="middle">53 B</text>
+<text x="202" y="325" font-size="16" fill="var(--berry)" font-weight="660" text-anchor="middle">Stale write blocked  ·  VERSION_CONFLICT</text>
+</svg>

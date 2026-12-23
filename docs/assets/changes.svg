@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="229" viewBox="0 0 920 229" role="img" aria-labelledby="title desc">
+  <title id="title">old.conf → new.conf</title>
+  <desc id="desc">workers=2 → workers=4, + retry=1. format=json</desc>
+  <style>
+    svg {
+      --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
+      --sheet:#fffffd; --line:#e7cec0; --shadow:#ead9c9; --dim:#82685f;
+      --pink:#ffe2e6; --berry:#963b54; --petal:#ef95a5;
+      --sky:#e0f1ff; --lake:#275784; --pen:#6394c8;
+      --gold:#f7bb54; --sun:#ffe598; --cream:#fff3ce; --sand:#855020;
+      fill:var(--ink); stroke-linejoin:round; stroke-linecap:round;
+      font:19px 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif
+    }
+    @media (prefers-color-scheme:dark) {
+      svg {
+        --paper:#282128; --dot:#45383d; --ink:#ffebd9; --edge:#bc9181;
+        --sheet:#342b33; --line:#69504f; --shadow:#19161c; --dim:#d2b9af;
+        --pink:#5c3245; --berry:#ffb7cb; --petal:#eb8fa6;
+        --sky:#263e57; --lake:#b5dfff; --pen:#92c4fa;
+        --gold:#d59044; --sun:#66442b; --cream:#463221; --sand:#ffdfa1;
+      }
+    }
+    .border { stroke:var(--edge); stroke-width:2.1 }
+    .rule { stroke:var(--line); stroke-width:1.4 }
+    .path { fill:none; stroke:var(--edge); stroke-width:2.2 }
+    .name { font:700 22px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .mono { font:20px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .tag { font:700 18px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+    .title { font-size:20px; font-weight:650 }
+    .row { font-size:20px }
+    .tiny { font-size:16px; font-weight:600 }
+    .index { font:16px 'Cascadia Mono',Consolas,'Liberation Mono',monospace }
+  </style>
+  <defs>
+    <pattern id="grain" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1" fill="var(--dot)"/></pattern>
+    <path id="spark" d="M0-14Q2-2 13 0Q2 2 0 14Q-2 2-13 0Q-2-2 0-14Z" fill="var(--sun)" stroke="var(--edge)" stroke-width="2.1"/>
+  </defs>
+  <rect x="1" y="1" width="918" height="227" rx="23" fill="var(--paper)" stroke="var(--line)" stroke-width="2"/>
+  <rect x="1" y="1" width="918" height="227" rx="23" fill="url(#grain)"/>
+  <use href="#spark" transform="translate(453 52) scale(0.85)"/>
+  <use href="#spark" transform="translate(480 176) scale(0.54)"/>
+  <g transform="translate(35 20)">
+    <rect x="4" y="5" width="364" height="184" rx="13" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="364" height="184" rx="13" fill="var(--sheet)" class="border"/>
+    <rect x="19" y="10" width="142" height="35" rx="7" fill="var(--pink)"/>
+    <text x="35" y="35" class="name" fill="var(--berry)">old.conf</text>
+    <path class="rule" d="M12 56H352" stroke-dasharray="3 6"/>
+    <rect x="17" y="67" width="330" height="33" rx="6" fill="var(--pink)"/>
+    <text x="31" y="92" class="index" fill="var(--dim)">1</text>
+    <text x="66" y="92" class="name" fill="var(--berry)">−</text>
+    <text x="99" y="92" class="mono" fill="var(--berry)">workers=2</text>
+    <text x="31" y="129" class="index" fill="var(--dim)">2</text>
+    <text x="99" y="129" class="mono" fill="var(--dim)">format=json</text>
+  </g>
+  <g transform="translate(518 20)">
+    <rect x="4" y="5" width="364" height="184" rx="13" fill="var(--shadow)"/>
+    <rect x="0" y="0" width="364" height="184" rx="13" fill="var(--sheet)" class="border"/>
+    <rect x="19" y="10" width="142" height="35" rx="7" fill="var(--sky)"/>
+    <text x="35" y="35" class="name" fill="var(--lake)">new.conf</text>
+    <path class="rule" d="M12 56H352" stroke-dasharray="3 6"/>
+    <rect x="17" y="67" width="330" height="33" rx="6" fill="var(--sky)"/>
+    <text x="31" y="92" class="index" fill="var(--dim)">1</text>
+    <text x="66" y="92" class="name" fill="var(--lake)">+</text>
+    <text x="99" y="92" class="mono" fill="var(--lake)">workers=4</text>
+    <text x="31" y="129" class="index" fill="var(--dim)">2</text>
+    <text x="99" y="129" class="mono" fill="var(--dim)">format=json</text>
+    <rect x="17" y="141" width="330" height="33" rx="6" fill="var(--sky)"/>
+    <text x="31" y="166" class="index" fill="var(--dim)">3</text>
+    <text x="66" y="166" class="name" fill="var(--lake)">+</text>
+    <text x="99" y="166" class="mono" fill="var(--lake)">retry=1</text>
+  </g>
+  <path d="M425 113h66m-11-10 11 10-11 10" class="path"/>
+</svg>

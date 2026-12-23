@@ -1,0 +1,192 @@
+//! Compile a query once and share comparison rules across full rows and fast skips.
+use super::{validate_pointer, Decimal};
+use crate::error::{Fault, Result};
+use serde_json::Value;
+
+pub(super) struct Field {
+    pub name: String,
+    pub pointer: bool,
+    pub seen: bool,
+}
+
+impl Field {
+    pub fn new(name: String, pointers: bool) -> Result<Self> {
+        let pointer = pointers && name.starts_with('/');
+        if pointer {
+            validate_pointer(&name)?;
+        }
+        Ok(Self {
+            name,
+            pointer,
+            seen: false,
+        })
+    }
+
+    pub fn lookup<'a>(&mut self, row: &'a Value) -> Option<&'a Value> {
+        let value = if self.pointer {
+            row.pointer(&self.name)
+        } else {
+            row.get(&self.name)
+        };
+        self.seen |= value.is_some();
+        value
+    }
+
+    pub fn missing(&self, scope: &str) -> Fault {
+        let hint = if !self.pointer && self.name.contains(['.', '/']) {
+            " For nested keys use --pointers (MCP pointers=true) with /parent/key."
+        } else {
+            ""
+        };
+        let label: String = self.name.chars().take(96).collect();
+        Fault::new(
+            "FIELD_NOT_FOUND",
+            format!("No field {label:?} in {scope}.{hint}"),
+            2,
+        )
+    }
+}
+
+pub(super) struct Condition {
+    pub field: Field,
+    comparison: Comparison,
+}
+
+enum Comparison {
+    Text {
+        expected: String,
+        negated: bool,
+    },
+    Ordered {
+        op: String,
+        expected: Decimal<'static>,
+    },
+    Typed {
+        expected: Value,
+        number: Option<Decimal<'static>>,
+        negated: bool,
+    },
+}
+
+fn scalar(value: &Value) -> Option<&str> {
+    match value {
+        Value::String(s) => Some(s),
+        Value::Number(n) => Some(n.as_str()),
+        Value::Bool(true) => Some("true"),
+        Value::Bool(false) => Some("false"),
+        Value::Null => Some("null"),
+        _ => None,
+    }
+}
+
+impl Condition {
+    pub fn parse(v: &Value, pointers: bool, jsonl: bool) -> Result<Self> {
+        let invalid =
+            || Fault::arg("Expected FIELD OP VALUE with =, ==, !=, <, <=, >, >= or JSON ===, !==.");
+        let typed_error = || Fault::arg("Use a JSON scalar with === or !==. Quote JSON strings.");
+        let (field, op, rhs) = if let Some(s) = v.as_str() {
+            let start = s.find(['=', '!', '<', '>']).ok_or_else(invalid)?;
+            let tail = &s[start..];
+            let op = ["===", "!==", "==", ">=", "<=", "!=", ">", "<", "="]
+                .into_iter()
+                .find(|op| tail.starts_with(op))
+                .ok_or_else(invalid)?;
+            let text = tail[op.len()..].trim();
+            let value = if matches!(op, "===" | "!==") {
+                super::json_value(text.as_bytes(), "condition").map_err(|_| typed_error())?
+            } else {
+                Value::String(text.to_owned())
+            };
+            (s[..start].trim(), op, value)
+        } else {
+            let v = v.as_object().filter(|m| m.len() == 3).ok_or_else(invalid)?;
+            (
+                v.get("field").and_then(Value::as_str).ok_or_else(invalid)?,
+                v.get("op").and_then(Value::as_str).ok_or_else(invalid)?,
+                v.get("value").ok_or_else(invalid)?.clone(),
+            )
+        };
+        if field.is_empty() {
+            return Err(invalid());
+        }
+        let decimal = |s: &str| {
+            Decimal::parse(s).map(Decimal::into_owned).ok_or_else(|| {
+                Fault::arg("A numeric comparison needs a decimal with a 32-bit exponent.")
+            })
+        };
+        let comparison = match op {
+            "=" | "==" | "!=" => Comparison::Text {
+                expected: scalar(&rhs).ok_or_else(invalid)?.to_owned(),
+                negated: op == "!=",
+            },
+            ">" | ">=" | "<" | "<=" => Comparison::Ordered {
+                op: op.into(),
+                expected: decimal(scalar(&rhs).ok_or_else(invalid)?)?,
+            },
+            "===" | "!==" => {
+                if !jsonl {
+                    return Err(Fault::arg(
+                        "=== and !== require JSONL or JSON arrays. Use = or != for text.",
+                    ));
+                }
+                let s = scalar(&rhs).ok_or_else(typed_error)?;
+                let number = if rhs.is_number() {
+                    Some(decimal(s)?)
+                } else {
+                    None
+                };
+                Comparison::Typed {
+                    expected: rhs,
+                    number,
+                    negated: op == "!==",
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        Ok(Self {
+            field: Field::new(field.into(), pointers)?,
+            comparison,
+        })
+    }
+
+    pub fn matches_json(&self, value: &Value) -> bool {
+        let Some(text) = scalar(value) else {
+            return false;
+        };
+        if let Comparison::Typed {
+            expected,
+            number,
+            negated,
+        } = &self.comparison
+        {
+            let equal = match (value, number) {
+                (Value::Number(actual), Some(target)) => {
+                    Decimal::parse(actual.as_str()).is_some_and(|d| d.compare(target).is_eq())
+                }
+                _ => value == expected,
+            };
+            equal != *negated
+        } else {
+            self.matches_text(text)
+        }
+    }
+
+    pub fn matches_text(&self, value: &str) -> bool {
+        match &self.comparison {
+            Comparison::Text { expected, negated } => (value == expected) != *negated,
+            Comparison::Ordered { op, expected } => {
+                let Some(actual) = Decimal::parse(value) else {
+                    return false;
+                };
+                let cmp = actual.compare(expected);
+                match op.as_str() {
+                    ">" => cmp.is_gt(),
+                    ">=" => cmp.is_ge(),
+                    "<" => cmp.is_lt(),
+                    _ => cmp.is_le(),
+                }
+            }
+            Comparison::Typed { .. } => false,
+        }
+    }
+}

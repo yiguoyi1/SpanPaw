@@ -1,0 +1,33 @@
+{
+  "manifest_version": "0.3",
+  "name": "spanpaw",
+  "display_name": "SpanPaw · Local files",
+  "description": "Read local PDF, Word, Excel, PowerPoint, images, ZIP and gzip. Query CSV/JSON, search files and return exact locations under a token budget. 本地只读，可跨文档定位、查表、预览图片、读取全文。",
+  "author": {
+    "name": "yiguoyi1",
+    "url": "https://github.com/yiguoyi1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yiguoyi1/SpanPaw"
+  },
+  "license": "LicenseRef-MITNC-1.0",
+  "server": {
+    "type": "binary",
+    "mcp_config": {
+      "args": [
+        "mcp",
+        "--root",
+        "${user_config.root}"
+      ]
+    }
+  },
+  "user_config": {
+    "root": {
+      "type": "directory",
+      "title": "Folder to read · 读取目录",
+      "description": "Choose a folder whose files the client may read. Access includes subfolders. 仅选择允许客户端读取的目录，包含子目录。",
+      "required": true
+    }
+  }
+}

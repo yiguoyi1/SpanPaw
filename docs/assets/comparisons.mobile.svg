@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="404" height="604" viewBox="0 0 404 604" role="img" aria-labelledby="title desc">
+<title id="title">Four tasks. Lower is better within each pair.</title><desc id="desc">Last of 25,000 Excel records · SpanPaw 23.13 ms · openpyxl 318.67 ms / JSON lookup · peak working set · SpanPaw 9.43 MiB · jq 63.17 MiB / Recover 250 scattered byte edits · SpanPaw 1,262 tokens · cmp -l 1,925 tokens / Read a short log in full · SpanPaw 438 tokens · cat 360 tokens</desc>
+<style>
+svg{--paper:#fff9ef;--ink:#50352d;--note:#735348;--line:#e6ccae;--card:#fffefa;
+    --rose:#ffe3eb;--berry:#8f3353;--pink:#e57596;--sky:#e0efff;--blue:#23547f;
+    --denim:#659ed2;--honey:#ffedba;--amber:#80500e;--rail:#f1e8df;
+    font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif}
+path{stroke-linejoin:round;stroke-linecap:round}
+@media(prefers-color-scheme:dark){
+svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
+    --rose:#5a3045;--berry:#ffd1df;--pink:#ffa0bc;--sky:#223f5e;--blue:#d2eaff;
+    --denim:#97c7fd;--honey:#543818;--amber:#ffdd91;--rail:#53404b}}
+</style>
+<rect x="1" y="1" width="402" height="602" rx="22" fill="var(--paper)" stroke="var(--line)" stroke-width="1.5"/>
+<rect x="12" y="12" width="380" height="138" rx="15" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="29" y="44" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">Last of 25,000 Excel records</text>
+<text x="29" y="84" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
+<rect x="117" y="71" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="71" width="11.11" height="14" rx="7" fill="var(--pink)"/>
+<text x="376" y="84" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">23.13 ms</text>
+<text x="29" y="123" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">openpyxl</text>
+<rect x="117" y="110" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="110" width="153.0" height="14" rx="7" fill="var(--denim)"/>
+<text x="376" y="123" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">318.67 ms</text>
+<rect x="12" y="159" width="380" height="138" rx="15" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="29" y="191" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">JSON lookup · peak working set</text>
+<text x="29" y="231" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
+<rect x="117" y="218" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="218" width="22.84" height="14" rx="7" fill="var(--pink)"/>
+<text x="376" y="231" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">9.43 MiB</text>
+<text x="29" y="270" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">jq</text>
+<rect x="117" y="257" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="257" width="153.0" height="14" rx="7" fill="var(--denim)"/>
+<text x="376" y="270" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">63.17 MiB</text>
+<rect x="12" y="306" width="380" height="138" rx="15" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="29" y="338" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">Recover 250 scattered byte edits</text>
+<text x="29" y="378" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
+<rect x="117" y="365" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="365" width="100.3" height="14" rx="7" fill="var(--pink)"/>
+<text x="376" y="378" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">1,262 tokens</text>
+<text x="29" y="417" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">cmp -l</text>
+<rect x="117" y="404" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="404" width="153.0" height="14" rx="7" fill="var(--denim)"/>
+<text x="376" y="417" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">1,925 tokens</text>
+<rect x="12" y="453" width="380" height="138" rx="15" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="29" y="485" font-size="18" fill="var(--ink)" font-weight="700" text-anchor="start">Read a short log in full</text>
+<text x="29" y="525" font-size="17" fill="var(--berry)" font-weight="650" text-anchor="start">SpanPaw</text>
+<rect x="117" y="512" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="512" width="153.0" height="14" rx="7" fill="var(--pink)"/>
+<text x="376" y="525" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">438 tokens</text>
+<text x="29" y="564" font-size="17" fill="var(--blue)" font-weight="650" text-anchor="start">cat</text>
+<rect x="117" y="551" width="153" height="14" rx="7" fill="var(--rail)"/>
+<rect x="117" y="551" width="125.75" height="14" rx="7" fill="var(--denim)"/>
+<text x="376" y="564" font-size="16" fill="var(--ink)" font-weight="650" text-anchor="end">360 tokens</text>
+</svg>
