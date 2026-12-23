@@ -1,4 +1,5 @@
 //! Logical text positions never imply byte offsets in the container.
+mod math;
 mod pdf;
 pub(crate) mod sections;
 mod symbol;
@@ -86,7 +87,7 @@ fn validate_resume(page: &Page, span: Span, count: usize) -> Result<()> {
 
 #[derive(Default)]
 struct Paragraphs {
-    texts: Option<Vec<Box<str>>>,
+    texts: Option<Vec<(Box<str>, bool)>>,
     cost: usize,
 }
 impl crate::extraction::Retained for Paragraphs {
@@ -112,41 +113,49 @@ fn word_page(
     let keep = req.num("limit").unwrap_or(50) as usize + 1;
     let mut selected = Vec::new();
     let mut hits = 0;
-    let mut select = |i: usize, text: &str| {
+    let mut affected = 0usize;
+    let mut omitted = Vec::new();
+    let mut select = |i: usize, text: &str, math_omitted: bool| {
         let index = i as u64;
-        if index < from
-            || index >= span.end
-            || (!counting && selected.len() == keep)
-            || needle.is_some_and(|s| !text.contains(s))
-        {
+        if index < from || index >= span.end {
+            return;
+        }
+        // Warn even if a missing expression is precisely why search found no paragraph.
+        if math_omitted {
+            affected += 1;
+            if omitted.len() < 8 {
+                omitted.push(index + 1);
+            }
+        }
+        if (!counting && selected.len() == keep) || needle.is_some_and(|s| !text.contains(s)) {
             return;
         }
         hits += 1;
         if !counting {
-            selected.push((index, (!locations).then(|| text.to_owned())));
+            selected.push((index, (!locations).then(|| text.to_owned()), math_omitted));
         }
     };
     let count = if let Some(texts) = cached.as_ref().and_then(|c| c.texts.as_ref()) {
-        for (i, text) in texts
+        for (i, (text, math_omitted)) in texts
             .iter()
             .enumerate()
             .take(span.end.min(texts.len() as u64) as usize)
             .skip(from.min(texts.len() as u64) as usize)
         {
-            select(i, text);
+            select(i, text, *math_omitted);
         }
         texts.len()
     } else {
         let mut stored = cached.as_ref().map(|_| Vec::new());
         let mut cost = 0;
-        let count = word::scan(data, |i, text| {
-            select(i, text);
+        let count = word::scan(data, |i, text, math_omitted| {
+            select(i, text, math_omitted);
             if stored.is_some() {
                 cost += text.len() + 48;
                 if cost > crate::extraction::MAX_PARSED {
                     stored = None;
                 } else if let Some(v) = &mut stored {
-                    v.push(text.as_str().into());
+                    v.push((text.into(), math_omitted));
                 }
             }
         })?;
@@ -158,15 +167,21 @@ fn word_page(
     };
     validate_resume(&page, span, count)?;
     page.document("paragraphs", count);
+    if affected > 0 {
+        page.annotate(json!({"math_omissions":{"total":affected,"paragraphs":omitted}}));
+    }
     if counting {
-        return page.count_result(hits, true);
+        return page.count_result(hits, affected == 0);
     }
     let mut items = selected.into_iter();
     page.collect(|| {
-        Ok(items.next().map(|(index, text)| {
+        Ok(items.next().map(|(index, text, math_omitted)| {
             let mut item = json!({"at":{"paragraph":index+1}});
             if let Some(text) = text {
                 item["value"] = text.into();
+                if math_omitted {
+                    item["math_omitted"] = true.into();
+                }
             }
             (
                 Pos {

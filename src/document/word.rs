@@ -1,5 +1,6 @@
 //! Only the main Word story is read. Relationships, external entities,
 //! macros, field instructions and deleted text are never evaluated.
+use super::math::{is_math, Action, Math};
 use crate::{
     error::{Fault, Result},
     source::{MAX_DOCUMENT, MAX_RECORD},
@@ -21,7 +22,7 @@ fn is_word(ns: &ResolveResult<'_>) -> bool {
         b"http://purl.oclc.org/ooxml/wordprocessingml/main"))
 }
 
-pub fn scan(data: &[u8], visit: impl FnMut(usize, &mut String)) -> Result<usize> {
+pub fn scan(data: &[u8], visit: impl FnMut(usize, &str, bool)) -> Result<usize> {
     let mut zip = crate::archive::open_zip(data)?;
     let main = zip.by_name("word/document.xml").map_err(|_| bad())?;
     if !main.is_file() {
@@ -45,13 +46,15 @@ pub fn scan(data: &[u8], visit: impl FnMut(usize, &mut String)) -> Result<usize>
     parse(&xml, visit)
 }
 
-fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize> {
+fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, bool)) -> Result<usize> {
     let mut reader = Reader::from_reader(xml);
     let mut namespaces = NamespaceResolver::default();
     let mut scopes = Vec::new();
     reader.config_mut().expand_empty_elements = true;
     let mut count = 0;
     let mut text = String::new();
+    let mut math = Math::default();
+    let mut math_omitted = false;
     let (mut depth, mut skip) = (0usize, 0usize);
     // Record the opening depth. The reader checks matched end tags, so
     // closing a run never needs a second namespace lookup.
@@ -82,6 +85,17 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
                         || !is_word(&namespaces.resolve_element(e.name()).0)
                     {
                         return Err(bad());
+                    }
+                    continue;
+                }
+                if paragraph != 0
+                    && (math.active() || key == b"oMath")
+                    && is_math(&namespaces.resolve_element(e.name()).0)
+                {
+                    match math.open(&e, depth, &mut text) {
+                        Action::Text => inside = depth,
+                        Action::Skip => skip = depth,
+                        Action::Continue => {}
                     }
                     continue;
                 }
@@ -128,6 +142,9 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
                 }
             }
             Event::End(_) => {
+                if math.active() {
+                    math_omitted |= math.close(depth, &mut text);
+                }
                 if scopes.last() == Some(&depth) {
                     scopes.pop();
                     namespaces.pop();
@@ -145,7 +162,8 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
                     if count >= 200_000 {
                         return Err(Fault::limit("DOCX exceeds 200000 paragraphs."));
                     }
-                    visit(count, &mut text);
+                    visit(count, &text, math_omitted);
+                    math_omitted = false;
                     count += 1;
                     text.clear();
                     paragraph = 0;

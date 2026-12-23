@@ -249,6 +249,177 @@ fn call(r: &Path, op: &str, args: Value) -> Value {
 }
 
 #[test]
+fn word_math_runs_keep_literal_values_positions_and_only_visible_text() {
+    let w = workspace();
+    let r = w.path();
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+        <w:body>
+          <w:p><w:r><w:t>Result = </w:t></w:r><m:oMath>
+            <m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr/><m:t>37.5&#xB1;</m:t></m:r><m:r><m:t>0.08</m:t></m:r>
+          </m:oMath><w:r><w:t> mg/L</w:t></w:r></w:p>
+          <w:p><w:r><w:t>Result = 37.5±0.08 mg/L</w:t></w:r></w:p>
+          <w:p><m:oMathPara><m:oMath><m:r><m:t>p&lt;0.001</m:t></m:r>
+            <w:del><m:r><m:t>deleted</m:t></m:r></w:del></m:oMath></m:oMathPara>
+            <m:t>outside</m:t><x:oMath xmlns:x="urn:other"><x:r><x:t>foreign</x:t></x:r></x:oMath></w:p>
+          <w:p><x:oMath xmlns:x="http://purl.oclc.org/ooxml/officeDocument/math">
+            <x:r><x:t><![CDATA[1<2]]></x:t></x:r></x:oMath></w:p>
+        </w:body></w:document>"#;
+    let data = word(xml);
+    fs::write(r.join("math.docx"), &data).unwrap();
+    let read = run(r, &["read", "math.docx"]);
+    let values = read["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["value"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        values,
+        [
+            "Result = 37.5±0.08 mg/L",
+            "Result = 37.5±0.08 mg/L",
+            "p<0.001",
+            "1<2"
+        ]
+    );
+    assert!(read.get("math_omissions").is_none());
+    assert_eq!(
+        call(r, "read", json!({"resource":"math.docx"}))["structuredContent"],
+        read
+    );
+    let search = run(
+        r,
+        &["search", "math.docx", "--contains", "37.5", "--locations"],
+    );
+    assert_eq!(
+        search["items"],
+        json!([{"at":{"paragraph":1}},{"at":{"paragraph":2}}])
+    );
+    assert_eq!(
+        call(
+            r,
+            "search",
+            json!({"resource":"math.docx","contains":"37.5","locations":true})
+        )["structuredContent"],
+        search
+    );
+    let count = run(r, &["search", "math.docx", "--contains", "37.5", "--count"]);
+    assert_eq!(count["count"], 2);
+    assert_eq!(count["exact"], true);
+    let bytes = run(r, &["read", "math.docx", "--full"]);
+    assert_eq!(
+        STANDARD
+            .decode(bytes["data_b64"].as_str().unwrap())
+            .unwrap(),
+        data
+    );
+}
+
+#[test]
+fn word_math_keeps_groups_distinct_and_reports_untranscribed_paragraphs() {
+    let w = workspace();
+    let r = w.path();
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+    <w:body>
+      <w:p><m:oMath><m:f><m:fPr><m:ctrlPr><w:rPr/></m:ctrlPr></m:fPr>
+        <m:num><m:r><m:t>12</m:t></m:r></m:num><m:den><m:r><m:t>34</m:t></m:r></m:den>
+      </m:f></m:oMath></w:p>
+      <w:p><m:oMath><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e>
+          <m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:oMath></w:p>
+      <w:p><w:r><w:t>12</w:t></w:r><m:oMath><m:m><m:mr>
+        <m:e><m:r><m:t>11</m:t></m:r></m:e><m:e><m:r><m:t>22</m:t></m:r></m:e>
+      </m:mr></m:m></m:oMath><w:r><w:t>34</w:t></w:r></w:p>
+      <w:p><m:oMath><m:f><m:fPr><m:type m:val="noBar"/></m:fPr>
+        <m:num><m:r><m:t>3</m:t></m:r></m:num><m:den><m:r><m:t>4</m:t></m:r></m:den>
+      </m:f></m:oMath></w:p>
+    </w:body></w:document>"#;
+    fs::write(r.join("math.docx"), word(xml)).unwrap();
+    let read = run(r, &["read", "math.docx"]);
+    assert_eq!(read["items"][0]["value"], "(12)/(34)");
+    assert_eq!(read["items"][1]["value"], "(x)^(2)");
+    assert_eq!(read["items"][2]["value"], "12\u{fffc}34");
+    assert_eq!(read["items"][2]["math_omitted"], true);
+    assert_eq!(read["items"][3]["value"], "\u{fffc}");
+    let warnings = json!({"total":2,"paragraphs":[3,4]});
+    assert_eq!(read["math_omissions"], warnings);
+    let found = run(
+        r,
+        &["search", "math.docx", "--contains", "1234", "--locations"],
+    );
+    assert_eq!(found["items"], json!([]));
+    assert_eq!(found["math_omissions"], warnings);
+    let count = decode(
+        &cmd(r, &["search", "math.docx", "--contains", "12", "--count"])
+            .output()
+            .unwrap(),
+        5,
+    );
+    assert_eq!(count["count"], 2);
+    assert_eq!(count["exact"], false);
+    assert_eq!(count["state"], "partial");
+    assert_eq!(count["math_omissions"], warnings);
+    let mcp = call(
+        r,
+        "search",
+        json!({"resource":"math.docx","contains":"12","count":true}),
+    );
+    assert_eq!(mcp["structuredContent"], count);
+    let safe = run(r, &["read", "math.docx", "--paragraphs", "1-2"]);
+    assert_eq!(safe["items"].as_array().unwrap().len(), 2);
+    assert!(safe.get("math_omissions").is_none());
+}
+
+#[test]
+fn word_math_warnings_follow_the_cursor_and_stay_bounded() {
+    let w = workspace();
+    let r = w.path();
+    let row = r#"<w:p><m:oMath><m:m/></m:oMath>
+        <m:oMath><m:sSubSup><m:e><m:r><m:t>A</m:t></m:r></m:e>
+        <m:sub><m:r><m:t>9</m:t></m:r></m:sub>
+        <m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup></m:oMath>
+        <m:oMath><m:m/></m:oMath></w:p>"#;
+    let xml = format!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>{}
+        <w:p><w:r><w:t>safe</w:t></w:r></w:p></w:body></w:document>"#,
+        row.repeat(10)
+    );
+    fs::write(r.join("math.docx"), word(&xml)).unwrap();
+    let mut cursor: Option<String> = None;
+    for i in 1..=11 {
+        let mut opts = vec![
+            "read",
+            "math.docx",
+            "--limit",
+            "1",
+            "--max-bytes",
+            "410",
+            "--compact",
+        ];
+        if let Some(s) = cursor.as_deref() {
+            opts.extend(["--cursor", s]);
+        }
+        let result = cmd(r, &opts).output().unwrap();
+        assert!(result.stdout.len() <= 410);
+        let page = decode(&result, 0);
+        assert_eq!(page["items"][0]["at"]["paragraph"], i);
+        if i <= 10 {
+            let expected: Vec<_> = (i..=10).take(8).collect();
+            assert_eq!(
+                page["math_omissions"],
+                json!({"total":11-i,"paragraphs":expected})
+            );
+            assert_eq!(page["items"][0]["value"], "\u{fffc}(A)_(9)^(2)\u{fffc}");
+            cursor = Some(page["next"].as_str().unwrap().to_owned());
+        } else {
+            assert!(page.get("math_omissions").is_none());
+            assert_eq!(page["items"][0]["value"], "safe");
+            assert_eq!(page["state"], "done");
+        }
+    }
+}
+
+#[test]
 fn word_tab_stops_are_not_content_but_tabs_in_runs_survive() {
     let w = workspace();
     let r = w.path();
