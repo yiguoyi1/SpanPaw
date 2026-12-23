@@ -146,6 +146,47 @@ fn call(r: &Path, op: &str, args: Value) -> Value {
 }
 
 #[test]
+fn word_tab_stops_are_not_content_but_tabs_in_runs_survive() {
+    let w = workspace();
+    let r = w.path();
+    let xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body>
+        <w:p><w:r><w:t>B017</w:t></w:r></w:p>
+        <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/>
+          <w:tab w:val="clear" w:pos="2880"/></w:tabs></w:pPr><w:r><w:t>B017</w:t></w:r></w:p>
+        <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1440"/></w:tabs></w:pPr>
+          <w:r><w:t>B017</w:t><w:tab/><w:t>37</w:t></w:r></w:p>
+        <w:p><w:pPr><w:tabs><w:tab w:pos="720"/></w:tabs></w:pPr></w:p>
+        <w:p><w:hyperlink><w:r><w:tab/><w:t>real</w:t><w:ptab/></w:r></w:hyperlink>
+          <w:del><w:r><w:tab/></w:r></w:del></w:p>
+      </w:body>
+    </w:document>"#;
+    fs::write(r.join("tabs.docx"), word(xml)).unwrap();
+    let read = run(r, &["read", "tabs.docx"]);
+    let values = read["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["value"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(values, ["B017", "B017", "B017\t37", "", "\treal\t"]);
+    let find = run(
+        r,
+        &["search", "tabs.docx", "--contains", "\t", "--locations"],
+    );
+    assert_eq!(
+        find["items"],
+        json!([{"at":{"paragraph":3}},{"at":{"paragraph":5}}])
+    );
+    let mcp = call(
+        r,
+        "search",
+        json!({"resource":"tabs.docx","contains":"\t","locations":true}),
+    );
+    assert_eq!(mcp["structuredContent"], find);
+}
+
+#[test]
 fn word_paragraphs_preserve_runs_spaces_breaks_and_table_order_without_instructions() {
     let w = workspace();
     let r = w.path();

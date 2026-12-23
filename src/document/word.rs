@@ -56,7 +56,7 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
     // Record the opening depth. The reader checks matched end tags, so
     // closing a run never needs a second namespace lookup.
     let (mut body, mut seen, mut closed) = (false, false, false);
-    let (mut paragraph, mut inside) = (0usize, 0usize);
+    let (mut paragraph, mut run, mut inside) = (0usize, 0usize, 0usize);
     loop {
         let event = reader.read_event().map_err(|_| bad())?;
         match event {
@@ -92,6 +92,7 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
                         | b"moveFrom"
                         | b"txbxContent"
                         | b"p"
+                        | b"r"
                         | b"t"
                         | b"tab"
                         | b"ptab"
@@ -116,8 +117,10 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
                         }
                         paragraph = depth;
                     }
+                    b"r" if paragraph != 0 => run = depth,
                     b"t" if paragraph != 0 => inside = depth,
-                    b"tab" | b"ptab" if paragraph != 0 => text.push('\t'),
+                    // w:tabs/w:tab declares a tab stop. Only a run's child emits text.
+                    b"tab" | b"ptab" if run != 0 && depth == run + 1 => text.push('\t'),
                     b"br" | b"cr" if paragraph != 0 => text.push('\n'),
                     b"noBreakHyphen" if paragraph != 0 => text.push('\u{2011}'),
                     b"softHyphen" if paragraph != 0 => text.push('\u{ad}'),
@@ -131,6 +134,9 @@ fn parse(xml: &[u8], mut visit: impl FnMut(usize, &mut String)) -> Result<usize>
                 }
                 if skip == depth {
                     skip = 0;
+                }
+                if run == depth {
+                    run = 0;
                 }
                 if inside == depth {
                     inside = 0;
