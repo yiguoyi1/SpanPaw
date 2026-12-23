@@ -1,6 +1,7 @@
 //! Built-in Type 1 Symbol has its own character codes. lopdf 0.42 otherwise
 //! falls back to StandardEncoding and silently turns a micro sign into "m".
-use lopdf::{Dictionary, Document, Error, Object, ObjectId, Stream};
+use lopdf::{dictionary, Dictionary, Object, Stream};
+use std::sync::LazyLock;
 
 // Adobe Symbol Encoding to Unicode, version 1.0 (Unicode, Inc.).
 // https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
@@ -17,39 +18,18 @@ fn needs_map(font: &Dictionary) -> bool {
         && !font.has(b"FontDescriptor")
 }
 
-// A font can be indirect, or nested directly under Resources / Font / name.
-// Each indirect object is visited once. Never chase references recursively.
-fn attach(dict: &mut Dictionary, depth: u8, id: ObjectId) -> bool {
-    if needs_map(dict) {
-        dict.set("ToUnicode", id);
-        return true;
-    }
-    let mut changed = false;
-    if depth > 0 {
-        for (_, child) in dict.iter_mut() {
-            if let Object::Dictionary(child) = child {
-                changed |= attach(child, depth - 1, id);
-            }
+// Resolve the fallback only for fonts that are actually selected. A form
+// may declare its own inline font or reuse a name from the surrounding page.
+pub(super) fn effective_font(font: &Dictionary) -> &Dictionary {
+    static SYMBOL: LazyLock<Dictionary> = LazyLock::new(|| {
+        dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Symbol",
+            "ToUnicode" => Stream::new(Dictionary::new(), CMAP.to_vec())
         }
+    });
+    if needs_map(font) {
+        &SYMBOL
+    } else {
+        font
     }
-    changed
-}
-
-pub(super) fn install(doc: &mut Document) -> lopdf::Result<()> {
-    let highest = doc.objects.keys().next_back().map_or(0, |key| key.0);
-    let next = doc.max_id.max(highest).checked_add(1);
-    let id = (next.unwrap_or_default(), 0);
-    let mut used = false;
-    for object in doc.objects.values_mut() {
-        if let Object::Dictionary(dict) = object {
-            used |= attach(dict, 3, id);
-        }
-    }
-    if used {
-        // One shared stream in the private extraction tree, never the source PDF.
-        doc.max_id = next.ok_or_else(|| Error::Syntax("Invalid PDF object number".into()))?;
-        doc.objects
-            .insert(id, Stream::new(Dictionary::new(), CMAP.to_vec()).into());
-    }
-    Ok(())
 }

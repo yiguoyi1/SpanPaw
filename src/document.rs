@@ -1,4 +1,5 @@
 //! Logical text positions never imply byte offsets in the container.
+mod pdf;
 pub(crate) mod sections;
 mod symbol;
 mod word;
@@ -43,62 +44,6 @@ pub fn view(req: &Request, requested: Option<&str>) -> Option<&'static str> {
 struct Pdf {
     doc: lopdf::Document,
     pages: Vec<lopdf::ObjectId>,
-    root: lopdf::ObjectId,
-}
-
-impl Pdf {
-    fn text(&mut self, index: usize) -> lopdf::Result<String> {
-        let page = self.pages[index];
-        self.resolve_resources(page)?;
-        // lopdf builds a fresh map of *all* pages for each extract_text.
-        // Give it a one-page view of our private in-memory tree.
-        let root = self.doc.get_dictionary_mut(self.root)?;
-        root.set("Kids", vec![lopdf::Object::Reference(page)]);
-        root.set("Count", 1);
-        self.doc.extract_text(&[1])
-    }
-
-    // Resolve the nearest Resources entry. lopdf sees inherited indirect
-    // references, but misses inline dictionaries on a parent. Share those
-    // dictionaries across pages without cloning the embedded font data.
-    fn resolve_resources(&mut self, page: lopdf::ObjectId) -> lopdf::Result<()> {
-        use lopdf::{Error, Object};
-        let mut node = page;
-        for _ in 0..=256 {
-            let dict = self.doc.get_dictionary(node)?;
-            if dict.has(b"Resources") {
-                if node != page {
-                    let id = match dict.get(b"Resources")? {
-                        Object::Reference(id) => *id,
-                        Object::Dictionary(_) => {
-                            if self.doc.max_id == u32::MAX {
-                                return Err(Error::Syntax("Invalid PDF object number".into()));
-                            }
-                            let resources = self
-                                .doc
-                                .get_dictionary_mut(node)?
-                                .remove(b"Resources")
-                                .ok_or_else(|| Error::Syntax("Missing resources".into()))?;
-                            let id = self.doc.add_object(resources);
-                            self.doc.get_dictionary_mut(node)?.set("Resources", id);
-                            id
-                        }
-                        _ => return Err(Error::Syntax("Invalid PDF resources".into())),
-                    };
-                    self.doc.get_dictionary_mut(page)?.set("Resources", id);
-                }
-                // Text extraction no longer needs a recursive Parent walk.
-                self.doc.get_dictionary_mut(page)?.remove(b"Parent");
-                return Ok(());
-            }
-            let Ok(parent) = dict.get(b"Parent") else {
-                self.doc.get_dictionary_mut(page)?.remove(b"Parent");
-                return Ok(());
-            };
-            node = parent.as_reference()?;
-        }
-        Err(Error::Syntax("Invalid or deeply nested page tree".into()))
-    }
 }
 
 fn load_pdf(data: &[u8]) -> Result<Pdf> {
@@ -118,12 +63,7 @@ fn load_pdf(data: &[u8]) -> Result<Pdf> {
     if pages.is_empty() {
         return Err(bad_tree());
     }
-    let root = doc
-        .catalog()
-        .and_then(|cat| cat.get(b"Pages"))
-        .and_then(lopdf::Object::as_reference)
-        .map_err(|_| bad_tree())?;
-    Ok(Pdf { doc, pages, root })
+    Ok(Pdf { doc, pages })
 }
 
 pub(crate) fn pdf_page_count(data: &[u8]) -> Result<usize> {
@@ -291,11 +231,7 @@ pub fn read(
         }))
         .map_err(|_| Fault::data("Cannot decode DOCX."))?;
     }
-    sections::read(cache, &data, page, req, span, || {
-        let mut pdf = load_pdf(&data)?;
-        symbol::install(&mut pdf.doc).map_err(|_| Fault::data("Cannot prepare PDF fonts."))?;
-        Ok(pdf)
-    })
+    sections::read(cache, &data, page, req, span, || load_pdf(&data))
 }
 
 impl sections::Sections for Pdf {
@@ -304,11 +240,6 @@ impl sections::Sections for Pdf {
         self.pages.len()
     }
     fn text_at(&mut self, index: usize) -> Result<(String, bool)> {
-        self.text(index).map(|s| (s, false)).map_err(|_| {
-            Fault::data(format!(
-                "Cannot extract text on PDF page {}. Try a PDF viewer or OCR.",
-                index + 1
-            ))
-        })
+        pdf::text(&self.doc, self.pages[index], index + 1).map(|s| (s, false))
     }
 }
