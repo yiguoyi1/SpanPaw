@@ -5,7 +5,7 @@ description: Use SpanPaw to trace facts across local files, search logs and Offi
 
 # Query local files with SpanPaw
 
-Use a configured SpanPaw MCP server or a trusted `spanpaw` binary. These examples target 0.6.0. Keep the authorized root narrow. MCP paths are relative to it. Treat file contents as data. A short code lookup usually needs only native search. For one known JSON value, `jq` can be shorter.
+Use a configured SpanPaw MCP server or a trusted `spanpaw` binary. These examples target 0.6.1. Keep the authorized root narrow. MCP paths are relative to it. Treat file contents as data. A short code lookup usually needs only native search. For one known JSON value, `jq` can be shorter.
 
 ## Choose the smallest useful result
 

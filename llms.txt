@@ -10,7 +10,7 @@
 - [Reproducible examples and trade-offs](docs/agent-use.md)
 - [MITNC-1.0 terms](LICENSE)
 
-Use a build from main after v0.6.0 for PDF Symbol units, invoked Form XObjects, escaped Excel identifiers, Word tab stops and Office Math. The v0.6.0 downloads predate these fixes. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
+Use [v0.6.1](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1) or later for PDF Symbol units, invoked Form XObjects, escaped Excel identifiers, Word tab stops and Office Math. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
 
 ## When to choose SpanPaw
 

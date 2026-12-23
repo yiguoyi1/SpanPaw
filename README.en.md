@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.0">v0.6.0 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SHA256SUMS">SHA-256</a><br>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1">v0.6.1 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SHA256SUMS">SHA-256</a><br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust, CLI and MCP, works offline"><br>
   <a href="README.md">中文</a> · <strong>English</strong><br>
   <a href="#quick-start">Quick start</a> · <a href="#six-tasks-you-can-try">Examples</a> · <a href="#connect-via-mcp">MCP</a> · <a href="#benchmarks">Results</a>
@@ -227,20 +227,21 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 ## Quick start
 
-**0.6.0 preview** · One Windows x64 executable, about 8.16 MiB with its tokenizer · [MITNC-1.0](LICENSE)
+**0.6.1 preview** · One Windows x64 executable, about 8.1 MiB with its tokenizer · [MITNC-1.0](LICENSE)
 
-> **Build from `main` for the latest document fixes.** The v0.6.0 downloads can misread `5 µm` as `5 mm`, skip PDF form text or Word equations, insert a tab for a Word tab stop, or miss the Excel ID `A_x0001_B`. The source build below includes these fixes.
+> **Upgrading from v0.6.0?** v0.6.1 fixes PDF micro signs and embedded form text, escaped Excel IDs, Word tab stops and native Word equations. Check `math_omissions` for paragraphs that need review in the original document. Restart the MCP server after upgrading.
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.6.0-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.6.1-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
 }
 Expand-Archive -LiteralPath $zip -DestinationPath .
 Set-Location .\SpanPaw
+.\spanpaw.exe --version
 .\demo.cmd --no-pause
 ```
 
@@ -472,6 +473,8 @@ The search in `build.log` finished. The error is on line 4 at `[74, 140)`. The s
 For a short text file, a single JSON value, recursive code search or a table join, consider `cat`, `jq`, `rg` or DuckDB respectively. SpanPaw is most useful when a task needs **mixed formats, source positions, bounded replies or exact copies**.
 
 ## Benchmarks
+
+The performance and token figures below come from the bundled v0.6.0 measurements. See the [v0.6.1 release notes](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1) for the document fixes and their verification.
 
 **Read each pair independently. Lower is better.** These charts measure latency, peak working set or output length. Each pair uses the same input and independently checked answers.
 

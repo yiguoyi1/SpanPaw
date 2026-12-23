@@ -1,4 +1,4 @@
-# SpanPaw 0.6.0 user guide
+# SpanPaw 0.6.1 user guide
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.en.md) · [Tool comparisons](tool-comparison.md)
 
@@ -6,7 +6,7 @@ A shared Rust core handles local files, directories and standard streams. The CL
 
 ## Check units, identifiers and equations
 
-These fixes are available on `main` after the v0.6.0 preview. Build with `cargo build --release --locked`, point both the CLI and MCP client to the new executable, and restart any resident server.
+The [v0.6.1 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1) includes these fixes. Run `spanpaw --version` and check for `spanpaw 0.6.1`. Update the MCP executable path or reinstall the MCPB, then restart the server. Read affected documents again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.

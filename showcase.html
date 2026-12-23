@@ -130,7 +130,7 @@ footer{color:var(--muted);font-size:13px}
 <body>
 <header>
   <div class="top">
-    <div class="logo">SpanPaw <span class="badge">v0.6.0</span></div>
+    <div class="logo">SpanPaw <span class="badge">v0.6.1</span></div>
     <div class="tabs" id="language" role="group" aria-label="Language"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
   </div>
   <div class="hero">
@@ -412,13 +412,13 @@ function chart(){
   ];
   txt("insight",insight[index]);
   const single = tokens && index === 3;
-  txt("method",tokens ?
+  txt("method",data.versions.spanpaw + " · " + (tokens ?
     (single ? t("同一个 1,286 字节的 JSONL 样例，完整传输一次，按 o200k_base 计数。",
                 "One complete read of the same 1,286-byte JSONL sample, counted with o200k_base.")
             : t("每条命令实测 31 轮，核对所需答案后统计完整标准输出的 token 中位数。越短越省。",
                 "Median stdout tokens from 31 runs per command, with every answer checked. Shorter is cheaper."))
     :t("Windows x64 · 每项预热一次，31 轮逐轮核对结果。时间越短越快。",
-       "Windows x64 · One warmup and 31 verified rounds per task. Lower is faster."));
+       "Windows x64 · One warmup and 31 verified rounds per task. Lower is faster.")));
   txt("method-detail",tokens ?
     t("包含换行，使用 o200k_base。未计入命令、提示词和模型调用。",
       "Includes final LF, measured with o200k_base. Excludes arguments, prompts and model calls.")

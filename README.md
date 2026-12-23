@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.0">v0.6.0 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SHA256SUMS">SHA-256</a><br>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1">v0.6.1 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SHA256SUMS">SHA-256</a><br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust 编写，支持 CLI 和 MCP，可离线运行"><br>
   <strong>中文</strong> · <a href="README.en.md">English</a><br>
   <a href="#快速上手">快速上手</a> · <a href="#六种用法与实测结果">六个示例</a> · <a href="#接入-mcp">MCP</a> · <a href="#实测对照">实测对照</a>
@@ -227,20 +227,21 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 ## 快速上手
 
-**0.6.0 预览版** · Windows x64 单个程序约 8.16 MiB，内含分词器 · [MITNC-1.0](LICENSE)
+**0.6.1 预览版** · Windows x64 单个程序约 8.1 MiB，内含分词器 · [MITNC-1.0](LICENSE)
 
-> **处理文档时，建议从 `main` 构建。** v0.6.0 下载包可能把 `5 µm` 读成 `5 mm`、漏读 PDF 内嵌文字块或 Word 公式、把制表位读成 Tab，或漏查 Excel 编号 `A_x0001_B`。下方源码构建包含这些修复。
+> **建议从 v0.6.0 升级。** v0.6.1 修复 PDF 微米单位误读和内嵌文字漏查、Excel 编号转义、Word 制表位和原生公式读取。遇到暂不支持的公式时，`math_omissions` 会提示回看哪些段落。升级后请重启 MCP 服务。
 
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.1/SpanPaw-v0.6.1-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell
-$zip = 'SpanPaw-v0.6.0-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.6.1-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
 }
 Expand-Archive -LiteralPath $zip -DestinationPath .
 Set-Location .\SpanPaw
+.\spanpaw.exe --version
 .\demo.cmd --no-pause
 ```
 
@@ -472,6 +473,8 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 遇到短文本、已知的单个 JSON 值、递归搜源码或多表关联，`cat`、`jq`、`rg` 和 DuckDB 各有优势。SpanPaw 更适合需要**跨格式、精确位置、受控返回或原样交付**的任务。
 
 ## 实测对照
+
+下方性能和 token 数据来自 v0.6.0，原始记录随包提供。v0.6.1 的文档修复和复测范围见[发行说明](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.6.1)。
 
 **各组独立读数，数值越小越好。** 表格取值、工作集和输出长度是三种不同指标。对比时使用相同输入，独立核对交付结果。
 

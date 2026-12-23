@@ -146,6 +146,8 @@ def check(app, codex, home, exercise=False):
     (project / "old.bin").write_bytes(b"a-b-c")
     (project / "new.bin").write_bytes(b"x-y-z")
     env = isolated_environment(home)
+    product = subprocess.check_output([exe, "--version"], cwd=home, env=env, timeout=15).decode().strip()
+    require(product.startswith("spanpaw "), "Unexpected program version")
     tools = "inspect,read,query,search,diff"
     config = subprocess.check_output(
         [exe, "mcp", "--root", project, "--tools", tools, "--print-config", "--client", "codex"],
@@ -197,7 +199,7 @@ def check(app, codex, home, exercise=False):
     reader.start()
     try:
         request(1, "initialize", {"clientInfo": {"name": "spanpaw_check", "title": "SpanPaw",
-                                                "version": "0.6.0"},
+                                                "version": product.removeprefix("spanpaw ")},
                                   "capabilities": {"experimentalApi": True}})
         request(None, "initialized", {})
         listing = request(2, "skills/list", {"cwds": [str(project)], "forceReload": True})
