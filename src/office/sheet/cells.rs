@@ -101,21 +101,79 @@ impl Rect {
     }
 }
 
+// ST_Xstring is encoded per XML text element. Decode after XML entities
+// have been resolved but before joining this element to the next rich run.
+fn decode_xstring(buf: &mut String, start: usize) {
+    fn unit(s: &str) -> Option<u16> {
+        let hex = s.strip_prefix("_x")?.get(..5)?.strip_suffix('_')?;
+        if !hex.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+        u16::from_str_radix(hex, 16).ok()
+    }
+
+    let text = &buf[start..];
+    if text.len() < 7 {
+        return;
+    }
+    let mut decoded = String::new();
+    let mut copied = 0;
+    for (i, _) in text.match_indices("_x") {
+        if i < copied {
+            continue;
+        }
+        let tail = &text[i..];
+        let Some(first) = unit(tail) else { continue };
+        if first == 0x005f && unit(&tail[6..]).is_some() {
+            // _x005F_x0001_ protects the entire literal "_x0001_".
+            decoded.push_str(&text[copied..i]);
+            decoded.push_str(&tail[6..13]);
+            copied = i + 13;
+            continue;
+        }
+        let (ch, len) = if let Some(ch) = char::from_u32(first.into()) {
+            (ch, 7)
+        } else {
+            // Accept paired UTF-16 escapes. Preserve unpaired ones verbatim.
+            let Some(second) = unit(&tail[7..]) else {
+                continue;
+            };
+            let Some(Ok(ch)) = char::decode_utf16([first, second]).next() else {
+                continue;
+            };
+            (ch, 14)
+        };
+        decoded.push_str(&text[copied..i]);
+        decoded.push(ch);
+        copied = i + len;
+    }
+    if copied != 0 {
+        decoded.push_str(&text[copied..]);
+        buf.truncate(start);
+        buf.push_str(&decoded);
+    }
+}
+
 pub(super) fn strings(xml: &[u8]) -> Result<Vec<String>> {
     let mut items = Vec::new();
     let (mut inside, mut text, mut skip) = (0, 0, 0);
+    let mut start = 0;
     let mut buf = String::new();
     walk(xml, Ns::Sheet, b"sst", |depth, node| {
         match node {
             Node::Start(t) if t.ns == Ns::Sheet && skip == 0 => match t.name {
                 b"si" if depth == 2 => inside = depth,
                 b"rPh" | b"extLst" => skip = depth,
-                b"t" if inside != 0 => text = depth,
+                b"t" if inside != 0 => {
+                    text = depth;
+                    start = buf.len();
+                }
                 _ => {}
             },
             Node::Text(s) if text != 0 && depth == text => buf.push_str(s),
             Node::End => {
                 if depth == text {
+                    decode_xstring(&mut buf, start);
                     text = 0;
                 }
                 if depth == skip {
@@ -140,6 +198,7 @@ enum Type {
     Number,
     Shared,
     Text,
+    CachedString,
     Inline,
     Bool,
 }
@@ -149,7 +208,8 @@ impl Type {
             "n" => Self::Number,
             "s" => Self::Shared,
             "b" => Self::Bool,
-            "str" | "e" | "d" => Self::Text,
+            "str" => Self::CachedString,
+            "e" | "d" => Self::Text,
             "inlineStr" => Self::Inline,
             _ => return Err(bad()),
         })
@@ -157,7 +217,7 @@ impl Type {
     fn value(self, raw: &mut String, shared: &[String]) -> Result<Value> {
         let trimmed = raw.trim();
         Ok(match self {
-            Self::Text | Self::Inline => Value::String(std::mem::take(raw)),
+            Self::Text | Self::CachedString | Self::Inline => Value::String(std::mem::take(raw)),
             _ if trimmed.is_empty() => Value::Null,
             Self::Bool => match trimmed {
                 "0" | "false" => Value::Bool(false),
@@ -200,6 +260,7 @@ pub(super) fn visit(
         (false, false, false, false, 0, 0, 0);
     let mut typ = Type::Number;
     let mut raw = String::new();
+    let mut start = 0;
     let mut formula: Option<String> = None;
     let mut has_value = false;
     let (mut bytes, mut count) = (0usize, 0usize);
@@ -268,10 +329,14 @@ pub(super) fn visit(
                         return Err(bad());
                     }
                     value = depth;
+                    start = raw.len();
                     has_value = true;
                 }
                 (5, b"is") if in_cell && typ == Type::Inline => has_value = true,
-                (_, b"t") if in_cell && typ == Type::Inline && has_value => value = depth,
+                (_, b"t") if in_cell && typ == Type::Inline && has_value => {
+                    value = depth;
+                    start = raw.len();
+                }
                 (_, b"rPh" | b"extLst") => skip = depth,
                 _ => {}
             },
@@ -281,6 +346,9 @@ pub(super) fn visit(
             }
             Node::End => {
                 if depth == value {
+                    if matches!(typ, Type::Inline | Type::CachedString) {
+                        decode_xstring(&mut raw, start);
+                    }
                     value = 0;
                 }
                 if depth == calc {

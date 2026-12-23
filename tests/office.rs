@@ -23,6 +23,13 @@ fn parts(path: &Path, items: &[(&str, &str)]) {
     z.finish().unwrap();
 }
 fn workbook(r: &Path, body: &str) {
+    workbook_with_shared(
+        r,
+        body,
+        r#"<si><t>service</t></si><si><r><t>a</t></r><r><t>pi</t></r><rPh sb="0" eb="3"><t>phonetic</t></rPh></si>"#,
+    );
+}
+fn workbook_with_shared(r: &Path, body: &str, strings: &str) {
     let book = format!(
         r#"<workbook xmlns="{S}" xmlns:rel="{R}"><sheets>
     <sheet name="Hidden" sheetId="3" state="veryHidden" rel:id="h"/>
@@ -37,9 +44,7 @@ fn workbook(r: &Path, body: &str) {
     <Relationship Id="other" Type="{R}/hyperlink" Target="https://example.invalid/" TargetMode="External"/>
     </Relationships>"#
     );
-    let shared = format!(
-        r#"<sst xmlns="{S}"><si><t>service</t></si><si><r><t>a</t></r><r><t>pi</t></r><rPh sb="0" eb="3"><t>phonetic</t></rPh></si></sst>"#
-    );
+    let shared = format!(r#"<sst xmlns="{S}">{strings}</sst>"#);
     let data = format!(r#"<worksheet xmlns="{S}"><sheetData>{body}</sheetData></worksheet>"#);
     let other = format!(
         r#"<worksheet xmlns="{S}"><sheetData><row><c t="inlineStr"><is><t>private</t></is></c></row></sheetData></worksheet>"#
@@ -65,6 +70,93 @@ fn rejected(r: &Path, args: &[&str], code: &str) {
     assert!(!out.status.success(), "{args:?} {out:?}");
     let got: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(got["error"]["code"], code, "{got}");
+}
+
+#[test]
+fn escaped_workbook_ids_are_restored_once_before_search_and_query() {
+    let w = workspace();
+    let r = w.path();
+    let sheet = r#"
+    <row><c t="inlineStr"><is><t>id</t></is></c><c t="str"><v>count</v></c></row>
+    <row><c t="s"><v>0</v></c><c><v>37</v></c></row>
+    <row><c t="inlineStr"><is><t>B017</t></is></c><c><v>0</v></c></row>
+    <row><c t="inlineStr"><is><r><t>A_x005f_x0001_</t></r><r><t>B</t></r></is></c><c><v>5</v></c></row>
+    <row><c t="str"><f>"A_x0001_B"</f><v>A_x005F_x0001_B</v></c><c><v>7</v></c></row>"#;
+    workbook_with_shared(r, sheet, "<si><t>A_x005F_x0001_B</t></si>");
+    let cells = run(r, &["read", "data.XLSX", "--cells", "A2:B5"]);
+    assert_eq!(cells["items"][0]["value"], json!({"A":"A_x0001_B","B":37}));
+    assert_eq!(cells["items"][1]["value"]["A"], "B017");
+    assert_eq!(cells["items"][2]["value"]["A"], "A_x0001_B");
+    assert_eq!(cells["items"][3]["value"]["A"], "A_x0001_B");
+    assert_eq!(cells["items"][3]["formulas"]["A"], r#""A_x0001_B""#);
+    let hits = run(
+        r,
+        &[
+            "search",
+            "data.XLSX",
+            "--contains",
+            "A_x0001_B",
+            "--locations",
+        ],
+    );
+    assert_eq!(
+        hits["items"],
+        json!([{"at":{"row":2}},{"at":{"row":4}},{"at":{"row":5}}])
+    );
+    let row = run(
+        r,
+        &[
+            "query",
+            "data.XLSX",
+            "--where",
+            "id = A_x0001_B",
+            "--select",
+            "id,count",
+            "--first",
+        ],
+    );
+    assert_eq!(
+        row["items"],
+        json!([{"at":{"row":2},"value":{"id":"A_x0001_B","count":37}}])
+    );
+    let count = run(
+        r,
+        &["query", "data.XLSX", "--where", "id = A_x0001_B", "--count"],
+    );
+    assert_eq!(count["count"], 3);
+    let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+       "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+       "name":"io_query","arguments":{"resource":"data.XLSX","where":["id = A_x0001_B"],"select":["id","count"],"first":true}}});
+    let out = pipe(r, &["mcp", "--root", "."], format!("{rpc}\n").as_bytes());
+    let mcp: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(mcp["result"]["structuredContent"], row);
+}
+
+#[test]
+fn xstring_escapes_respect_xml_and_rich_text_boundaries() {
+    let w = workspace();
+    let r = w.path();
+    workbook_with_shared(
+        r,
+        r#"<row>
+      <c t="inlineStr"><is><t>中_x005F_x0041_&amp;_x005f_x005F_</t></is></c>
+      <c t="inlineStr"><is><t>ab_x000D__x0001_c</t></is></c>
+      <c t="inlineStr"><is><t>_xD83D__xDE00_</t></is></c>
+      <c t="inlineStr"><is><t>_xD800_/_xBAD_/_x+011_/_x123G_</t></is></c>
+      <c t="inlineStr"><is><r><t>_x00</t></r><r><t>41_</t></r></is></c>
+      <c t="inlineStr"><is><t>_x00&#x35;F_x0000_</t></is></c>
+      <c t="s"><v>0</v></c>
+    </row>"#,
+        "<si><r><t>_x00</t></r><r><t>41_</t></r></si>",
+    );
+    let result = run(r, &["read", "data.XLSX", "--cells", "A1:G1"]);
+    assert_eq!(
+        result["items"][0]["value"],
+        json!({
+          "A":"中_x0041_&_x005F_", "B":"ab\r\u{1}c","C":"😀",
+          "D":"_xD800_/_xBAD_/_x+011_/_x123G_","E":"_x0041_","F":"_x0000_","G":"_x0041_"
+        })
+    );
 }
 
 #[test]
