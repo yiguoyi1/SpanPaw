@@ -446,6 +446,7 @@ def check(portable, temp, rebuilt=None):
     for directory in [app, base]:
         notes = (directory / "notices/THIRD-PARTY.txt").read_text("utf8")
         assert "tiktoken-rs" in notes and "OpenAI" in notes
+        assert "Adobe Symbol Encoding to Unicode" in notes and "1991-2011 Unicode, Inc." in notes
     cfg = manifest["server"]["mcp_config"]
     assert cfg == {"command": "${__dirname}/" + manifest["server"]["entry_point"],
                    "args": ["mcp", "--root", "${user_config.root}"]}

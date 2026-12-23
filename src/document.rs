@@ -1,5 +1,6 @@
 //! Logical text positions never imply byte offsets in the container.
 pub(crate) mod sections;
+mod symbol;
 mod word;
 
 use crate::{
@@ -290,7 +291,11 @@ pub fn read(
         }))
         .map_err(|_| Fault::data("Cannot decode DOCX."))?;
     }
-    sections::read(cache, &data, page, req, span, || load_pdf(&data))
+    sections::read(cache, &data, page, req, span, || {
+        let mut pdf = load_pdf(&data)?;
+        symbol::install(&mut pdf.doc).map_err(|_| Fault::data("Cannot prepare PDF fonts."))?;
+        Ok(pdf)
+    })
 }
 
 impl sections::Sections for Pdf {

@@ -74,4 +74,6 @@ Chiikawa © nagano. The character illustrations in this presentation were create
 
 The ZIP and MCPB both contain the project license. The MCPB manifest identifies it as `LicenseRef-MITNC-1.0`. Cargo reads the full text from `LICENSE`. Keep third-party notices separate when redistributing either artifact.
 
+The built-in PDF Symbol character map derives from [Adobe Symbol Encoding to Unicode](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt). The [original notice](licenses/adobe-symbol.txt) ships in both distribution packages.
+
 The notices use Cargo metadata and the Rust sysroot for the host target. The pinned tokenizer crate omits the workspace-level license. The two license texts included here correspond to [tiktoken-rs](https://github.com/zurawiki/tiktoken-rs/tree/72a5a800651a1cea1ad609292446ba02c80e3bcd) and [tiktoken](https://github.com/openai/tiktoken). Review the notices again when dependencies change. The software license does not grant rights to third-party characters in artwork.

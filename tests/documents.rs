@@ -63,6 +63,109 @@ fn pdf() -> Vec<u8> {
     data
 }
 
+fn symbol_document() -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let root = doc.new_object_id();
+    let symbol = dictionary! { "Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Symbol" };
+    let default = doc.add_object(symbol.clone());
+    let mut mapped = symbol.clone();
+    let cmap = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+        /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
+        /CMapName /Override def\n/CMapType 2 def\n\
+        1 begincodespacerange\n<00> <FF>\nendcodespacerange\n\
+        1 beginbfchar\n<6D> <03BC>\nendbfchar\nendcmap\n\
+        CMapName currentdict /CMap defineresource pop\nend\nend\n";
+    mapped.set(
+        "ToUnicode",
+        doc.add_object(Stream::new(dictionary! {}, cmap.to_vec())),
+    );
+    let mut encoded = symbol.clone();
+    encoded.set("Encoding", "WinAnsiEncoding");
+    let fonts = dictionary! {
+        "L"=>dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"},
+        "S"=>default, "I"=>symbol, "M"=>mapped, "E"=>encoded,
+    };
+    let mut pages = vec![];
+    for content in [
+        "BT /L 18 Tf (5 ) Tj /S 18 Tf (m) Tj /L 18 Tf (m) Tj ET BT /S 18 Tf [(a b ) <B420B320A3>] TJ ET",
+        "BT /L 18 Tf (5 mm) Tj ET",
+        "BT /I 18 Tf <6D> Tj /M 18 Tf <6D> Tj /E 18 Tf <6D> Tj ET",
+    ] {
+        let stream = doc.add_object(Stream::new(dictionary!{},content.as_bytes().to_vec()));
+        let page = doc.add_object(dictionary!{"Type"=>"Page","Parent"=>root,"Contents"=>stream});
+        pages.push(Object::Reference(page));
+    }
+    doc.objects.insert(
+        root,
+        dictionary! {
+            "Type"=>"Pages","Kids"=>pages,"Count"=>3,
+            "MediaBox"=>vec![0.into(),0.into(),460.into(),180.into()],
+            "Resources"=>dictionary!{"Font"=>fonts}
+        }
+        .into(),
+    );
+    let catalog = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>root});
+    doc.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn pdf_symbol_fallback_is_per_font_and_preserves_explicit_mappings() {
+    let w = workspace();
+    let r = w.path();
+    let bytes = symbol_document();
+    fs::write(r.join("units.pdf"), &bytes).unwrap();
+    let got = run(r, &["read", "units.pdf", "--pages", "1-3"]);
+    let rows = &got["items"];
+    assert_eq!(
+        rows[0]["value"].as_str().unwrap().trim_end(),
+        "5 µm\nα β × ≥ ≤"
+    );
+    assert_eq!(rows[1]["value"], "5 mm");
+    assert_eq!(rows[2]["value"], "\u{b5}\u{3bc}m");
+    assert_eq!(
+        call(r, "read", json!({"resource":"units.pdf","pages":"1-3"}))["structuredContent"],
+        got
+    );
+    let raw = run(r, &["read", "units.pdf", "--full"]);
+    assert_eq!(
+        STANDARD.decode(raw["data_b64"].as_str().unwrap()).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn pdf_symbol_search_never_counts_micrometres_as_millimetres() {
+    let w = workspace();
+    let r = w.path();
+    fs::write(r.join("units.pdf"), symbol_document()).unwrap();
+    for (term, page) in [("5 mm", 2), ("5 µm", 1), ("×", 1), ("≥", 1)] {
+        let hit = run(
+            r,
+            &[
+                "search",
+                "units.pdf",
+                "--contains",
+                term,
+                "--locations",
+                "--first",
+            ],
+        );
+        assert_eq!(hit["items"], json!([{"at":{"page":page}}]), "{term}");
+        let mcp = call(
+            r,
+            "search",
+            json!({"resource":"units.pdf","contains":term,"locations":true,"first":true}),
+        );
+        assert_eq!(mcp["structuredContent"], hit);
+        let count = run(r, &["search", "units.pdf", "--contains", term, "--count"]);
+        assert_eq!(count["count"], 1, "{term}");
+        assert_eq!(count["exact"], true);
+    }
+}
+
 #[test]
 fn pdf_walk_keeps_inherited_fonts_original_order_and_page_positions() {
     let w = workspace();

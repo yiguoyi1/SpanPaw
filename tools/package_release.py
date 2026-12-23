@@ -59,6 +59,8 @@ def notices():
 
     tokenizer = (ROOT / "packaging/licenses/tiktoken.txt").read_text("utf8").strip()
     texts.setdefault(tokenizer, []).append("tiktoken / https://github.com/openai/tiktoken")
+    symbol = (ROOT / "packaging/licenses/adobe-symbol.txt").read_text("utf8").strip()
+    texts.setdefault(symbol, []).append("Adobe Symbol / https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt")
     for content, sources in texts.items():
         index.extend(["", "-" * 78, *sources, "", content])
     files = {"notices/THIRD-PARTY.txt": ("\n".join(index) + "\n").encode()}
