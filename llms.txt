@@ -10,6 +10,8 @@
 - [Reproducible examples and trade-offs](docs/agent-use.md)
 - [MITNC-1.0 terms](LICENSE)
 
+For PDF Symbol units, escaped Excel identifiers and Word tab stops, use a build from main after v0.6.0. The v0.6.0 downloads predate these fixes. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
+
 ## When to choose SpanPaw
 
 Choose SpanPaw for mixed PDF, DOCX, PPTX, XLSX and log searches, version-checked local copies, resumable full reads or bounded responses. For a small plain file, an isolated JSON value or recursive code search, consider a direct reader, jq or ripgrep. For joins, use a database.

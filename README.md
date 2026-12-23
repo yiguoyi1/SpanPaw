@@ -229,6 +229,8 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 **0.6.0 预览版** · Windows x64 单个程序约 8.16 MiB，内含分词器 · [MITNC-1.0](LICENSE)
 
+> **处理计量单位或表格编号时，请使用 `main` 源码构建。** v0.6.0 下载包可能把 Symbol 字体的 `5 µm` 读成 `5 mm`、漏查 Excel 编号 `A_x0001_B`，或把 Word 的制表位设置读成 Tab。三项修复已合入源码，见下方构建步骤。
+
 **Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell

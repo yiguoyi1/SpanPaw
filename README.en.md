@@ -229,6 +229,8 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 **0.6.0 preview** · One Windows x64 executable, about 8.16 MiB with its tokenizer · [MITNC-1.0](LICENSE)
 
+> **Build from `main` for the latest document fixes.** The v0.6.0 downloads can read Symbol `5 µm` as `5 mm`, miss an Excel ID such as `A_x0001_B` or insert a tab for a Word tab stop. The source build below includes all three fixes.
+
 **Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
