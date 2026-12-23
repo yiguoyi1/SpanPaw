@@ -4,13 +4,17 @@
 
 A shared Rust core handles local files, directories and standard streams. The CLI runs one operation per invocation. The MCP server handles requests sequentially in a resident process. The executable needs no model key, external service or Python installation.
 
-## Check units, identifiers and tabs
+## Check units, identifiers and equations
 
 These fixes are available on `main` after the v0.6.0 preview. Build with `cargo build --release --locked`, point both the CLI and MCP client to the new executable, and restart any resident server.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
+- **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.
 - **Excel** · Search for the displayed ID `A_x0001_B`. Shared strings, inline strings and cached string formula results are decoded once per text element. The sequence `_x005F_x0001_` represents literal `_x0001_`. Formula expressions are preserved.
 - **Word** · Paragraph tab stops control layout. Only tabs in the text, including leading and positional tabs, contribute tab characters. Search for a tab to find the paragraphs that contain one.
+- **Word equations** · Native Office Math (OMML) text in the main story retains `37.5±0.08 mg/L` and `p<0.001`. Common fractions and scripts use `(12)/(34)`, `(x)^(2)` and `(A)_(9)` without evaluation. Unsupported structures such as matrices and unbarred stacks replace the affected equation with the Unicode object placeholder U+FFFC. This keeps surrounding digits separate.
+
+An item with `math_omitted:true` needs review in the original document. `math_omissions.total` counts affected paragraphs in the remaining selection from the current cursor. `math_omissions.paragraphs` lists the first eight at most. Multiple omissions in one paragraph count once. Check this field even on an empty search. Affected search counts return `state=partial` and `exact=false` (CLI exit 5). Report only the matches observed. Use `read file.docx --paragraphs 4` to see paragraph 4 in context and open the original document to verify its equations.
 
 ## Migrating from AgentIO 0.3.1
 

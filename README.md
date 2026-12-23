@@ -229,7 +229,7 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 **0.6.0 预览版** · Windows x64 单个程序约 8.16 MiB，内含分词器 · [MITNC-1.0](LICENSE)
 
-> **处理计量单位或表格编号时，请使用 `main` 源码构建。** v0.6.0 下载包可能把 Symbol 字体的 `5 µm` 读成 `5 mm`、漏查 Excel 编号 `A_x0001_B`，或把 Word 的制表位设置读成 Tab。三项修复已合入源码，见下方构建步骤。
+> **处理文档时，建议从 `main` 构建。** v0.6.0 下载包可能把 `5 µm` 读成 `5 mm`、漏读 PDF 内嵌文字块或 Word 公式、把制表位读成 Tab，或漏查 Excel 编号 `A_x0001_B`。下方源码构建包含这些修复。
 
 **Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
@@ -600,7 +600,7 @@ CLI 和 `pdftotext` 每次启动新进程。MCP 含本地通信和 JSON 解析�
 | 日志、源码、Markdown、TOML、YAML、JSONC | 按行搜索、上下文、倒序读取、对比和原样复制。 | 不解析这些语言的语法。除 Unicode 外，可显式指定 GBK、GB18030 或 Windows-1252。 |
 | 旧版 DOC、XLS、PPT、SQLite、Parquet、其他二进制 | 读字节范围、对比、完整读取、复制。 | 内部结构仍要交给专用工具。 |
 
-`read --full` 用于原始文件，二进制用 Base64。要读完整正文，省略页码或段落范围，按 `next` 续读到 `done`。PDF 页的 `no_text:true` 代表没提取到文字，搜不到时先看 `pages_without_text`。
+`read --full` 用于原始文件，二进制用 Base64。要读完整正文，省略页码或段落范围，按 `next` 续读到 `done`。PDF 页的 `no_text:true` 代表没提取到文字，搜不到时先看 `pages_without_text`。Word 返回 `math_omissions` 时，请按提示的段号核对原公式。
 
 ## 读完文件，还是只取答案？
 

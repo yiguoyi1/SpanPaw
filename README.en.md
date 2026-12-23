@@ -229,7 +229,7 @@ python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
 
 **0.6.0 preview** · One Windows x64 executable, about 8.16 MiB with its tokenizer · [MITNC-1.0](LICENSE)
 
-> **Build from `main` for the latest document fixes.** The v0.6.0 downloads can read Symbol `5 µm` as `5 mm`, miss an Excel ID such as `A_x0001_B` or insert a tab for a Word tab stop. The source build below includes all three fixes.
+> **Build from `main` for the latest document fixes.** The v0.6.0 downloads can misread `5 µm` as `5 mm`, skip PDF form text or Word equations, insert a tab for a Word tab stop, or miss the Excel ID `A_x0001_B`. The source build below includes these fixes.
 
 **Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.6.0/SpanPaw-v0.6.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. The preview is unsigned. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
@@ -600,7 +600,7 @@ For logs and tables a separate position index is available. The index holds posi
 | Logs, source, Markdown, TOML, YAML, JSONC | Search lines, return context, read backwards, compare and copy original bytes. | No syntax parsing for these languages. In addition to Unicode, specify GBK, GB18030 or Windows-1252 explicitly. |
 | Legacy DOC, XLS, PPT, SQLite, Parquet and other binaries | Read byte ranges, compare, read the whole file or copy it. | Use a dedicated tool to query the internal structure. |
 
-`read --full` returns the original source, with Base64 for binary files. To read all the extracted text, omit the page or paragraph range and follow `next` to `done`. PDF pages with `no_text:true` yielded no text. Check `pages_without_text` before inferring absence.
+`read --full` returns the original source, with Base64 for binary files. To read all the extracted text, omit the page or paragraph range and follow `next` to `done`. PDF pages with `no_text:true` yielded no text. Check `pages_without_text` before inferring absence. For Word, review the original equations in the paragraphs listed under `math_omissions`.
 
 ## Do you need the whole file or one answer?
 

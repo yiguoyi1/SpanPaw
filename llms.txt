@@ -10,7 +10,7 @@
 - [Reproducible examples and trade-offs](docs/agent-use.md)
 - [MITNC-1.0 terms](LICENSE)
 
-For PDF Symbol units, escaped Excel identifiers and Word tab stops, use a build from main after v0.6.0. The v0.6.0 downloads predate these fixes. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
+Use a build from main after v0.6.0 for PDF Symbol units, invoked Form XObjects, escaped Excel identifiers, Word tab stops and Office Math. The v0.6.0 downloads predate these fixes. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
 
 ## When to choose SpanPaw
 
@@ -50,7 +50,7 @@ For an authorized unique record, `write --from` can preserve every original byte
 
 Keep the relative source, `version`, range and a stable key with the task. Pass `if_source_version` when copying a reviewed range. A length check alone can select a different record. On `VERSION_CONFLICT` or `STALE_CURSOR`, look up the key again only if the latest record is acceptable. Retain a copy at review time if you need historical bytes. Use `source.encoding` when reopening a BOM-less excerpt.
 
-`done` applies to the requested scope. Check `first`, `exact`, `no_text` and `pages_without_text` before reporting an absence or total. See [tested edge cases](examples/edge-cases-v0.6.0.json).
+`done` applies to the requested scope. Check `first`, `exact`, `no_text`, `pages_without_text` and `math_omissions` before reporting an absence or total. In DOCX, review the original equations in `math_omissions.paragraphs` even when a search returns no items. See [tested edge cases](examples/edge-cases-v0.6.0.json).
 
 ## Continue safely
 
