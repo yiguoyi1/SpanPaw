@@ -1,4 +1,4 @@
 interface:
   display_name: "SpanPaw · Local files"
-  short_description: "Trace local evidence and preview guarded file edits"
-  default_prompt: "Use $query-local-files to trace the failed web request from the incident report to its Excel row and source log line."
+  short_description: "Trace evidence, preview file edits and verify saved copies"
+  default_prompt: "Use $query-local-files to trace the web failure to its Excel cell and log line, then preview a correction in a copy without saving it."

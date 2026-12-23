@@ -136,6 +136,8 @@ def build(exe, output, source=False):
     # Only include the named docs and scripts, never local build or test directories.
     for name in [*paths, "AGENTS.md", "README.md", "README.en.md", "SECURITY.md", "llms.txt", "showcase.html",
                  "skills/query-local-files/SKILL.md", "skills/query-local-files/agents/openai.yaml",
+                 "skills/query-local-files/references/reading.md",
+                 "skills/query-local-files/references/writing.md", "tools/check_skill.py",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md", "docs/benchmarks.md",
                  "docs/tool-comparison.md", "docs/tool-comparison.zh-CN.md",
                  "tools/check_multiformat.py", "tools/office_cases.py", "tools/check_vision.py",

@@ -505,6 +505,10 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 便携包内的 `.agents/skills/query-local-files` 供 Codex 在当前项目内发现，普通 `skills` 目录供手动安装。初次打开时请确认信任该副本。命令 `python -B tools/check_codex.py .` 用隔离的临时项目和客户端配置验证发现结果，需要 Python 3.11+ 和本机 Codex CLI，不发起模型对话。
 
+手动安装或升级时，请将 `skills/query-local-files/` **整个目录**复制到项目的 `.agents/skills/` 下，保留 `agents/` 和 `references/`。只更新程序不会更新已复制的技能。入口按需加载[读取与取证](../skills/query-local-files/references/reading.md)和[修改与恢复](../skills/query-local-files/references/writing.md)。技能本身不授予写权限。
+
+可从便携包运行 `python -B tools/check_skill.py .\spanpaw.exe`。脚本在一次性工作目录中，通过实际 MCP 调用执行技能里的 JSON 示例，核对分页、修改副本和恢复结果。只想预览时可以说“`$query-local-files` 在 examples 的 incident.zip 里预览把 Requests!C22 改成数字 200，告诉我原值和需要重算的公式数，先别保存”。需要编辑授权才能运行预览。
+
 **v0.7.0 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。

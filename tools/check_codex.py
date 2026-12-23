@@ -236,7 +236,8 @@ def check(app, codex, home, exercise=False, edits=False):
     project = home / "project"
     project.mkdir()
     skill = Path(".agents/skills/query-local-files")
-    require((app / skill / "SKILL.md").is_file(), "No project skill in the extracted folder")
+    for leaf in ("SKILL.md", "agents/openai.yaml", "references/reading.md", "references/writing.md"):
+        require((app / skill / leaf).is_file(), f"Missing project skill file {leaf}")
     shutil.copytree(app / skill, project / skill)
     for name in ("traffic.jsonl", "incident.pdf", "incident.docx", "traffic.xlsx",
                  "incident.pptx", "incident.zip", "traffic.jsonl.gz"):
@@ -310,6 +311,11 @@ def check(app, codex, home, exercise=False, edits=False):
         found = [s for chunk in listing["data"] for s in chunk["skills"]
                  if s["name"] == "query-local-files" and s["enabled"] and s["scope"] == "repo"]
         require(len(found) == 1, "Codex did not enable the packaged project skill")
+        entrypoint = project / skill / "SKILL.md"
+        require(Path(found[0]["path"]).samefile(entrypoint), "Codex loaded a different skill")
+        description = next(line.removeprefix("description: ") for line in
+                           entrypoint.read_text("utf8").splitlines() if line.startswith("description: "))
+        require(found[0]["description"] == description, "Stale skill description")
         status = request(3, "mcpServerStatus/list", {"serverName": "spanpaw", "detail": "full"})
         entry, = [s for s in status["data"] if s["name"] == "spanpaw"]
         require(set(entry["tools"]) == {"io_" + v for v in tools.split(",")}, "Tool selection mismatch")

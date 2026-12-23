@@ -1,0 +1,128 @@
+# Writing and recovery · 修改、另存与恢复
+
+These calls assume an isolated sample root, an existing `out/` write root and user authorization for that step. For a preview-only request, run only read calls and the requested dry run. Never create a sample file or commit just to demonstrate a capability in a real workspace.
+
+## Choose the operation
+
+| Goal | Tool and guard |
+| --- | --- |
+| Save a new file | `io_write` defaults to create. Choose an unused name. A plain `from` copies bytes. |
+| Change specific content in a copy | `io_edit` with `output` under the write root. The source can be elsewhere under the read root. |
+| Update in place | Require edit permission, a reviewed version or plan, and a writable target. Use a fresh authorized `backup` for recovery. |
+| Extend or replace a file | `io_write` with `mode:"append"` or `mode:"replace"` and a guard. Replacement discards prior content. |
+
+For one source on a server with editing enabled, `io_inspect` with `edit_hints:true` can return `edit_hint.preview`. Replace placeholders with reviewed values. Use exactly one replacement type. An MCP `json` value is JSON source **inside a string**. An `edits` batch is an actual array.
+
+## Preserve an original record
+
+```json
+{"name":"io_write","arguments":{"resource":"out/failed.txt","from":"jobs.csv","where":["status = failed"],"report_fields":["job","code"]}}
+```
+
+The copy contains all fields, quoting, embedded newlines and the record terminator. `report_fields` only restricts the receipt. This example copies one 380-byte row with code E0308. Check `committed`, `matches` and `bytes_written`. For a reviewed raw range use `if_source_version`, `bytes:"START:END"` and `expect_bytes` equal to end minus start. Use `expect_matches` for an exact larger count or `all_matches` only when explicitly intended.
+
+## Target the smallest change
+
+```json
+{"name":"io_edit","arguments":{"resource":"jobs.csv","where":["job = build-cli"],"field":"status","text":"reviewed","output":"out/reviewed.csv","dry_run":true,"show_changes":true}}
+```
+
+This previews a single CSV field in record 2. Inspect `change_count`, positions, `changes_omitted` and `truncated` before approval. A receipt can omit snippets. Use `show_changes` only for shareable data.
+
+- For one literal send `old` and `new`. For a line range use `lines` and `text`. Add `insert:"before"` or `"after"` to retain the anchor. For a JSON node use `path` with `text` for a string or `json` for typed data.
+- For a compressed JSONL record, filter the expanded data and edit its relative JSON Pointer. `===` distinguishes the numeric request ID from a string.
+
+```json
+{"name":"io_edit","arguments":{"resource":"traffic.jsonl.gz","where":["request === 20"],"path":"/http/status","json":"200","output":"out/review.jsonl.gz","dry_run":true}}
+```
+
+- For a batch use up to 64 non-overlapping edits against the same original. Keep text, byte and JSON modes separate. For a ZIP supply one exact `member`. Member versions are bound to the archive and name. A backup covers the entire archive.
+- One-based selectors come from `io_read`. For DOCX use `paragraphs` for ordinary body and table paragraphs. For PPTX use `slides` and target text within one shape or table paragraph. For PDF use `pages` and supported text with a reversible font mapping. Check layout visually. Scans, missing glyphs, protected content or complex structures may block editing. Never claim secure redaction.
+
+```json
+{"name":"io_edit","arguments":{"resource":"incident.docx","paragraphs":"14","old":"web","new":"前台","output":"out/review.docx","dry_run":true}}
+```
+
+```json
+{"name":"io_edit","arguments":{"resource":"incident.pptx","slides":"2","old":"web","new":"前台","output":"out/review.pptx","dry_run":true}}
+```
+
+```json
+{"name":"io_edit","arguments":{"resource":"incident.pdf","pages":"1","old":"OVERVIEW","new":"REVIEWED","output":"out/review.pdf","dry_run":true}}
+```
+
+## Create documents and transform images
+
+Create DOCX paragraphs from newline-separated `text`. A form feed (`\f`) separates PDF pages or PPTX slides. To convert a UTF-8 file with `from`, specify `as` explicitly. For XLSX, tabs and newlines create strings. Use a JSON matrix for typed cells. Quote identifiers and long numbers.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/new.xlsx","sheet":"清单","json":"[[\"001\",\"=1+1\",true,123.5]]"}}
+```
+
+```json
+{"name":"io_write","arguments":{"resource":"out/notes.docx","text":"Incident 20\nStatus 503"}}
+```
+
+```json
+{"name":"io_write","arguments":{"resource":"out/notes.pptx","text":"Incident 20\fStatus 503"}}
+```
+
+```json
+{"name":"io_write","arguments":{"resource":"out/notes.pdf","text":"Incident 20\fStatus 503"}}
+```
+
+`mode:"append"` can add paragraphs, slides, pages or worksheet rows. Re-read the added content. Appending rows does not expand tables, named ranges or formulas. Keep complex originals intact if an operation is unsupported.
+
+To change workbook cells select `sheet` and `cells`. Match the matrix dimensions to the range. `delete:true` clears contents. Target the top-left of a merged range. Leave formula cells and protected regions intact. Check `recalculation_required`.
+
+For still images inspect dimensions first. Crop uses `[x,y,width,height]`. Re-encoding drops metadata. Verify the dimensions and appearance of the result. Keep the original.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/tile.png","json":"{\"size\":[10,8],\"background\":\"#245593\"}"}}
+```
+
+```json
+{"name":"io_edit","arguments":{"resource":"out/tile.png","output":"out/crop.webp","json":"{\"crop\":[1,2,6,4],\"rotate\":90}","dry_run":true}}
+```
+
+This preview reports `change_count:3` for crop, rotation and PNG-to-WebP conversion. The result is 4 × 6 pixels.
+
+## Rehearse an in-place change and undo
+
+1. In a disposable workspace create a working copy. For a real target start from a fresh read of that file.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/settings.json","from":"settings.json"}}
+```
+
+2. Preview with an unused backup name. Confirm one change from `desktop` to `canary` and no published backup.
+
+```json
+{"name":"io_edit","arguments":{"resource":"out/settings.json","path":"/targets/0/name","text":"canary","backup":"out/before.json","dry_run":true,"show_changes":true}}
+```
+
+3. Only when authorized, substitute the returned plan, commit, keep both versions and read back.
+
+```json
+{"name":"io_edit","arguments":{"resource":"out/settings.json","path":"/targets/0/name","text":"canary","backup":"out/before.json","if_plan":"<preview.plan>"}}
+```
+
+```json
+{"name":"io_read","arguments":{"resource":"out/settings.json","path":"/targets/0/name"}}
+```
+
+4. **Only for a requested restore**, take `version` and `backup_version` from the successful edit receipt. Require both to match. Confirm the restored bytes match the backup.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/settings.json","mode":"replace","from":"out/before.json","if_version":"<edit.version>","if_source_version":"<edit.backup_version>"}}
+```
+
+```json
+{"name":"io_diff","arguments":{"resource":"out/settings.json","other":"out/before.json","view":"bytes","compact":true}}
+```
+
+## Handle uncertain outcomes
+
+- `VERSION_CONFLICT`, `PLAN_CONFLICT`, `MATCH_COUNT` or `OVERLAP` means recheck the source, destination and selection. Re-preview any revised request. Do not remove the guard.
+- `COMMIT_UNKNOWN` or interruption means inspect the destination and backup before taking further action. An unchanged in-place result can report `changed:false`, `committed:false` and skip the backup.
+- `if_version` checks identity, size and modification time. `if_plan` also checks the reviewed content and intended result. Neither grants permission. Updates stage a full file and may need space for a backup. There is no multi-file transaction.

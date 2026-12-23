@@ -2,6 +2,12 @@
 
 [首页 / Home](../README.md) · [原始性能测量 / Benchmark run](benchmarks.md) · [MCP 复验程序 / MCP check](../tools/check_interop.py)
 
+## 0.7.0 · 让 Agent 执行技能示例 / Verify the packaged skill
+
+在便携包根目录用 `python -B tools/check_skill.py .\spanpaw.exe`（Linux 和 macOS 构建用 `./spanpaw`）复核[技能](../skills/query-local-files/SKILL.md)。测试从 Markdown 读取调用参数，在临时目录中使用合成样本，不运行文档里的 shell 命令。读取时验证每页字节衔接。写入时检查 ZIP 副本中的 C22 从数字 503 变成 200，源文件保持原样。恢复时检查备份和目标的版本，并逐字节核对内容。
+
+Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
+
 ## 0.6.0 · 先找证据，再读原文 / Locate evidence and verify it
 
 下面的三次只读请求分别核对跨文件证据、常驻 MCP 耗时及工具返回的 token。这里让 SpanPaw 读取自己的原始测量文件。计时基准仍是不同工具在同一份输入上完成相同任务。

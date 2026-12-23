@@ -505,6 +505,10 @@ The default configuration exposes five read-only tools. Choose only folders and 
 
 The portable ZIP includes `.agents/skills/query-local-files` for Codex project discovery and a visible `skills` directory for manual installation. Only use a trusted copy. From the unpacked kit, `python -B tools/check_codex.py .` verifies discovery in a temporary project with isolated settings. It needs Python 3.11+ and a local Codex CLI. It does not send a model turn.
 
+For a manual install or upgrade, copy the **entire** `skills/query-local-files/` directory into the project's `.agents/skills/`. Keep `agents/` and `references/`. Replacing the binary alone leaves a manually installed skill unchanged. The skill loads [reading and evidence](../skills/query-local-files/references/reading.md) and [writing and recovery](../skills/query-local-files/references/writing.md) on demand. It grants no write permission.
+
+From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `python -B tools/check_skill.py .\spanpaw.exe`). It runs the skill's JSON examples via MCP on disposable files and checks pagination, saved copies and recovery. With an edit grant, try “`$query-local-files` Preview changing Requests!C22 in incident.zip under examples to the number 200. Report the old value and formula count. Do not save.”
+
 **Test edits in the v0.7.0 portable kit.** Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.

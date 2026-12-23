@@ -1,0 +1,101 @@
+# Reading and evidence · 读取与取证
+
+Use only the section needed. Paths below start inside the sample `examples/` directory.
+
+## Discover files and fields
+
+```json
+{"name":"io_read","arguments":{"resource":".","limit":10,"compact":true}}
+```
+
+This lists one level. Filter `items` by `kind` and `path`, follow `next`, and descend only into relevant authorized folders. `io_search` takes file paths, not a directory. For an unknown file start with a plain `io_inspect` for `format`, `views`, encoding and version. To see column names and types without sample values use the following call.
+
+```json
+{"name":"io_inspect","arguments":{"resource":"jobs.csv","fields":true}}
+```
+
+Check `coverage`, `truncated` and `truncation_reasons`. If the first row might be private data, send `no_header:true` from the start and refer to `col1`, `col2` and so on. Retain header, delimiter and encoding options throughout. For known legacy sources set `encoding` explicitly, including `gbk` or BOM-less `utf-16le` where appropriate.
+
+## Trace one fact across formats
+
+```json
+{"name":"io_search","arguments":{"resource":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"contains":"web","locations":true,"compact":true}}
+```
+
+Up to 64 paths work with inspect, read or search. Resume each unfinished path individually using its cursor. Use the one-based `at` position to read the source before drawing a conclusion. Here paragraph 14, PDF pages 1–2, slides 2–3, worksheet rows 22–25 and log lines 21–24 each contain a hit. The first log line is different from the first sheet row.
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.pptx","slides":"3","compact":true}}
+```
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.jsonl","lines":"21","compact":true}}
+```
+
+Cite request 20, status 503, slide 3, `Requests!C22` and source line 21 after checking them. For DOCX specify `paragraphs:"14"`, for PDF `pages:"2"`. To read all extracted text, omit the range and page through the view. Check scope even on `done`.
+
+- Word `story:"main"` covers the body. Check `symbol_omissions.paragraphs` and `math_omissions.paragraphs`. Slides can have `math_omissions.slides` and PDFs `form_omissions.pages`. Revisit flagged positions in the original. Listed positions may be capped. Verify units and equations visually. Literal µ and μ are distinct.
+- Check `pages_without_text` and `no_text`. For a scan use `ocr:true` on a single supported local image or PDF when authorized and available. Verify uncertain OCR. Inspect image dimensions first. To share a smaller preview send `max_edge:768` to `io_read` and use the image block. `view:"image"` alone sends original pixels and embedded metadata.
+- For Excel, list sheets before claiming workbook-wide coverage. Skip chartsheets for cell reads. The default is the first visible worksheet. Check `sheet` and `sheets_not_scanned` and search each needed worksheet separately. Formula values may be cached. Apply `sheet` only to spreadsheet paths.
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.xlsx","view":"sheets"}}
+```
+
+Record reads skip the header while preserving worksheet coordinates. Here `rows:"1"` returns no records, `rows:"2"` is the first data row, and `cells:"A1:D1"` reveals the column names. Never derive the sheet row by copying a log line number.
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.xlsx","sheet":"Requests","cells":"A1:D1","compact":true}}
+```
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.xlsx","sheet":"Requests","rows":"2","compact":true}}
+```
+
+ZIP search matches names until a `member` is selected. Use one exact name. If `name_encoding_inferred` is set, confirm decoding before reporting exact counts. For known GBK names add `encoding:"gbk"` to the entries view. Member offsets refer to expanded data.
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.zip","view":"entries"}}
+```
+
+## Count or find the latest event
+
+```json
+{"name":"io_query","arguments":{"resource":"traffic.jsonl.gz","pointers":true,"where":["/http/status >= 500"],"count_by":"service","limit":2,"compact":true}}
+```
+
+Gzip opens automatically. Here `exact:true` gives six matches, three api, two worker and `other:1`, with `missing:0`. A partial ranking can change. For tabular queries on XLSX use unique text headers in row 1. Use `select` for projection. JSON keys are literal unless pointers are enabled. JSON Pointer indices start at zero, `~1` escapes a slash and `~0` a tilde.
+
+```json
+{"name":"io_read","arguments":{"resource":"settings.json","path":"/paths/reports~1daily"}}
+```
+
+```json
+{"name":"io_query","arguments":{"resource":"latency.ipynb","array":"/cells","where":["cell_type = code"],"select":["source"],"compact":true}}
+```
+
+```json
+{"name":"io_search","arguments":{"resource":"build.log","contains":"ERROR","reverse":true,"first":true,"context":1,"snippet":40,"compact":true}}
+```
+
+`from_end` starts at 1. A snippet may be truncated. Use the source range for exact evidence.
+
+## Finish a full read or compare bytes
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.jsonl","full":true,"compact":true,"max_bytes":400}}
+```
+
+The small cap demonstrates continuation. Normal replies default to 8 KiB, batches and full reads to 32 KiB, image responses to 4 MiB. Set `max_tokens` for a required token limit. A small cap can cost more calls.
+
+1. For `full:true` keep `version` constant, start at 0 and require each `start` to equal the previous `end`. On `more` add `cursor` equal to `next`, preserving the other arguments. End only at `done` with `end == size_bytes`. This sample covers 1,286 bytes.
+2. Concatenate `text` verbatim. To reconstruct source bytes use the reported encoding and restore a signaled BOM once. For binaries including DOCX or PDF, decode each `data_b64` independently before joining. For ordinary compact record reads, join `fragment.text` in order before parsing the complete JSON item.
+3. On `STALE_CURSOR` or a changed version, discard mixed pages and restart the selection. On `partial` or `exact:false` report the limit and observed facts. On `BUDGET_TOO_SMALL` reduce optional fields or increase the budget only within the user's constraints.
+
+```json
+{"name":"io_diff","arguments":{"resource":"old.conf","other":"new.conf","view":"bytes","packed":true,"compact":true}}
+```
+
+Use zero-based half-open `[start,end)` source spans. For sparse `at.offsets` pair decoded `left_b64` and `right_b64` bytes at each listed position. Never fill gaps. Extracted text offsets cannot address raw PDF or Office bytes.
+
+With CLI pipes, `spanpaw read - --full` consumes stdin and `spanpaw write - --from FILE --receipt` sends raw bytes to stdout and the receipt to stderr. Streams cannot resume. For retries stage a file locally only with permission.

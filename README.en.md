@@ -352,6 +352,12 @@ Set-Location .\SpanPaw
 .\demo.cmd --no-pause
 ```
 
+**Try it with an agent.** Open the trusted extracted folder in Codex. Allow the bundled `spanpaw.exe` or use a configured read-only MCP server. Invoke the [included skill](skills/query-local-files/SKILL.md) with this prompt.
+
+> `$query-local-files` Find the failed web request in the slides under examples. Cross-check the compressed log and workbook inside the ZIP. Cite the slide, log line and cell. Leave all files untouched.
+
+Expect request 20, HTTP 503, slide 3, log line 21 and `Requests!C22`.
+
 **Building from source?** Run Cargo at the repository root. On Windows, copy the result beside the examples to try the commands above.
 
 ```powershell
@@ -1255,6 +1261,8 @@ This match has `first: true` and `state=done`. There may be more matches. Use `-
 Expect six failures, with three for api, two for worker and one in other. The client may send tool responses to a model. Limit the folder to the task and leave unrelated content out.
 
 **Help agents discover the tools.** The portable ZIP contains the [query-local-files skill](skills/query-local-files/SKILL.md) and a project copy in `.agents/skills/`. Open the trusted folder in Codex, then configure MCP or supply a trusted `spanpaw` CLI.
+
+For a manual install or upgrade, copy the **entire** `skills/query-local-files/` directory into the project's `.agents/skills/`. Keep `agents/` and `references/`. Replacing the binary alone leaves a manually installed skill unchanged. The skill loads [reading and evidence](skills/query-local-files/references/reading.md) and [writing and recovery](skills/query-local-files/references/writing.md) on demand. It grants no write permission.
 
 An isolated Codex CLI 0.177.4 session found the skill and handled explicit calls to all five read-only tools. To repeat this test with Python 3.11+ and Codex CLI installed, run `python -B tools/check_codex.py . --exercise` inside the extracted kit. This checks discovery and execution. It does not measure how often a model chooses SpanPaw.
 

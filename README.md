@@ -352,6 +352,12 @@ Set-Location .\SpanPaw
 .\demo.cmd --no-pause
 ```
 
+**让 Agent 试一次** · 在可信的解压目录打开 Codex，允许使用包内的 `spanpaw.exe` 或已配置的只读 MCP。[随包技能](skills/query-local-files/SKILL.md)可以直接用下面这句话触发。
+
+> `$query-local-files` 从 examples 里的汇报幻灯片找到失败的 web 请求，再去压缩日志和 ZIP 里的工作簿核对。给我页码、日志行和单元格，不写文件。
+
+预期能定位到请求 20、状态 503、幻灯片第 3 页、日志第 21 行和 `Requests!C22`。
+
 **从源码开始**，在仓库根目录用 Rust 构建。Windows 可将生成的程序复制到根目录再试上面的例子。
 
 ```powershell
@@ -1255,6 +1261,8 @@ $win = 'examples/' +
 预期为 6 次，api 3 次，worker 2 次。其余 1 次计入 other。工具输出可能由客户端发送给模型。请按任务缩小授权目录，避免分享不需要的内容。
 
 **如何让 Agent 知道何时使用？** 随包的 [query-local-files 技能](skills/query-local-files/SKILL.md) 写明了触发场景、分页和失败处理。可以按 [Codex 项目技能说明](https://developers.openai.com/codex/skills) 将该技能目录放进目标项目的 `.agents/skills/`。便携包已附带项目内副本。在信任的解压目录中打开 Codex 后，技能可被发现，无需全局安装。请配置 MCP 或提供可信的 `spanpaw` 命令。用 `python -B tools/check_codex.py .` 可在临时项目中验证发现过程，需要 Python 3.11+ 和本机 Codex CLI。加上 `--exercise` 可在解压的便携包内调用全部五个只读工具，核对 Excel、PPT、ZIP、图片、五文件检索和字节差异。
+
+手动安装或升级时，请将 `skills/query-local-files/` **整个目录**复制到项目的 `.agents/skills/` 下，保留 `agents/` 和 `references/`。只更新程序不会更新已复制的技能。入口按需加载[读取与取证](skills/query-local-files/references/reading.md)和[修改与恢复](skills/query-local-files/references/writing.md)。技能本身不授予写权限。
 
 **v0.7.0 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。脚本也会在独立样例中核对 Word、Excel、PPT、PDF、静态图片和压缩内容。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
 

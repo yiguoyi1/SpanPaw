@@ -1,0 +1,146 @@
+"""Execute the skill's JSON examples against an isolated copy of the fixtures.
+
+Only named SpanPaw tools are called. The Markdown never supplies shell commands,
+the executable, the workspace or the server's authorizations.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from check_edits import Workspace
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL = ROOT / "skills/query-local-files"
+READ = {"io_inspect", "io_read", "io_query", "io_search", "io_diff"}
+ALL = READ | {"io_write", "io_edit"}
+
+
+def examples(folder):
+    main = (folder / "SKILL.md").read_text("utf8")
+    refs = re.findall(r"\]\((references/[\w-]+\.md)\)", main)
+    assert set(refs) == {"references/reading.md", "references/writing.md"}
+    for page in ["SKILL.md", *dict.fromkeys(refs)]:
+        text = (folder / page).read_text("utf8")
+        for block in re.findall(r"^```json\n(.*?)\n```$", text, re.M | re.S):
+            spec = json.loads(block)
+            assert set(spec) == {"name", "arguments"} and spec["name"] in ALL, spec
+            yield spec["name"], spec["arguments"]
+
+
+def check(ws, skill):
+    fixtures = ("jobs.csv", "settings.json", "incident.zip", "incident.pdf", "incident.pptx",
+                "incident.docx", "traffic.xlsx", "traffic.jsonl", "traffic.jsonl.gz",
+                "build.log", "old.conf", "new.conf", "latency.ipynb")
+    for name in fixtures:
+        shutil.copyfile(ROOT / "examples" / name, ws.root / name)
+    out = ws.root / "out"
+    out.mkdir()
+    values, results = {}, []
+
+    def call(tool, args):
+        reply, = ws.mcp((tool, args))
+        assert reply.get("state") in {"done", "more"}, (tool, args, reply)
+        return reply
+
+    for tool, spec in examples(skill):
+        args = {k: values[v] if isinstance(v, str) and v.startswith("<") else v
+                for k, v in spec.items()}
+        reply = call(tool, args)
+        results.append((tool, args, reply))
+        if tool == "io_read" and args["resource"] == "incident.zip" and "cells" in args:
+            values["<read.version>"] = reply["version"]
+        if args.get("dry_run"):
+            assert reply["committed"] is False and reply["bytes_written"] == 0
+            if reply["mode"] == "image":
+                assert (reply["width"], reply["height"], reply["change_count"]) == (4, 6, 3)
+                assert reply["format"] == "webp" and not reply["metadata_copied"]
+            else:
+                assert reply["change_count"] == 1, (args, reply)
+            if "output" in args:
+                assert not (ws.root / args["output"]).exists()
+            if "backup" in args:
+                assert not (ws.root / args["backup"]).exists()
+            values["<preview.plan>"] = reply["plan"]
+        elif tool in {"io_edit", "io_write"}:
+            assert reply["committed"] is True and reply["version"]
+            if "backup" in args:
+                assert reply["changed"] and reply["backup_version"]
+                values["<edit.version>"] = reply["version"]
+                values["<edit.backup_version>"] = reply["backup_version"]
+        elif args.get("full"):
+            assert reply["state"] == "more"
+            version = reply["version"]
+            data = bytearray()
+            while True:
+                assert reply["version"] == version and reply["start"] == len(data)
+                data.extend(reply["text"].encode())
+                assert reply["end"] == len(data) and reply["end"] > reply["start"]
+                if reply["state"] == "done":
+                    break
+                reply = call(tool, dict(args, cursor=reply["next"]))
+            assert data == (ws.root / args["resource"]).read_bytes()
+
+    def find(tool, **criteria):
+        match, = [r for t, a, r in results if t == tool and criteria.items() <= a.items()]
+        return match
+
+    assert {t for t, _, _ in results} == ALL
+    assert find("io_read", resource=".")["items"][0]["kind"] == "file"
+    assert find("io_inspect", fields=True)["fields"]["status"] == ["string"]
+    batch = find("io_search", locations=True)["items"]
+    assert all(r["state"] == "done" for r in batch)
+    assert [len(r["items"]) for r in batch] == [1, 2, 2, 4, 4]
+    assert find("io_read", cells="A1:D1")["items"][0]["value"]["C"] == "status"
+    assert find("io_read", rows="2")["items"][0]["value"]["request"] == 0
+    assert find("io_read", path="/paths/reports~1daily")["items"][0]["value"] == "artifacts"
+    line = find("io_read", lines="21")["items"][0]
+    assert line["at"]["line"] == 21 and json.loads(line["value"])["http"]["status"] == 503
+    assert find("io_search", reverse=True)["items"][0]["at"]["from_end"] == 3
+    counts = find("io_query", count_by="service")
+    assert counts["exact"] and (counts["count"], counts["missing"], counts["other"]) == (6, 0, 1)
+    assert find("io_read", full=True)["state"] == "more"
+    assert find("io_diff", resource="old.conf")["items"][0]["at"] == {"start": 8, "end": 9}
+    cells = [r["items"][0]["value"]["C"] for t, a, r in results
+             if t == "io_read" and a.get("cells") == "C22"]
+    assert cells == [503, 200], cells
+    review = find("io_edit", dry_run=True, output="out/review.zip")
+    assert review["changes"] == [{"before": 503, "after": 200, "sheet": "Requests", "cell": "C22"}]
+    assert review["recalculation_required"] and review["formula_cells"] == 9
+    row = find("io_write", resource="out/failed.txt")
+    start, end = row["at"]["start"], row["at"]["end"]
+    assert row["matches"] == 1 and row["value"] == {"job": "build-cli", "code": "E0308"}
+    assert (out / "failed.txt").read_bytes() == (ws.root / "jobs.csv").read_bytes()[start:end]
+    assert find("io_edit", output="out/reviewed.csv")["changes"][0]["row"] == 2
+    assert find("io_read", path="/targets/0/name")["items"][0]["value"] == "canary"
+    for ext, selector in (("docx", "paragraphs"), ("pptx", "slides"), ("pdf", "pages")):
+        second = call("io_read", {"resource": f"out/notes.{ext}", selector: "2"})
+        assert "Status 503" in second["items"][0]["value"], second
+    typed = call("io_read", {"resource": "out/new.xlsx", "sheet": "清单", "cells": "A1:D1"})
+    assert typed["items"][0]["value"] == {"A": "001", "B": "=1+1", "C": True, "D": 123.5}
+    restored = find("io_diff", resource="out/settings.json")
+    assert restored["state"] == "done" and not restored["items"]
+    original = (ws.root / "settings.json").read_bytes()
+    assert (out / "before.json").read_bytes() == (out / "settings.json").read_bytes() == original
+    for name in fixtures:
+        assert (ws.root / name).read_bytes() == (ROOT / "examples" / name).read_bytes()
+    return {"examples": len(results), "tools": sorted(ALL), "restored": True, "cells": cells}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--skill", type=Path, default=SKILL)
+    parser.add_argument("--temp-dir", default=os.getenv("TEST_TMPDIR"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="spanpaw-skill-", dir=args.temp_dir) as tmp:
+        report = check(Workspace(Path(tmp), args.binary.resolve(strict=True)), args.skill)
+    print(json.dumps(report))
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,8 @@
 
 Use [v0.7.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.0) for guarded edits and fixes to PDF text and forms, Office formulas, ZIP names, legacy encodings and Chinese OCR. Verify critical units on the rendered page. A literal search distinguishes µ (U+00B5) and μ (U+03BC).
 
+Use `$query-local-files` with a trusted SpanPaw binary or configured MCP. Install the whole `skills/query-local-files/` folder including `agents/` and `references/`. Read [evidence and pagination](skills/query-local-files/references/reading.md) or [edits and rollback](skills/query-local-files/references/writing.md) as needed. A preview ends before commit. 安装时保留整个技能目录，预览请求只返回计划，不提交。
+
 ## When to choose SpanPaw
 
 Choose SpanPaw for mixed PDF, DOCX, PPTX, XLSX and log searches, version-checked local copies, resumable full reads or bounded responses. For a small plain file, an isolated JSON value or recursive code search, consider a direct reader, jq or ripgrep. For joins, use a database.

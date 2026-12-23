@@ -95,6 +95,8 @@ def check_docs(root):
     pattern = re.compile(r"(?i)(?<![a-z0-9:/])[a-z]:[\\/]")
     for name in ["README.md", "README.en.md", "docs/guide.md", "docs/guide.zh-CN.md",
                  "docs/agent-use.md", "AGENTS.md", "skills/query-local-files/SKILL.md",
+                 "skills/query-local-files/references/reading.md",
+                 "skills/query-local-files/references/writing.md",
                  "llms.txt", "SECURITY.md", "showcase.html"]:
         text = (root / name).read_text("utf8")
         for number, line in enumerate(text.splitlines(), 1):
@@ -369,12 +371,15 @@ def check(portable, temp, rebuilt=None):
     check_docs(app)
     # The visible copy is for manual installation. The project-local copy
     # is discoverable even in an extracted folder with no Git metadata.
-    for leaf in ["SKILL.md", "agents/openai.yaml"]:
-        skill = Path("skills/query-local-files") / leaf
-        assert (app / ".agents" / skill).read_bytes() == (app / skill).read_bytes()
+    skill = Path("skills/query-local-files")
+    expected = {f.relative_to(ROOT / skill) for f in (ROOT / skill).rglob("*") if f.is_file()}
+    for folder in (app / skill, app / ".agents" / skill):
+        assert {f.relative_to(folder) for f in folder.rglob("*") if f.is_file()} == expected
+        for leaf in expected:
+            assert (folder / leaf).read_bytes() == (ROOT / skill / leaf).read_bytes(), leaf
     assert (app / "tools/check_codex.py").read_bytes() == (ROOT / "tools/check_codex.py").read_bytes()
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
-                 "skills/query-local-files/SKILL.md", "skills/query-local-files/agents/openai.yaml",
+                 "tools/check_skill.py",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md",
                  "tools/check_agent_workflows.py", "tools/check_workflow.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py",
@@ -409,6 +414,10 @@ def check(portable, temp, rebuilt=None):
     # The documented checks also need to run entirely from the extracted kit.
     subprocess.run([sys.executable, "-B", "tools/render_evidence.py", "--check"],
                    cwd=app, check=True, timeout=15)
+    skill_report = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_skill.py", exe, "--skill", app / ".agents" / skill,
+         "--temp-dir", temp], cwd=app, timeout=120))
+    assert skill_report["restored"] and skill_report["cells"] == [503, 200]
     multi = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_multiformat.py", exe], cwd=app, timeout=90))
     assert multi["verified"]["positions"] == {"paragraph": [14], "page": [1, 2], "slide": [2, 3],
