@@ -1083,3 +1083,84 @@ fn shared_excel_formulas_follow_ranges_even_outside_a_cell_slice() {
     );
     assert_eq!(xy["items"][0]["value"]["C"], 2);
 }
+
+#[test]
+fn shared_excel_formulas_use_the_actual_master_and_leave_holes_alone() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="2"><c r="B2"><f>A2*2</f><v>10</v></c></row>
+        <row r="3"><c r="B3"><f t="shared" ref="B2:B5" si="0">A3*2</f><v>12</v></c><c r="D3" t="str"><v>Note</v></c></row>
+        <row r="4"><c r="B4"><f t="shared" si="0"/><v>14</v></c><c r="D4"><f t="shared" ref="D3:D6" si="1">B4+C4</f><v>7</v></c></row>
+        <row r="5"><c r="B5"><f t="shared" si="0"/><v>16</v></c></row>
+        <row r="6"><c r="D6"><f t="shared" si="1"/><v>11</v></c></row>"#,
+    );
+    let doc = run(d, &["read", "data.XLSX"]);
+    for (i, formula) in ["A2*2", "A3*2", "A4*2", "A5*2"].iter().enumerate() {
+        assert_eq!(doc["items"][i]["formulas"]["B"], *formula);
+    }
+    assert_eq!(doc["items"][1]["value"]["D"], "Note");
+    assert!(doc["items"][1]["formulas"].get("D").is_none());
+    assert_eq!(doc["items"][4]["formulas"]["D"], "B6+C6");
+    let one = run(d, &["read", "data.XLSX", "--cells", "B5"]);
+    assert_eq!(one["items"][0]["formulas"], json!({"B":"A5*2"}));
+    assert_eq!(one["items"][0]["value"], json!({"B":16}));
+}
+
+#[test]
+fn shared_excel_formulas_can_move_left_of_a_master_outside_the_slice() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="1"><c r="G1"><f t="shared" ref="F1:G10" si="0">SUM(D1,$E1,F$7,$B$2,'Q1'!D1,B:C,1:2,"D1",Table1[D1],A1)</f><v>10</v></c></row>
+        <row r="2"><c r="F2"><f t="shared" si="0"/><v>21</v></c></row>"#,
+    );
+    let one = run(d, &["read", "data.XLSX", "--cells", "F2"]);
+    assert_eq!(
+        one["items"][0]["formulas"]["F"],
+        r#"SUM(C2,$E2,E$7,$B$2,'Q1'!C2,A:B,2:3,"D1",Table1[D1],#REF!)"#
+    );
+    assert_eq!(one["items"][0]["value"], json!({"F":21}));
+    let full = run(d, &["read", "data.XLSX"]);
+    assert_eq!(one["items"][0], full["items"][1]);
+}
+
+#[test]
+fn shared_excel_followers_can_precede_the_master_in_sheet_order() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="1"><c r="B1"><f t="shared" ref="B1:B3" si="1">A1+1</f><v>5</v></c><c r="F1"><f t="shared" si="3"/><v>7</v></c></row>
+        <row r="2"><c r="F2"><f t="shared" si="3"/><v>10</v></c><c r="G2"><f t="shared" ref="F1:G10" si="3">D2+$E2+F$7+$B$2+$D1</f><v>11</v></c></row>
+        <row r="3"><c r="B3"><f t="shared" si="1"/><v>8</v></c><c r="F3"><f t="shared" si="3"/><v>12</v></c></row>"#,
+    );
+    let first = run(d, &["read", "data.XLSX", "--cells", "F1"]);
+    assert_eq!(first["items"][0]["formulas"]["F"], "C1+$E1+E$7+$B$2+#REF!");
+    let all = run(d, &["read", "data.XLSX"]);
+    assert_eq!(first["items"][0]["value"], json!({"F":7}));
+    assert_eq!(
+        all["items"][0]["formulas"]["F"],
+        first["items"][0]["formulas"]["F"]
+    );
+    assert_eq!(all["items"][2]["formulas"]["B"], "A3+1");
+    assert_eq!(all["items"][1]["formulas"]["F"], "C2+$E2+E$7+$B$2+$D1");
+    assert_eq!(all["items"][2]["formulas"]["F"], "C3+$E3+E$7+$B$2+$D2");
+}
+
+#[test]
+fn shared_excel_formulas_reject_missing_duplicate_and_out_of_range_cells() {
+    let w = workspace();
+    for cells in [
+        r#"<c r="B1"><f t="shared" si="0"/></c>"#,
+        r#"<c r="B1"><f t="shared" si="0" ref="C1:D1">A1</f></c>"#,
+        r#"<c r="B1"><f t="shared" si="0" ref="A1:B1">A1</f></c><c r="C1"><f t="shared" si="0"/></c>"#,
+        r#"<c r="A1"><f t="shared" si="0"/></c><c r="B1"><f t="shared" si="0" ref="B1:C1">A1</f></c>"#,
+        r#"<c r="A1"><f t="shared" si="0"/></c><c r="B1"><f t="shared" si="0" ref="A1:C1">A1</f></c><c r="C1"><f t="shared" si="0" ref="A1:C1">B1</f></c>"#,
+    ] {
+        workbook(w.path(), &format!("<row>{cells}</row>"));
+        rejected(w.path(), &["read", "data.XLSX"], "INVALID_DATA");
+    }
+}

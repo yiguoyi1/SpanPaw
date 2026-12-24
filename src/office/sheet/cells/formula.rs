@@ -14,9 +14,17 @@ fn invalid() -> Fault {
     )
 }
 
+struct Master {
+    range: Rect,
+    col: u16,
+    row: u64,
+    text: String,
+}
+
 #[derive(Default)]
 pub(super) struct Shared {
-    groups: HashMap<u32, (Rect, String)>,
+    groups: HashMap<u32, Master>,
+    indexed: bool,
 }
 
 impl Shared {
@@ -27,27 +35,49 @@ impl Shared {
         col: u16,
         row: u64,
         text: &mut String,
+        index_masters: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
         if let Some(range) = range {
-            if text.is_empty()
-                || range.left != col
-                || range.first != row
-                || self.groups.contains_key(&index)
-            {
+            if self.indexed {
+                // The index pass already registered and validated this cell.
+                return Ok(());
+            }
+            if text.is_empty() || !range.contains(col, row) || self.groups.contains_key(&index) {
                 return Err(invalid());
             }
             if self.groups.len() >= MAX_CELLS || text.len() > MAX_RECORD {
                 return Err(Fault::limit("Too many or oversized shared formulas."));
             }
-            self.groups.insert(index, (range, text.clone()));
+            self.groups.insert(
+                index,
+                Master {
+                    range,
+                    col,
+                    row,
+                    text: text.clone(),
+                },
+            );
         } else {
-            let (range, source) = self.groups.get(&index).ok_or_else(invalid)?;
-            if !(range.left..=range.right).contains(&col)
-                || !(range.first..=range.last).contains(&row)
-            {
+            let master = match self.groups.get(&index) {
+                Some(master) => master,
+                None if !self.indexed => {
+                    // Only a forward reference needs a second pass. Rebuild
+                    // once from scratch so duplicate masters still fail.
+                    self.groups.clear();
+                    index_masters(self)?;
+                    self.indexed = true;
+                    self.groups.get(&index).ok_or_else(invalid)?
+                }
+                None => return Err(invalid()),
+            };
+            if !master.range.contains(col, row) {
                 return Err(invalid());
             }
-            *text = translate(source, col - range.left, row - range.first)?;
+            // The ref rectangle can include holes. Translate from the actual
+            // formula cell. Sheet limits are 16,384 columns and 1,048,576 rows.
+            let dx = col as i16 - master.col as i16;
+            let dy = row as i64 - master.row as i64;
+            *text = translate(&master.text, dx, dy)?;
         }
         Ok(())
     }
@@ -66,7 +96,7 @@ fn dollar(s: &[u8], i: &mut usize) -> bool {
     }
 }
 
-fn reference(s: &[u8], start: usize, dx: u16, dy: u64) -> Option<(usize, String)> {
+fn reference(s: &[u8], start: usize, dx: i16, dy: i64) -> Option<(usize, String)> {
     let mut i = start;
     let fixed = dollar(s, &mut i);
     let letters = i;
@@ -115,9 +145,9 @@ fn reference(s: &[u8], start: usize, dx: u16, dy: u64) -> Option<(usize, String)
         if fixed {
             value.push('$');
         } else {
-            col += dx;
+            col = col.saturating_add_signed(dx);
         }
-        if col > MAX_COL {
+        if !(1..=MAX_COL).contains(&col) {
             return Some((i, "#REF!".into()));
         }
         let mut c = column(col);
@@ -130,9 +160,9 @@ fn reference(s: &[u8], start: usize, dx: u16, dy: u64) -> Option<(usize, String)
         if absolute_row {
             value.push('$');
         } else {
-            row += dy;
+            row = row.saturating_add_signed(dy);
         }
-        if row > MAX_ROW {
+        if !(1..=MAX_ROW).contains(&row) {
             return Some((i, "#REF!".into()));
         }
         value.push_str(&row.to_string());
@@ -140,7 +170,7 @@ fn reference(s: &[u8], start: usize, dx: u16, dy: u64) -> Option<(usize, String)
     Some((i, value))
 }
 
-fn translate(text: &str, dx: u16, dy: u64) -> Result<String> {
+fn translate(text: &str, dx: i16, dy: i64) -> Result<String> {
     let s = text.as_bytes();
     let mut out = String::with_capacity(s.len());
     let (mut i, mut plain) = (0, 0);

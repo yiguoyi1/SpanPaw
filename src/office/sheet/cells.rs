@@ -75,6 +75,15 @@ impl Rect {
         first: 1,
         last: MAX_ROW,
     };
+    fn contains(self, col: u16, row: u64) -> bool {
+        (self.left..=self.right).contains(&col) && (self.first..=self.last).contains(&row)
+    }
+    fn intersects(self, other: Self) -> bool {
+        self.left <= other.right
+            && self.right >= other.left
+            && self.first <= other.last
+            && self.last >= other.first
+    }
     pub fn covers(&self, other: Self) -> bool {
         self.first <= other.first
             && self.last >= other.last
@@ -270,6 +279,26 @@ pub(super) fn visit(
     rect: Rect,
     mut accept: impl FnMut(&mut Row) -> Result<bool>,
 ) -> Result<()> {
+    scan(
+        xml,
+        shared,
+        rect,
+        &mut formula::Shared::default(),
+        Some(&mut accept),
+    )
+}
+
+// A missing master can be below or to the right of its first follower.
+// The optional second pass reuses the very same namespace and cell parser,
+// but reads only shared formula definitions and never delivers a row.
+fn scan<F: FnMut(&mut Row) -> Result<bool>>(
+    xml: &[u8],
+    shared: &[String],
+    rect: Rect,
+    formulas: &mut formula::Shared,
+    mut accept: Option<&mut F>,
+) -> Result<()> {
+    let masters_only = accept.is_none();
     let mut row = Row {
         number: 0,
         cells: Vec::new(),
@@ -281,13 +310,11 @@ pub(super) fn visit(
     let mut raw = String::new();
     let mut start = 0;
     let mut formula: Option<String> = None;
-    let mut formulas = formula::Shared::default();
     let mut group = None;
     let mut selected = false;
-    // A follower may refer to a master above or left of a small slice.
-    // Retain only its expression, never unselected values or strings.
-    let outside =
-        (rect.first > 1 || rect.left > 1) && memchr::memmem::find(xml, b"shared").is_some();
+    // Keep earlier masters for small slices without retaining other values.
+    let outside = masters_only
+        || (rect.first > 1 || rect.left > 1) && memchr::memmem::find(xml, b"shared").is_some();
     let mut has_value = false;
     let (mut bytes, mut count) = (0usize, 0usize);
     super::super::xml::walk_until(xml, Ns::Sheet, b"worksheet", |depth, node| {
@@ -313,7 +340,7 @@ pub(super) fn visit(
                     if next <= row.number || next > MAX_ROW {
                         return Err(bad());
                     }
-                    if next > rect.last {
+                    if !masters_only && next > rect.last {
                         return Ok(true);
                     }
                     row.number = next;
@@ -333,8 +360,8 @@ pub(super) fn visit(
                         return Err(bad());
                     }
                     col = next;
-                    selected = row.number >= rect.first && (rect.left..=rect.right).contains(&col);
-                    if !selected && (!outside || col > rect.right) {
+                    selected = !masters_only && rect.contains(col, row.number);
+                    if !selected && !outside {
                         skip = depth;
                         return Ok(false);
                     }
@@ -356,7 +383,9 @@ pub(super) fn visit(
                             .map(|s| Rect::parse(Some(&s)).map_err(|_| bad()))
                             .transpose()?;
                         if !selected
-                            && !range.is_some_and(|r| r.last >= rect.first && r.right >= rect.left)
+                            && !range.is_some_and(|r| {
+                                rect.intersects(r) || rect.contains(col, row.number)
+                            })
                         {
                             return Ok(false);
                         }
@@ -404,6 +433,7 @@ pub(super) fn visit(
                             col,
                             row.number,
                             formula.as_mut().ok_or_else(bad)?,
+                            |masters| scan::<F>(xml, &[], rect, masters, None),
                         )?;
                     }
                 }
@@ -433,14 +463,16 @@ pub(super) fn visit(
                     }
                     3 if active => {
                         active = false;
-                        if !row.cells.is_empty() {
-                            if accept(&mut row)? {
+                        if let Some(accept) = &mut accept {
+                            if !row.cells.is_empty() {
+                                if accept(&mut row)? {
+                                    return Ok(true);
+                                }
+                                row.cells.clear();
+                            }
+                            if row.number == rect.last && rect != Rect::ALL {
                                 return Ok(true);
                             }
-                            row.cells.clear();
-                        }
-                        if row.number == rect.last && rect != Rect::ALL {
-                            return Ok(true);
                         }
                     }
                     2 => data = false,
