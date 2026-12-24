@@ -646,6 +646,9 @@ impl<'a> Destination<'a> {
         ensure_budget(budget, &receipt)?;
         if self.backup.is_none() {
             accept(&receipt)?;
+            if let Some(ticket) = &self.scope.recording {
+                ticket.staged(self.dst.name, &receipt)?;
+            }
         }
         let _lock = if let Some(old) = self.old.as_ref().filter(|_| replacing) {
             let lock = platform::lock(&self.dst.path)?;
@@ -678,6 +681,9 @@ impl<'a> Destination<'a> {
             receipt["backup_version"] = copy.stamp.version().into();
             ensure_budget(budget, &receipt)?;
             accept(&receipt)?;
+            if let Some(ticket) = &self.scope.recording {
+                ticket.staged(self.dst.name, &receipt)?;
+            }
             self.check()?;
             copy.install(self.scope, backup, false).map_err(|mut e| {
                 if e.code == "COMMIT_UNKNOWN" {

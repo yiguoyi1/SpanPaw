@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-**[v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
+**[v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
@@ -46,6 +46,17 @@ From the kit root, use Python 3.11+ to reproduce the original, changed cell, cha
 
 ```powershell
 python -B tools/check_proof.py .\spanpaw.exe
+```
+
+<a id="check-citation"></a>
+## Check the citation before creating a file · v0.9.7
+
+In [check-citation.json](../examples/check-citation.json), step 10 reads line 21 with `"return":"ref","expect_same_ranges":"event"`. The earlier `event` reference identifies request 20 by its fields. Both refs must come from the same path and version and select identical nonempty data byte ranges. A separate table header is excluded. This checks positions even if two lines contain identical bytes. Equal counts alone are insufficient. A mismatch stops before `save` with `RANGE_MISMATCH`. Step 12 still checks the output against the selected bytes.
+
+Run `pipeline --file examples/check-citation.json` in a fresh copy of the portable kit. Review the destination first. For [recovery](recovery.md), put one key on the entire approved invocation. It covers the plan even when its selected return values omit the published step. Replaying a key returns history without resuming unfinished steps.
+
+```powershell
+python -B tools/check_proof.py .\spanpaw.exe --before-write
 ```
 
 <a id="shared-counts"></a>

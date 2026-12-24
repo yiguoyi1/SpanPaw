@@ -13,8 +13,11 @@ Use the built binary for a source location, a bounded reply, a ranked count or a
 - For append-only logs with `since` support, keep the last processed `checkpoint` and pass it as `since`. Handle rotation and truncation explicitly. Use staged writes by default. Only use direct append with a checked version and permission to risk incomplete writes. Inspect the file before any uncertain retry.
 - Default MCP is read-only. `--write-root` enables creation only. Edits need `--allow-edit` too. Preview first. Keep paths and guards fixed for an approved commit, check `committed` and verify the copy. Save both versions for recovery. A [pipeline](docs/pipeline.md) in v0.8.0 or later can verify an export in one call. Inspect `failed` and earlier commits before retrying. Keep preview and approval separate.
 - When listed, use `--packed --compact` for many lines or selected records. Decode `first_line` or `columns` and `value_fields`. For multiple unique literals, `--replace OLD NEW` targets the original. Use `--verify` with an approved `--if-plan` for a full readback. Saved MCP previews require opt-in `reuse` in one session. Never repeat an uncertain commit blindly.
+- In builds with receipts, keep the private store separate from file access. Use an operation key only for an authorized commit. After a lost reply check status with the original key and grants. Never use a new key to bypass an unresolved outcome. Check `expect_same_ranges` before publishing citations that depend on two positions.
 
 ## Regression checks
+
+When preparing portable binaries, remap local paths in the checkout, Cargo, Rust and target directories with `--remap-path-prefix`. Run `tools/check_release.py <zip> --check-build-paths` on the build machine. It compares the executable with known local directory names. Review logs and other package files separately.
 
 Run Rust tests and exercise affected operations via CLI and MCP. In a checkout the scripts below take the built executable. Use a dedicated temporary directory where supported.
 
@@ -24,6 +27,7 @@ Run Rust tests and exercise affected operations via CLI and MCP. In a checkout t
 | Encoding, selection, transfers, whole files | `check_record_io.py --dialects`, `check_full_read.py --tracked` |
 | Worksheet plans | `check_contract.py` for five execution paths and byte-verified changes. `compare_sheet_counts.py --tokens` with openpyxl and tiktoken. Verify exact counts against independent readers before interpreting timings. |
 | Growing files | `check_large_io.py` for appends, checkpoints and staged ranges. Run `compare_large_io.py` on disposable logs for timings. |
+| Receipts and interruptions | `check_recovery.py`. Uses disposable roots and terminates only its own test processes. |
 | Edit guards and publication | `check_edits.py --stress`, `check_document_edits.py` with `--independent` when Office, PDF and Pillow dependencies are available |
 | Document or image changes | `check_multiformat.py`, image block checks, `compare_documents.py --office`, `check_vision.py` with explicitly configured local OCR |
 

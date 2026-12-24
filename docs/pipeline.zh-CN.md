@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
@@ -46,6 +46,17 @@ spanpaw pipeline --file examples/prove-20.json
 
 ```powershell
 python -B tools/check_proof.py .\spanpaw.exe
+```
+
+<a id="check-citation"></a>
+## 先对引用位置，再创建文件 · v0.9.7
+
+[check-citation.json](../examples/check-citation.json) 第 10 步读第 21 行时带上 `"return":"ref","expect_same_ranges":"event"`。前面的 `event` 已经按字段选中请求 20。两个引用必须指向同一路径、同一版本，且非空数据字节区间完全相同。单独复制的表头不计入。两条相邻记录即使文字相同，仍然有不同的位置。数量相同也不能通过位置核对。错位时在 `save` 前报 `RANGE_MISMATCH`。第 12 步仍会核对输出字节。
+
+检查目标路径，在一份新解压的便携包中运行 `pipeline --file examples/check-citation.json`。需要[断线恢复](recovery.zh-CN.md)时，给整份已审批请求一个操作键。即使只选择返回最后一项，也能核对已提交步骤。重发只返回历史，不会续跑剩余步骤。
+
+```powershell
+python -B tools/check_proof.py .\spanpaw.exe --before-write
 ```
 
 <a id="shared-counts"></a>

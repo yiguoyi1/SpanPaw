@@ -17,6 +17,7 @@ pub struct Scope {
     pub checkpoints: crate::checkpoints::Cache,
     pub arrays: Option<crate::query::document::ArrayCache>,
     pub extraction: crate::extraction::Cache,
+    pub(crate) recording: Option<Box<crate::receipt::Ticket>>,
     root_id: [u8; 16],
 }
 
@@ -391,6 +392,7 @@ impl Scope {
                 crate::contract::Surface::CLI
             },
             allow_edit: !mcp,
+            recording: None,
             checkpoints: Default::default(),
             arrays: caching.then(Default::default),
             extraction: crate::extraction::Cache::new(caching),
@@ -566,6 +568,7 @@ impl Scope {
             surface: self.surface,
             allow_edit: self.allow_edit,
             root_id: self.root_id,
+            recording: None,
             checkpoints: Default::default(),
             arrays: None,
             extraction: crate::extraction::Cache::new(false),

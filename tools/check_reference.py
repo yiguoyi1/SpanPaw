@@ -44,9 +44,9 @@ def flags(text):
     return set(re.findall(r"^ +(?:-[a-zA-Z], )?--([a-z0-9-]+)(?=\s|$)", text, re.M))
 
 
-def tools(exe, folder, *options):
+def tools(exe, folder, *options, root="."):
     params = {"jsonrpc": "2.0", "method": "tools/list", "params": {"_meta": META}, "id": 1}
-    raw = command(exe, folder, "mcp", "--root", ".", *options,
+    raw = command(exe, folder, "mcp", "--root", root, *options,
                   stdin=(json.dumps(params) + "\n").encode())
     entries = json.loads(raw)["result"]["tools"]
     return {t["name"].removeprefix("io_"): t["inputSchema"]["properties"] for t in entries}
@@ -78,11 +78,21 @@ def inventory(exe, folder):
     same_keys(tools(exe, folder, *grant, "--allow-edit"), writable, "Editable MCP")
     mcp = tools(exe, folder, *grant, "--allow-edit", "--tools", ",".join(sorted(full)))
     same_keys(mcp, full, "Opt-in MCP tools")
+    for name in ("write", "edit", "pipeline"):
+        check("idempotency_key" not in mcp[name], f"Unconfigured receipt argument on {name}")
+    (folder / "data" / "out").mkdir(parents=True)
+    (folder / "receipts").mkdir()
+    full.add("status")
+    mcp = tools(exe, folder, *grant, "--allow-edit", "--tools", ",".join(sorted(full)),
+                "--receipt-dir", "receipts", root="data")
+    same_keys(mcp, full, "MCP with a private receipt store")
     # Check per-command correspondence, including the few intentional differences.
     for name, schema in mcp.items():
         keys = {key.replace("-", "_") for key in cli[name]
-                if key not in {"help", "root", "save-next", "receipt", "file", "stdin"}}
-        if name == "pipeline":
+                if key not in {"help", "root", "save-next", "receipt", "file", "stdin", "receipt-dir"}}
+        if name == "status":
+            keys.add("idempotency_key")
+        elif name == "pipeline":
             keys.update({"steps", "return"})
         else:
             keys.add("resource")
@@ -112,6 +122,7 @@ def check_snippets(cli, mcp):
     """Check literal calls in documentation without interpreting shell input."""
     common = ("README.md", "README.en.md", "docs/guide.zh-CN.md", "docs/guide.md",
               "docs/pipeline.zh-CN.md", "docs/pipeline.md", "docs/agent-use.md", "llms.txt",
+              "docs/recovery.zh-CN.md", "docs/recovery.md",
               "skills/query-local-files/references/reading.md",
               "skills/query-local-files/references/writing.md")
     # Skip variables and splatted argument arrays. The workflow tests exercise those cases.

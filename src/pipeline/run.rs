@@ -450,6 +450,9 @@ fn execute(
     )?;
     set.verify(&input, scope)?;
     check_count(step, &plan.done, set.count)?;
+    if let Some(i) = step.same_ranges {
+        set.require_same_ranges(plan.done[i].spans.as_ref().ok_or_else(Fault::conflict)?)?;
+    }
     Ok(Outcome {
         summary: if step.selected {
             set.summary(step.keep)
@@ -483,7 +486,7 @@ impl PlanState<'_> {
         let spans = &mut self.done[source].spans;
         if let Some(set) = spans {
             let mut keep = false;
-            for step in remaining.iter().filter(|s| s.from == Some(source)) {
+            for step in remaining.iter().filter(|s| s.span_input() == Some(source)) {
                 if step.req.op == Op::Write {
                     return;
                 }
@@ -842,7 +845,17 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                     report.compact_count(&plan.steps[..i], step, &mut outcome.summary);
                 }
                 let published = outcome.summary["committed"] == true;
+                let confirmation = scope
+                    .recording
+                    .as_deref()
+                    .filter(|_| published)
+                    .map(|ticket| ticket.confirm(&step.id, &outcome.summary));
+                // Installation succeeded even if the journal could not be
+                // flushed. Report the committed step before stopping.
                 report.record(step, outcome.summary);
+                if let Some(Err(_)) = confirmation {
+                    return report.failure(&step.id, &Fault::unknown(), budget);
+                }
                 let last = i + 1 == plan.steps.len();
                 // Publications checked their full projected envelope before
                 // installation. For reads keep the first overflow observable,
@@ -860,7 +873,7 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                     }
                 }
                 state.done.push(outcome.facts);
-                if let Some(source) = step.from {
+                if let Some(source) = step.span_input() {
                     state.retire(source, &plan.steps[i + 1..]);
                 }
                 if step.keep && !step.for_copy {

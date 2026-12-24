@@ -394,6 +394,23 @@ impl SpanSet {
         Ok(())
     }
 
+    /// Compare original data positions, independent of the unit that selected
+    /// them. A quoted CSV record can occupy several lines. A separately copied
+    /// header is not a selected record, and two empty sets prove no citation.
+    pub(crate) fn require_same_ranges(&self, previous: &Self) -> Result<()> {
+        if self.version != previous.version || self.changed != previous.changed {
+            return Err(Fault::conflict());
+        }
+        if self.ranges.is_empty() || self.ranges != previous.ranges {
+            return Err(Fault::new(
+                "RANGE_MISMATCH",
+                "Expected the same nonempty source ranges. Recheck the citation.",
+                4,
+            ));
+        }
+        Ok(())
+    }
+
     pub fn summary(&self, retained: bool) -> Value {
         let mut out = json!({"count":self.count,"exact":true,"version":self.version});
         if retained {

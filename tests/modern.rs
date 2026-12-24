@@ -640,6 +640,8 @@ fn agent_help_is_a_short_executable_reference() {
         "--replace",
         "--packed",
         "--verify",
+        "--receipt-dir",
+        "--idempotency-key",
     ] {
         assert!(help.contains(word), "missing {word}");
     }

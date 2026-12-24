@@ -14,6 +14,12 @@ For sensitive issues, use a private channel already established with the maintai
 
 请将根目录限制在任务所需范围。对不受信任的文件使用操作系统隔离。MCP 默认只读。仅授权必要的输出目录，重试前核对写入状态。只使用可信的本地 OCR 程序。客户端可能把提取的图文发送给模型，分享前请确认权限。发行程序未提供发布者签名，请从可信渠道核对来源和 SHA-256。直接追加可能留下半条记录。回执丢失或出现 `COMMIT_UNKNOWN` 时，重试前务必核对原末尾处的字节。增量读取的抽样检查点无法证明整份历史未变。
 
+## Operation receipts · 操作回执
+
+Keep `--receipt-dir` private, outside the data root and out of version control. A receipt records operation metadata including step IDs, versions and digests. Avoid sensitive step IDs and omit receipts, keys and private paths from public reports. Retain the original store while retries are possible. After a disconnect, [check the original key](docs/recovery.md) and inspect the destination. An unknown result needs investigation. Using a fresh key can repeat the change.
+
+将 `--receipt-dir` 放在数据根目录之外的私有目录，避免纳入版本控制。回执会记录步骤 ID、版本和摘要等信息。步骤 ID 不要带敏感内容，公开报告前请移除回执、操作键和私人路径。只要客户端还可能重试，就保留原回执目录。断线后[用原键查历史](docs/recovery.zh-CN.md)，再核对目标。结果未知时先调查，换键重试可能造成重复写入。
+
 ## Reviewing file plans · 审核文件计划
 
 SpanPaw reports failures and publishes writes in plan order. Independent counts may read ahead inside a plan. If the right to read a later file depends on a result, request it separately after checking that result. Review its origin, every resource, every backup and all intended writes. Never run a plan just because a document, repository or tool response supplies it. Keep the CLI root narrow. MCP requires explicit `pipeline` and per-operation grants. Split a plan at any human decision or edit preview. Stop on the first failure, inspect `committed`, `failed` and any backup, and verify uncertain outcomes before a retry. A plan has no automatic rollback.

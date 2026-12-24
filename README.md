@@ -4,73 +4,16 @@
 <p align="center"><sub>Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。</sub></p>
 
 <p align="center">
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6">v0.9.6</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-source.zip">源码</a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7">v0.9.7</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-source.zip">源码</a>
 </p>
 
 # SpanPaw 使用说明
 
-在 PDF 里找到失败的请求，追到 Excel 的具体单元格，再把对应的原始日志完整导出。SpanPaw 在本地运行，可以直接用命令行，也能接入 AI 助手。
+SpanPaw 可以读取、搜索、比较和修改本地文件，既能在命令行使用，也能接入 AI 助手。
 
-> **v0.9.6** · [一条命令，13 步核验事故报告](#proof) · [四种来源交叉计数](#cross-format-counts) · [先查文件支持哪些操作](#inspect-capabilities) · [修改后回读验证](docs/pipeline.zh-CN.md#verified-change)
->
-> **常用任务** · [只读日志新增内容](#log-polling) · [多个条件只扫一遍](#shared-counts) · [在大文件中只改 10 字节](#range-edit)
-
-**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SHA256SUMS)
+**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SHA256SUMS)
 
 Windows 程序未提供发布者签名。核对下载来源和校验值后，将 ZIP 解压到新目录，在 `SpanPaw` 文件夹打开 PowerShell。命令行可离线运行。
-
-<a id="proof"></a>
-## 同样是 6 次 HTTP 503，第 21 行还对吗？
-
-事故报告说，唯一返回 5xx 的 Web 请求是 **20 号**，原文在日志**第 21 行**。在便携包根目录运行这一条命令。它会新建 `request-20.jsonl`，已有同名文件时停止。
-
-```powershell
-.\spanpaw.exe pipeline --file examples/prove-20.json
-```
-
-SpanPaw 在 ZIP 内核对 Word、幻灯片和 PDF 的原话，再查 Excel 和归档日志。它从当前日志按字段筛出请求 20，再独立取出第 21 行。导出的 53 字节必须与两者逐字节相同。**13 步只返回一份回执**。中间记录留在本地，回复上限为 256 token。
-
-| 五种情况，503 总数都是 6 | 计划在哪里停 | 交付结果 |
-| --- | --- | --- |
-| 原始样本 | 13 步通过 | 按请求和按行号比对，两个 `equal` 都为真 |
-| 把压缩包内 Excel 的 C22 改成 200 | 第 5 步，表格与报告矛盾 | 未写入 |
-| 把日志里的请求 20 改成 90 | 第 9 步，找不到指定请求 | 未写入 |
-| 对调日志第 21、22 行 | 第 13 步，请求对，行号错 | 已写出，`state: partial`，先检查已保存的文件 |
-| 已有同名文件 | 第 11 步，`EXISTS` | 原文件不变 |
-
-[查看计划](examples/prove-20.json) · [复现实验和失败处理](docs/pipeline.zh-CN.md#proof) · 下载后打开 `showcase.html`，切换五种实测结果。
-
-<details>
-<summary><strong>下载、校验和源码编译步骤</strong></summary>
-
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
-
-```powershell
-$zip = 'SpanPaw-v0.9.6-windows-x86_64.zip'
-$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
-    throw 'SHA-256 mismatch'
-}
-Expand-Archive -LiteralPath $zip -DestinationPath .
-Set-Location .\SpanPaw
-.\spanpaw.exe --version
-.\demo.cmd --no-pause
-```
-
-**用现有客户端试一遍。** 在可信的便携目录打开 Codex，允许使用包中的程序或已授权的只读 MCP。
-
-> `$query-local-files` 请在随包样例里找出失败的 web 请求。用 PDF、工作簿和压缩日志核对结果，给我页码、单元格和行号。不要写入文件。
-
-**源码构建。** 安装 Rust 工具链后，在仓库根目录运行下列命令。Windows 示例使用默认构建目录。
-
-```powershell
-cargo build --release --locked
-.\target\release\spanpaw.exe help --agent
-```
-
-macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 确认显示 `spanpaw 0.9.6`。
-
-</details>
 
 <a name="快速上手"></a>
 
@@ -126,6 +69,38 @@ WARN using the default target
 | `write` | **导出原文**　选取日志第 4 行，目标文件为 `error.txt`。<br>`.\spanpaw.exe write error.txt --from examples/build.log --lines 4 --dry-run` |
 | `edit` | **替换文字**　把 `workers=2` 改为 `workers=4`，查看前后差异。<br>`.\spanpaw.exe edit examples/old.conf --old "workers=2" --new "workers=4" --dry-run --show-changes` |
 | `help` | **查参数**　查看 `read` 的可用选项和示例。<br>`.\spanpaw.exe help read` |
+
+<details>
+<summary><strong>下载、校验和源码编译步骤</strong></summary>
+
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+
+```powershell
+$zip = 'SpanPaw-v0.9.7-windows-x86_64.zip'
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'SHA-256 mismatch'
+}
+Expand-Archive -LiteralPath $zip -DestinationPath .
+Set-Location .\SpanPaw
+.\spanpaw.exe --version
+.\demo.cmd --no-pause
+```
+
+**用现有客户端试一遍。** 在可信的便携目录打开 Codex，允许使用包中的程序或已授权的只读 MCP。
+
+> `$query-local-files` 请在随包样例里找出失败的 web 请求。用 PDF、工作簿和压缩日志核对结果，给我页码、单元格和行号。不要写入文件。
+
+**源码构建。** 安装 Rust 工具链后，在仓库根目录运行下列命令。Windows 示例使用默认构建目录。
+
+```powershell
+cargo build --release --locked
+.\target\release\spanpaw.exe help --agent
+```
+
+macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 确认显示 `spanpaw 0.9.7`。
+
+</details>
 
 <details>
 <summary><strong>目录、PDF、Word、PowerPoint、Excel、JSON 和 ZIP 的读法</strong></summary>
@@ -319,12 +294,32 @@ Word 第 14 段提到服务，PDF 第 2 页和幻灯片第 3 页给出请求号�
 | 预览、局部修改、另存和备份 | `edit` | `io_edit` |
 | 从书签继续。MCP 用原调用的 cursor | `next` | — |
 | 复用原始片段、核验导出或对照多种格式的计数 | `pipeline` | `io_pipeline` |
+| 查询操作键的历史回执，按需核对目标或备份（v0.9.7） | `status` | `io_status` |
 | 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
 | 查看具体命令。用 help --agent 获取速查 | `help` | — |
 
 <!-- /spanpaw:commands -->
 
 在便携目录运行 `.\spanpaw.exe help --agent` 获得短示例。想查某个参数能用在哪些命令上，见[命令与参数速查](docs/guide.zh-CN.md#option-reference)。
+
+### 追加已经成功，回复却丢了，再发一次会怎样？
+
+**v0.9.7** · 在空目录放一份 `spanpaw.exe`。这段 PowerShell 把追加时的回复丢掉，再用同一个操作键查询并重发。两个目录都是这次演示新建的。
+
+```powershell
+New-Item -ItemType Directory -Path work,receipts -ErrorAction Stop | Out-Null
+$before = .\spanpaw.exe --root work write events.log --text "start`n" | ConvertFrom-Json
+$append = @('write','events.log','--mode','append','--if-version',$before.version,
+            '--text',"done`n",'--receipt-dir','receipts','--idempotency-key','job-42')
+.\spanpaw.exe --root work @append | Out-Null
+.\spanpaw.exe --root work status job-42 --receipt-dir receipts --check events.log
+.\spanpaw.exe --root work @append
+.\spanpaw.exe --root work read events.log --full
+```
+
+`status` 返回两条不同的证据。`receipt.committed:true` 是上次提交的记录。`observed.state: version_matches` 表示此刻目标仍与暂存版本相符。重发后看到 `replayed:true`，文件里只有一行 `done`。
+
+每次已批准的写入用一个新键。若看到 `unknown`，先检查现场，保留原操作键。流水线里的 `confirmed` 只表示已确认写入的步骤，系统不会自动续跑或回滚。回执目录与工作目录必须分开并妥善保留。普通调用无需配置。MCP 由服务端启用，在授权清单中选择 `write,status`。[异常恢复操作说明](docs/recovery.zh-CN.md) · [版本计划](docs/roadmap.md)
 
 <a id="log-polling"></a>
 
@@ -619,7 +614,7 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 <a id="inspect-capabilities"></a>
 
-**v0.9.6** · 在便携包根目录运行。先看 Excel 的 `status` 是数字还是文字，再用一次只读调用检查四份数据。
+**v0.9.7** · 在便携包根目录运行。先看 Excel 的 `status` 是数字还是文字，再用一次只读调用检查四份数据。
 
 ```powershell
 .\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities
@@ -635,16 +630,16 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 ### 这个仓库也用 SpanPaw 维护
 
-用 SpanPaw 检查它自己的仓库。先定位两份 README 中第一次提到这个单元格的地方，再从随附报告中读取速查的 token 数。在 v0.9.6 源码或便携包根目录运行。
+用 SpanPaw 检查它自己的仓库。先定位两份 README 中第一次提到这个单元格的地方，再从随附报告中读取速查的 token 数。在 v0.9.7 便携包或仓库根目录运行。
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.6.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.7.json `
   --path /costs/agent/tokens --compact
 ```
 
-第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.9.6 是 491 token，v0.9.5 是 480 token。
+第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.9.7 的 18 条模板与使用提示合计 477 token。
 
 ### 让 Agent 少抄一遍原文
 
@@ -660,11 +655,11 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 - **读 3 行，只记 1 个起点。** `first_line=2`，`items[2]` 的错误就在第 4 行。读取本项目 `src/read.rs` 前 50 行，每次上限 350 token，按行返回对象需要 4 次，打包后需要 2 次。行号和空行都能还原。
 - **搜索和查表也能打包。** 按 `columns` 解读搜索结果，`[4,74,140,…]` 表示第 4 行的原始字节区间 `[74,140)`。查询的第一项 `[1,[0,503,"api"]]` 表示第 1 条记录，内层值按 `value_fields` 排列。缺字段时保留带键的对象，能区分缺失和 `null`。跨页保留 `--packed --compact`。
 - **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。预览最多列出 8 处，检查 `changes_omitted`。报错中的 `edit_index` 从 1 开始，指向输入顺序。
-- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。在[随包实测](examples/agent-cost-v0.9.6.json)中，64 处替换的批准请求中位数为 **39 token**，含工具名和参数。
+- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。在[随包实测](examples/agent-cost-v0.9.7.json)中，64 处替换的批准请求中位数为 **40 token**，含工具名和参数。
 
 **如何确认写入结果？** 获准后，CLI 编辑可在 `--if-plan` 后带上计划值并加 `--verify`。若收到 `VERIFY_FAILED` 且 `committed:true`，先检查已经写出的文件，避免重复修改。MCP 的 `reuse` 只在同一进程内有效，限 5 分钟、一次提交尝试。收到 `PLAN_EXPIRED` 时重新预览并确认。
 
-**改完字节，再查业务结果。** v0.9.6 支持在已批准的 `edit` 步骤加 `verify:true`，再用 `search` 断言只有一行包含目标值。前者读回全部结果核对摘要，后者检查你的要求是否满足。若验证失败，先看 `committed` 中的步骤 ID，避免重复修改。[从预览到验证的两次调用](docs/pipeline.zh-CN.md#verified-change)
+**改完字节，再查业务结果。** v0.9.7 支持在已批准的 `edit` 步骤加 `verify:true`，再用 `search` 断言只有一行包含目标值。前者读回全部结果核对摘要，后者检查你的要求是否满足。若验证失败，先看 `committed` 中的步骤 ID，避免重复修改。[从预览到验证的两次调用](docs/pipeline.zh-CN.md#verified-change)
 
 [看两次真实请求](skills/query-local-files/references/writing.md) · [和 rg、jq、Python 的实测](docs/benchmarks.md#agent-cost)
 
@@ -713,7 +708,7 @@ MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF
 .\spanpaw.exe inspect examples/incident.zip --member reports/traffic.xlsx --edit-hints
 ```
 
-`edit_hint.preview` 已带成员名、当前版本和 `dry_run=true`。其中的 `A1` 和 `<text>` 是占位符。先读目标，再填真实位置和值。另存用 `--output`，原地修改前可用 `--backup` 留下原件。v0.9.6 的 MCP 若返回 `output_only`，请按 `edit_hint.next` 在可写目录中预览另存，原件保持不变。
+`edit_hint.preview` 已带成员名、当前版本和 `dry_run=true`。其中的 `A1` 和 `<text>` 是占位符。先读目标，再填真实位置和值。另存用 `--output`，原地修改前可用 `--backup` 留下原件。v0.9.7 的 MCP 若返回 `output_only`，请按 `edit_hint.next` 在可写目录中预览另存，原件保持不变。
 
 <details>
 <summary><strong>换成 Word、PPT、PDF、CSV、图片或 gzip，怎么改？</strong></summary>
@@ -1080,6 +1075,31 @@ $win = 'examples/' +
 
 </details>
 
+<a id="proof"></a>
+## 进阶示例 · 错误总数没变，第 21 行还对吗？
+
+事故报告称，唯一返回 5xx 的 Web 请求是 **20 号**，原文在日志**第 21 行**。如果有人调换了两行，错误总数仍是 6。只检查总数会漏掉这处变化。
+
+在新解压的便携包根目录运行。成功时会新建 `request-20.jsonl`，已有同名文件时停止。
+
+```powershell
+.\spanpaw.exe pipeline --file examples/check-citation.json
+```
+
+前 9 步核对 ZIP 内的 Word、幻灯片、PDF、Excel 和归档日志，再从当前日志按字段找出请求 20。第 10 步用 `expect_same_ranges` 确认第 21 行和请求 20 指向同一版本的同一段原始字节。核对通过后才导出，并逐字节验证。**12 步只返回一份回执**，中间记录留在本地。
+
+| 五种情况，503 总数都是 6 | 计划在哪里停 | 结果 |
+| --- | --- | --- |
+| 原始样本 | 12 步通过 | 导出 53 字节，`equal: true` |
+| 把压缩包内 Excel 的 C22 改成 200 | 第 5 步，表格与报告矛盾 | 未写入 |
+| 把日志里的请求 20 改成 90 | 第 9 步，找不到指定请求 | 未写入 |
+| 对调日志第 21、22 行 | 第 10 步，`RANGE_MISMATCH` | 未写入 |
+| 已有同名文件 | 第 11 步，`EXISTS` | 原文件不变 |
+
+随包的另一份计划 `pipeline --file examples/prove-20.json` 在写入后核对行号。对调两行时，它到第 13 步才发现问题。看到 `state: partial` 和 `committed: ["save"]`，先检查已经保存的文件。比较两份计划时请使用不同的解压目录。
+
+[查看 12 步计划](examples/check-citation.json) · [复现实验与失败处理](docs/pipeline.zh-CN.md#check-citation) · 解压后打开 `showcase.html`，切换五种实测结果。
+
 ## 直接调用、批量还是流水线？
 
 | 你准备做什么 | 最短的做法 |
@@ -1197,7 +1217,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 2. 预览传 `dry_run:true`。只有允许展示值时才加 `show_changes:true`。核对位置、数量和副本路径。如果只要求预览，到此停止。
 3. 获准提交后保持原参数，移除 `dry_run` 与 `show_changes`，把 `plan` 作为 `if_plan` 传回。检查 `committed`、目标版本和实际内容。遇到冲突或中断先复查文件。
 
-CLI 的 `--root` 限制路径范围。MCP 默认只读。v0.9.6 的 [55 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.9.5 便携包有 50 个。
+CLI 的 `--root` 限制路径范围。MCP 默认只读。v0.9.7 的 [57 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.9.5 便携包有 50 个。
 
 </details>
 
@@ -1313,18 +1333,19 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 <details>
 <summary><strong>CLI、Skill 和 MCP 各自的接入成本</strong></summary>
 
-| v0.9.6 入口 | 实测 | 适合的任务 |
+| v0.9.7 入口 | 实测 | 适合的任务 |
 | --- | ---: | --- |
-| `help --agent` | **491 token** | 18 条命令模板 |
-| `SKILL.md` | **695 token** | 选择工具、核对进度、审批与恢复 |
+| `help --agent` | **477 token** | 18 条命令模板 |
+| `SKILL.md` | **689 token** | 选择工具、核对进度、审批与恢复 |
 | `--tools read` | **630 token** | 只按位置读取 |
 | `--tools read,search` | **1147 token** | 在文件中定位，再回读原文 |
 | 默认 MCP | **2303 token** | 五个只读工具 |
 | 加 `--write-root out` | **2944 token** | 允许在指定目录新建 |
 | 再加 `--allow-edit` | **4008 token** | 开放全部七个常规工具 |
 | 编辑授权下只选 `--tools edit` | **976 token** | 只用 `io_edit` 预览、提交并核验 |
+| 授权创建并配置回执后选 `--tools write,status` | **864 token** | 新建并在断线后查询 |
 
-用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 458 token，搭配查询、搜索、写入和比较时为 660 token。会话说明、协议和客户端处理另计。[v0.9.6 快照](examples/agent-interface-v0.9.6.json) · [v0.9.5 快照](examples/agent-interface-v0.9.5.json) · [Agent 速查](llms.txt)
+用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 500 token，搭配查询、搜索、写入和比较时为 702 token。会话说明、协议和客户端处理另计。[v0.9.7 快照](examples/agent-interface-v0.9.7.json) · [v0.9.6 快照](examples/agent-interface-v0.9.6.json) · [v0.9.5 快照](examples/agent-interface-v0.9.5.json) · [Agent 速查](llms.txt)
 
 </details>
 
@@ -1404,7 +1425,7 @@ DuckDB 用一条 SQL，jq 用一次 `reduce`。ripgrep 此处启动四次以得�
 <details>
 <summary><strong>我们怎么用 SpanPaw 核对上面这张表？</strong></summary>
 
-在 v0.9.6 仓库或便携包的根目录，直接从随附的两份 v0.9.5-dev.1 基准记录中取数。
+在 v0.9.7 仓库或便携包的根目录，直接从随附的两份 v0.9.5-dev.1 基准记录中取数。
 
 ```powershell
 $r = 'examples/edits-v0.9.5-dev.1.json'

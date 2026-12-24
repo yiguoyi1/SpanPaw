@@ -20,6 +20,7 @@ mod page;
 mod pipeline;
 mod query;
 mod read;
+mod receipt;
 mod scope;
 mod source;
 mod spans;
@@ -96,6 +97,9 @@ fn operation(mut sub: Command) -> Command {
         }
         sub = sub.arg(arg);
     }
+    if matches!(op, Op::Write | Op::Edit) {
+        sub = receipt::arguments(sub);
+    }
     sub.after_help(cli_help::operation(op))
 }
 
@@ -117,6 +121,7 @@ fn cli() -> Command {
     }
     app.subcommand(bookmark::command())
         .subcommand(pipeline::command())
+        .subcommand(receipt::command())
         .subcommand(
             Command::new("mcp")
                 .about("Serve local tools over stdio. Requires --root. Read-only by default")
@@ -126,7 +131,7 @@ fn cli() -> Command {
 }
 
 fn mcp_arguments(cmd: Command) -> Command {
-    cmd.arg(
+    cmd.arg(receipt::directory().requires("write_root")).arg(
                 Arg::new("tools")
                     .long("tools")
                     .value_name("NAMES")
@@ -428,20 +433,15 @@ fn run() -> u8 {
         let parallel_reads = m.get_flag("parallel_reads");
         let server = Scope::open(&root, true, write_root).and_then(|mut scope| {
             scope.allow_edit = allow_edit;
-            mcp::Session::new(scope, tools, structured_only)
+            let store = m
+                .get_one::<String>("receipt_dir")
+                .map(|dir| receipt::Store::open(&scope, Path::new(dir)))
+                .transpose()?;
+            mcp::Session::new(scope, tools, structured_only, store)
         });
         match server {
             Ok(_) if m.get_flag("print_config") => {
-                let client = m.get_one::<String>("client").map(String::as_str);
-                return match mcp::print_config(
-                    &root,
-                    write_root,
-                    tools,
-                    structured_only,
-                    allow_edit,
-                    parallel_reads,
-                    client,
-                ) {
+                return match mcp::print_config(&root, m) {
                     Ok(()) => 0,
                     Err(e) => {
                         eprintln!("Cannot print the MCP configuration: {e}");
@@ -457,6 +457,10 @@ fn run() -> u8 {
         }
     }
     let directory = root.as_deref().unwrap_or_else(|| Path::new("."));
+    if name == "status" {
+        let (value, exit) = receipt::status_cli(directory, m);
+        return output(value, exit, false, false);
+    }
     if name == "pipeline" {
         let (value, exit) = pipeline::cli(directory, m);
         return output(value, exit, false, false);
@@ -479,6 +483,9 @@ fn run() -> u8 {
         Err(e) => return argument_error(name, e, raw),
     };
     let (value, exit) = match Scope::open(directory, false, None) {
+        Ok(scope) if matches!(op, Op::Write | Op::Edit) => {
+            receipt::cli(&scope, m, name, args, |a, s| dispatch(op, a, s))
+        }
         Ok(scope) => dispatch(op, args, &scope),
         Err(e) => Budget::new(&args).finish(name, Err(e)),
     };
@@ -547,6 +554,9 @@ mod command_tests {
                 "print-config",
                 "client",
                 "allow-edit",
+                "idempotency-key",
+                "receipt-dir",
+                "check",
                 "max-ranges",
                 "max-scan-bytes",
             ]);

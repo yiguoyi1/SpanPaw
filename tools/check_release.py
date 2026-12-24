@@ -331,6 +331,7 @@ def check_docs(root):
     pattern = re.compile(r"(?i)(?<![a-z0-9:/])[a-z]:[\\/]")
     for name in ["README.md", "README.en.md", "docs/guide.md", "docs/guide.zh-CN.md",
                  "docs/pipeline.md", "docs/pipeline.zh-CN.md", "docs/agent-use.md", "docs/benchmarks.md", "docs/agent-trials.md",
+                 "docs/roadmap.md", "docs/recovery.md", "docs/recovery.zh-CN.md",
                  "AGENTS.md", "skills/query-local-files/SKILL.md",
                  "skills/query-local-files/references/reading.md",
                  "skills/query-local-files/references/writing.md",
@@ -496,15 +497,24 @@ def check_proof(app, exe, temp):
     runs = json.loads(payload)
     assert set(runs) == {"match", "cell", "id", "order", "exists"}
     plan = json.loads((app / "examples/prove-20.json").read_bytes())
+    guarded = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_proof.py", exe, "--temp-dir", temp, "--before-write"],
+        cwd=app, timeout=100))
+    assert guarded["match"]["completed"] == 12 and guarded["match"]["bytes"] == 53
+    assert guarded["order"]["error"] == "RANGE_MISMATCH" and not guarded["order"]["committed"]
     page = (app / "showcase.html").read_text("utf8")
-    marker = '<script id="proof-data" type="application/json">'
-    assert page.count(marker) == 1, "Missing proof replay"
-    shown = json.loads(page.split(marker)[1].split("</script>", 1)[0])
     line = (app / "examples/traffic.jsonl").read_bytes().splitlines(keepends=True)[20]
     assert line.endswith(b"\n") and len(line) == runs["match"]["bytes"]
-    assert shown == {"plan": plan, "runs": runs, "record": line[:-1].decode("utf8")}
+    citation = json.loads((app / "examples/check-citation.json").read_bytes())
+    for key, steps, results in [("proof-data", plan, runs), ("citation-data", citation, guarded)]:
+        marker = f'<script id="{key}" type="application/json">'
+        assert page.count(marker) == 1, f"Missing replay for {key}"
+        shown = json.loads(page.split(marker)[1].split("</script>", 1)[0])
+        assert shown == {"plan": steps, "runs": results, "record": line[:-1].decode("utf8")}, key
     for filename in ("README.md", "README.en.md", "docs/pipeline.md", "docs/pipeline.zh-CN.md", "showcase.html"):
-        assert "pipeline --file examples/prove-20.json" in (app / filename).read_text("utf8"), filename
+        content = (app / filename).read_text("utf8")
+        for example in ("prove-20", "check-citation"):
+            assert f"pipeline --file examples/{example}.json" in content, (filename, example)
 
 
 def check_trial_pack(app, exe, temp):
@@ -559,11 +569,31 @@ def check_trial_pack(app, exe, temp):
         grade(False)
 
 
-def check(portable, temp, rebuilt=None):
+def check_build_paths(exe):
+    """Look for this machine's roots without echoing private paths on failure."""
+    roots = {"checkout": ROOT, "home": Path.home()}
+    for key in ("CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR",
+                "TEMP", "TMP", "TMPDIR"):
+        if os.environ.get(key):
+            roots[key] = Path(os.environ[key])
+    binary = exe.read_bytes().lower()
+    for label, path in roots.items():
+        # Ignore filesystem roots and very short shared directories like /tmp.
+        for name in {path.absolute(), path.resolve()}:
+            if name.parent == name or len(str(name)) < 6:
+                continue
+            for spelling in {str(name), name.as_posix()}:
+                if any(spelling.encode(codec).lower() in binary for codec in ("utf8", "utf-16le")):
+                    raise ValueError(f"Executable contains a local {label} path. Rebuild with --remap-path-prefix.")
+
+
+def check(portable, temp, rebuilt=None, check_paths=False):
     check_docs(ROOT)
     unpack(portable, temp)
     app = temp / "SpanPaw"
     exe = app / ("spanpaw.exe" if os.name == "nt" else "spanpaw")
+    if check_paths:
+        check_build_paths(exe)
     if rebuilt is not None:
         if exe.read_bytes() != rebuilt.read_bytes():
             raise ValueError("The independently rebuilt executable differs from the kit")
@@ -758,7 +788,8 @@ def check(portable, temp, rebuilt=None):
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
                  interface, f"examples/agent-cost-v{package['version']}.json",
                  "examples/cross-format-counts.json", "examples/sheet-counts-v0.9.6.json",
-                 "examples/prove-20.json", "tools/check_proof.py",
+                 "examples/prove-20.json", "tools/check_proof.py", "examples/check-citation.json",
+                 "docs/recovery.md", "docs/recovery.zh-CN.md", "docs/roadmap.md", "tools/check_recovery.py",
                  "tools/compare_pipelines.py", "tools/compare_scaling.py", "tools/compare_sheet_counts.py", "tools/check_contract.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
                  "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
                  "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
@@ -808,6 +839,14 @@ def check(portable, temp, rebuilt=None):
     # The documented checks also need to run entirely from the extracted kit.
     check_trial_pack(app, exe, temp)
     check_proof(app, exe, temp)
+    # Leave the timing-sensitive hard interruptions to the dedicated fault suite.
+    recovery = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_recovery.py", exe, "--temp-dir", temp, "--workers", "4", "--smoke"],
+        cwd=app, timeout=100))
+    assert recovery["citation"]["bytes"] == 53 and recovery["citation"]["replayed_without_source"]
+    result, = recovery["cases"]
+    assert result["same"]["first"] == result["different"]["first"] == 1
+    assert result["direct"]["copies"] == result["staged"]["copies"] == 1
     contract = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_contract.py", exe, "--temp-dir", temp], cwd=app, timeout=120))
     assert contract["sources"] == 9 and contract["counts"] == 54 and len(contract["routes"]) == 5
@@ -829,6 +868,7 @@ def check(portable, temp, rebuilt=None):
         [sys.executable, "-B", "tools/check_skill.py", exe, "--skill", app / ".agents" / skill,
          "--temp-dir", temp], cwd=app, timeout=120))
     assert skill_report["restored"] and skill_report["cells"] == [503, 200]
+    assert skill_report["reconnected"] and "io_status" in skill_report["tools"]
     multi = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_multiformat.py", exe], cwd=app, timeout=90))
     assert multi["verified"]["positions"] == {"paragraph": [14], "page": [1, 2], "slide": [2, 3],
@@ -1009,8 +1049,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("portable", type=Path)
     parser.add_argument("--rebuilt", type=Path, help="Compare the kit with a separate local build")
+    parser.add_argument("--check-build-paths", action="store_true",
+                        help="Reject checkout, home, Cargo, target or temp paths from the local build host")
     options = parser.parse_args()
     if not __debug__:
         parser.error("Run with Python assertions enabled")
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR"), prefix="spanpaw 验证 ") as folder:
-        check(options.portable.resolve(strict=True), Path(folder).resolve(), options.rebuilt)
+        check(options.portable.resolve(strict=True), Path(folder).resolve(), options.rebuilt,
+              check_paths=options.check_build_paths)

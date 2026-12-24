@@ -12,6 +12,7 @@ from check_edits import structured_session
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 PLAN = "examples/prove-20.json"
+GUARDED = "examples/check-citation.json"
 OUTPUT = "request-20.jsonl"
 TOOLS = "inspect,read,search,query,write,diff,pipeline"
 RECORD = b'{"request":20,"service":"web","http":{"status":503}}\n'
@@ -25,10 +26,10 @@ CASES = {
 }
 
 
-def inputs(exe, root, case):
+def inputs(exe, root, case, name=PLAN):
     folder = root / "examples"
     folder.mkdir()
-    shutil.copyfile(EXAMPLES / "prove-20.json", root / PLAN)
+    shutil.copyfile(EXAMPLES / Path(name).name, root / name)
     log = (EXAMPLES / "traffic.jsonl").read_bytes()
     rows = log.splitlines(keepends=True)
     assert rows[20] == RECORD and len(RECORD) == 53
@@ -55,43 +56,53 @@ def inputs(exe, root, case):
         shutil.copyfile(archive, folder / "incident.zip")
 
 
-def replay(exe, root, case, mcp):
+def replay(exe, root, case, mcp, before_write=False):
     root.mkdir()
-    inputs(exe, root, case)
-    plan = json.loads((root / PLAN).read_bytes())
-    assert len(plan["steps"]) == 13 and plan["max_tokens"] == 256
+    path = GUARDED if before_write else PLAN
+    inputs(exe, root, case, path)
+    plan = json.loads((root / path).read_bytes())
+    expected = CASES[case]
+    checks = ["by_id", "by_line"]
+    if before_write:
+        assert plan["steps"][9]["expect_same_ranges"] == "event"
+        checks = ["by_id"]
+        if case == "match":
+            expected = ("done", 12, None, None, ["save"])
+        elif case == "order":
+            expected = ("error", 9, "line21", "RANGE_MISMATCH", [])
+    assert len(plan["steps"]) == 11 + len(checks) and plan["max_tokens"] == 256
     original = [s["resource"] for s in plan["steps"]]
-    assert original == ["examples/incident.zip"] * 6 + ["examples/traffic.jsonl"] * 4 + [OUTPUT] * 3
+    assert original == ["examples/incident.zip"] * 6 + ["examples/traffic.jsonl"] * 4 + [OUTPUT] * (1 + len(checks))
     assert [s["op"] for s in plan["steps"]] == [
         "inspect", "search", "search", "search", "query", "query", "query",
-        "query", "query", "read", "write", "diff", "diff"]
+        "query", "query", "read", "write"] + ["diff"] * len(checks)
     if mcp:
         (root / "out").mkdir()
-        for step in plan["steps"][-3:]:
+        for step in plan["steps"][10:]:
             step["resource"] = "out/" + OUTPUT
     dest = root / plan["steps"][-1]["resource"]
     if case == "exists":
         dest.write_bytes(b"keep me\n")
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    code = CASES[case][3]
+    code = expected[3]
     if mcp:
         with structured_session(exe, root, "--tools", TOOLS, "--write-root", "out") as call:
             data = call("io_pipeline", plan, code)
     else:
-        run = subprocess.run([exe, "pipeline", "--file", PLAN], cwd=root, capture_output=True, timeout=40)
+        run = subprocess.run([exe, "pipeline", "--file", path], cwd=root, capture_output=True, timeout=40)
         data = json.loads(run.stdout)
         assert (run.returncode == 0) == (code is None), (case, data)
     actual = data["state"], data["completed"], data.get("failed"), data.get("error", {}).get("code"), data["committed"]
-    assert actual == CASES[case], (case, mcp, actual)
+    assert actual == expected, (path, case, mcp, actual)
     if data["committed"]:
         before[dest] = RECORD
     assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     if code is None:
         results = data["results"]
-        assert set(results) == {"save", "by_id", "by_line"}
+        assert set(results) == {"save", *checks}
         receipt = results["save"]
         assert receipt["matches"] == 1 and receipt["committed"] and receipt["bytes_written"] == len(RECORD)
-        for key in ("by_id", "by_line"):
+        for key in checks:
             check = results[key]
             assert check["equal"] and check["version"] == receipt["version"]
             assert check["other_version"] == receipt["source"]["version"]
@@ -103,11 +114,11 @@ def replay(exe, root, case, mcp):
     return summary
 
 
-def check(exe, root):
+def check(exe, root, before_write=False):
     results = {}
     for case in CASES:
-        results[case] = replay(exe, root / ("cli-" + case), case, False)
-        assert replay(exe, root / ("mcp-" + case), case, True) == results[case]
+        results[case] = replay(exe, root / ("cli-" + case), case, False, before_write)
+        assert replay(exe, root / ("mcp-" + case), case, True, before_write) == results[case]
     return results
 
 
@@ -115,8 +126,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--temp-dir", type=Path, default=os.getenv("TEST_TMPDIR"))
+    parser.add_argument("--before-write", action="store_true", help="Exercise the 12-step position check before writing (v0.9.7+)")
     options = parser.parse_args()
     if not __debug__:
         parser.error("Enable Python assertions to validate results")
     with tempfile.TemporaryDirectory(dir=options.temp_dir, prefix="spanpaw-proof-") as tmp:
-        print(json.dumps(check(options.binary.resolve(strict=True), Path(tmp))))
+        print(json.dumps(check(options.binary.resolve(strict=True), Path(tmp), options.before_write)))

@@ -11,6 +11,7 @@ Use the same selectors for local files, directories and standard streams. The CL
 | [v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | Adds packed reads and queries, literal replacement pairs, MCP preview reuse and verified edits. The agent brief has 16 templates |
 | [v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [Poll a growing log or append directly](#log-polling), stage same-width edits with copy-on-write when supported and [share a scan across counts](pipeline.md#shared-counts). The agent brief has 18 templates |
 | [v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6) | Discover operations with `inspect --capabilities`, [check counts across formats](pipeline.md#document-counts), verify edits and preserve the layout of headerless copies |
+| [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [Check a citation before writing](pipeline.md#check-citation), [recover a lost response](recovery.md) and look up a previous operation with `status` or `io_status` |
 
 ## First session with an agent
 
@@ -528,6 +529,10 @@ $steps = '[{"path":"/targets/0/name","text":"local"},{"path":"/targets/1/feature
 $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 ```
 
+### Recover a lost response · v0.9.7
+
+Pass `--idempotency-key KEY` and `--receipt-dir DIR` on an approved file mutation. The private directory must be separate from the data root. To query it, keep the same root and directory and run `status KEY`. With `--check DEST` you get a separate observation of the target. Check `receipt.committed` and `confirmed` before considering any further changes. See the [disconnect exercise](recovery.md) for MCP, partial plans and limits.
+
 ### Guards, receipts and limits
 
 - `--if-version` checks the reviewed file identity, length and modification time. For content checks, keep the `plan` from `--dry-run`. Repeat with the same target, input and backup path, drop the preview flags and add `--if-plan`. Both guards may be combined. A plan checks the destination, original and expected result. It grants no permissions. Resend any stdin input.
@@ -647,9 +652,9 @@ From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `p
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
-In the v0.9.6 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
+In the v0.9.7 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
-**Read-only counts and scan limits.** In the extracted v0.9.6 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
+**Read-only counts and scan limits.** In the extracted v0.9.7 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
 
 The same check also verifies `source_ref` and counts across JSONL, gzip, XLSX and a worksheet inside a ZIP through Codex. The separate `--exercise` profile follows the reported `packed_views` to retrieve workbook row 22.
 
@@ -789,6 +794,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
 | Reuse ranges, verify exports or compare counts across formats | `pipeline` | `io_pipeline` |
+| Look up a receipt by key and optionally check a target or backup (v0.9.7) | `status` | `io_status` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
 
@@ -846,8 +852,8 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--packed` | read, search, query, diff | `packed` | Forward lines start at first_line. Hits, records, reverse and offsets use arrays in columns order. Byte diffs group sparse changes by absolute offset |
 | `--compact` | sample, read, search, query, diff, edit, pipeline | `compact` | Keep positions and continuation. Pipeline counts may share metadata via source_ref |
 | `--limit` | sample, read, search, query, diff, next | `limit` | Cap page items or displayed groups. Defaults depend on the operation |
-| `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | Cap UTF-8 bytes of one JSON reply, including the final newline |
-| `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | Limit one reply using o200k_base. Protocol framing costs extra |
+| `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline, status | `max_bytes` | Cap UTF-8 bytes of one JSON reply, including the final newline |
+| `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline, status | `max_tokens` | Limit one reply using o200k_base. Protocol framing costs extra |
 | `--max-scan-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_scan_bytes` | Cap input scanning. Check for a partial result or an operation error |
 | `--cursor` | sample, read, search, query, diff | `cursor` | Pass back next with the same selection |
 | `--save-next` | sample, read, search, query, diff, next | — | Save a continuation in a trusted bookmark file |
@@ -892,6 +898,14 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--expect-matches` | write, edit | `expect_matches` | Require an exact match count. Defaults to one |
 | `--backup` | write, edit | `backup` | Preserve the original at an unused backup path |
 | `--max-input-bytes` | write, edit | `max_input_bytes` | Limit incoming data or encoded edits separately from the reply |
+
+### Recovery and retries (v0.9.7)
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--receipt-dir` | write, edit, pipeline, status, mcp | — | Existing private directory separate from root. For MCP configure only at startup |
+| `--idempotency-key` | write, edit, pipeline | `idempotency_key` | Use a unique key per mutation. Repeats return history. Pass the key positionally to status |
+| `--check` | status | `check` | Check a target or backup with its original path spelling. Current evidence is separate from history |
 
 ### Pipelines and the MCP server
 
@@ -952,7 +966,7 @@ Check `state` and `exact` first. Omission fields point to positions in the selec
 
 ## Check units, identifiers and equations
 
-v0.9.6 includes these v0.6.1 fixes. Read previously affected files again.
+v0.9.7 includes these v0.6.1 fixes. Read previously affected files again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.

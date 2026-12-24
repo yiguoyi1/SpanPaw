@@ -94,6 +94,8 @@ fn run(
         structured_only: session.structured_only,
         legacy_initialized: false,
         plans: None,
+        store: None,
+        status: false,
     };
     let send = |response| {
         responses

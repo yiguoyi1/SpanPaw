@@ -4,7 +4,11 @@ use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 fn rpc(p: &Path, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
-    let mut args = vec!["mcp", "--root", "."];
+    rpc_in(p, ".", flags, calls)
+}
+
+fn rpc_in(p: &Path, root: &str, flags: &[&str], calls: &[(&str, Value)]) -> Vec<Value> {
+    let mut args = vec!["mcp", "--root", root];
     args.extend_from_slice(flags);
     let mut frames = vec![
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"tests","version":"1"}}}),
@@ -574,4 +578,195 @@ fn byte_only_limit_is_finite_other_selectors_stay_at_sixty_four() {
         assert!(!test(&list).status.success());
     }
     assert_eq!(fs::read(p.join("x.bin")).unwrap(), vec![b'x'; 8192]);
+}
+
+#[test]
+fn receipt_tools_require_explicit_local_grants_and_survive_server_restarts() {
+    let tmp = workspace();
+    let root = tmp.path();
+    for dir in ["files", "files/out", "receipts"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let flags = [
+        "--write-root",
+        "out",
+        "--receipt-dir",
+        "receipts",
+        "--tools",
+        "read,write,status,pipeline",
+    ];
+    let input = json!({"resource":"out/a.txt","text":"only once","idempotency_key":"txn"});
+    let status = json!({"idempotency_key":"txn","check":"out/a.txt"});
+    let first = rpc_in(root, "files", &flags, &[("io_write", input.clone())]);
+    assert_eq!(first[2]["result"]["structuredContent"]["committed"], true);
+    for name in ["io_write", "io_pipeline", "io_status"] {
+        assert!(
+            tool(&first, name).unwrap()["inputSchema"]["properties"]["idempotency_key"].is_object()
+        );
+    }
+    assert!(
+        tool(&first, "io_read").unwrap()["inputSchema"]["properties"]["idempotency_key"].is_null()
+    );
+    let reconnected = rpc_in(
+        root,
+        "files",
+        &flags,
+        &[
+            ("io_write", input.clone()),
+            ("io_status", status.clone()),
+            (
+                "io_write",
+                json!({"resource":"outside","text":"x","idempotency_key":"denied"}),
+            ),
+            (
+                "io_write",
+                json!({"resource":"out/y","text":"y","receipt_dir":"elsewhere","idempotency_key":"bad"}),
+            ),
+            (
+                "io_write",
+                json!({"resource":"out/a.txt","text":"new","idempotency_key":"txn"}),
+            ),
+        ],
+    );
+    assert_eq!(
+        reconnected[2]["result"]["structuredContent"]["replayed"],
+        true
+    );
+    assert_eq!(
+        reconnected[3]["result"]["structuredContent"]["observed"]["state"],
+        "version_matches"
+    );
+    assert_eq!(
+        reconnected[4]["result"]["structuredContent"]["error"]["code"],
+        "ACCESS_DENIED"
+    );
+    assert_eq!(reconnected[5]["result"]["isError"], true);
+    assert_eq!(
+        reconnected[6]["result"]["structuredContent"]["error"]["code"],
+        "IDEMPOTENCY_CONFLICT"
+    );
+    let unkeyed = rpc_in(
+        root,
+        "files",
+        &["--write-root", "out"],
+        &[("io_status", status.clone()), ("io_write", input)],
+    );
+    assert!(tool(&unkeyed, "io_status").is_none());
+    assert!(
+        tool(&unkeyed, "io_write").unwrap()["inputSchema"]["properties"]["idempotency_key"]
+            .is_null()
+    );
+    assert_eq!(unkeyed[2]["error"]["code"], -32602);
+    assert_eq!(unkeyed[3]["result"]["isError"], true);
+    let limited = rpc_in(
+        root,
+        "files",
+        &[
+            "--write-root",
+            "out",
+            "--receipt-dir",
+            "receipts",
+            "--tools",
+            "write",
+        ],
+        &[("io_status", status.clone())],
+    );
+    assert!(tool(&limited, "io_status").is_none());
+    assert_eq!(limited[2]["error"]["code"], -32602);
+    let changed = rpc_in(
+        root,
+        "files",
+        &["--write-root", "out", "--receipt-dir", "receipts"],
+        &[("io_status", status)],
+    );
+    assert_eq!(
+        changed[2]["result"]["structuredContent"]["error"]["code"],
+        "ACCESS_DENIED"
+    );
+    assert!(!root.join("files/outside").exists() && !root.join("files/out/y").exists());
+    assert_eq!(
+        fs::read(root.join("files/out/a.txt")).unwrap(),
+        b"only once"
+    );
+    for f in [
+        vec!["--receipt-dir", "receipts"],
+        vec!["--write-root", "out", "--tools", "write,status"],
+        vec!["--write-root", "out", "--receipt-dir", "files/out"],
+    ] {
+        let out = cmd(root, &["mcp", "--root", "files", "--print-config"])
+            .args(f)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+    }
+    let cfg = cmd(root, &["mcp", "--root", "files", "--print-config"])
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(cfg.status.success());
+    let json: Value = serde_json::from_slice(&cfg.stdout).unwrap();
+    let args = json["mcpServers"]["spanpaw"]["args"].as_array().unwrap();
+    let n = args.iter().position(|v| v == "--receipt-dir").unwrap();
+    assert_eq!(
+        Path::new(args[n + 1].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        root.join("receipts").canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn replay_after_a_reviewed_cached_edit_needs_no_surviving_preview() {
+    let tmp = workspace();
+    let root = tmp.path();
+    for dir in ["files", "files/out", "receipts"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    fs::write(root.join("files/out/a.txt"), b"before\n").unwrap();
+    let flags = [
+        "--write-root",
+        "out",
+        "--allow-edit",
+        "--receipt-dir",
+        "receipts",
+        "--tools",
+        "edit,status",
+    ];
+    let dry =
+        json!({"resource":"out/a.txt","old":"before","new":"after","dry_run":true,"reuse":true});
+    let preview = rpc_in(root, "files", &flags, &[("io_edit", dry.clone())]);
+    let token = preview[2]["result"]["structuredContent"]["plan"]
+        .as_str()
+        .unwrap();
+    let apply = json!({"resource":"out/a.txt","if_plan":token,"verify":true,"reuse":true,"idempotency_key":"commit"});
+    let first = rpc_in(
+        root,
+        "files",
+        &flags,
+        &[("io_edit", dry), ("io_edit", apply.clone())],
+    );
+    let receipt = &first[3]["result"]["structuredContent"];
+    assert_eq!(receipt["verified"], true, "{receipt}");
+    assert_eq!(receipt["committed"], true);
+    let mut stale = apply.clone();
+    stale["idempotency_key"] = "no-preview".into();
+    let retry = rpc_in(
+        root,
+        "files",
+        &flags,
+        &[("io_edit", apply), ("io_edit", stale)],
+    );
+    let replay = &retry[2]["result"]["structuredContent"];
+    assert_eq!(replay["replayed"], true, "{replay}");
+    assert_eq!(replay["version"], receipt["version"]);
+    assert_eq!(replay["verified"], true);
+    assert_eq!(
+        retry[3]["result"]["structuredContent"]["error"]["code"],
+        "PLAN_EXPIRED"
+    );
+    assert_eq!(fs::read(root.join("files/out/a.txt")).unwrap(), b"after\n");
+    for item in fs::read_dir(root.join("receipts")).unwrap() {
+        let text = fs::read_to_string(item.unwrap().path()).unwrap();
+        assert!(!text.contains("before\\n") && !text.contains("after\\n") && !text.contains(token));
+    }
 }

@@ -9,6 +9,7 @@ write	新建文件或目录，原样导出，受保护地追加或替换	Create 
 edit	预览、局部修改、另存和备份	Preview a targeted edit, save a copy or keep a backup
 next	从书签继续。MCP 用原调用的 cursor	Resume a bookmark. In MCP pass cursor to the original tool
 pipeline	复用原始片段、核验导出或对照多种格式的计数	Reuse ranges, verify exports or compare counts across formats
+status	查询操作键的历史回执，按需核对目标或备份（v0.9.7）	Look up a receipt by key and optionally check a target or backup (v0.9.7)
 mcp	以指定权限启动本地服务或打印客户端配置	Serve local tools under explicit grants or print client settings
 help	查看具体命令。用 help --agent 获取速查	Inspect one command or use help --agent for the short reference
 @	发现与读取	Discover and read
@@ -91,6 +92,10 @@ expect-bytes	要求最终字节数与预期一致	Require the expected final byt
 expect-matches	限定匹配总数，默认要求唯一	Require an exact match count. Defaults to one
 backup	修改前把原件保存在未占用的路径	Preserve the original at an unused backup path
 max-input-bytes	限制写入输入或编码后的修改内容，区别于回执上限	Limit incoming data or encoded edits separately from the reply
+@	断线与重试（v0.9.7）	Recovery and retries (v0.9.7)
+receipt-dir	已有的私有回执目录，必须和 root 分开。MCP 仅在启动时配置	Existing private directory separate from root. For MCP configure only at startup
+idempotency-key	一次文件写入使用一个唯一键。原请求重发返回历史摘要。status 把键作为位置参数	Use a unique key per mutation. Repeats return history. Pass the key positionally to status
+check	按写入时的路径核对目标或备份。观察结果和历史回执分开报告	Check a target or backup with its original path spelling. Current evidence is separate from history
 @	流水线与 MCP 服务	Pipelines and the MCP server
 file	从授权根内的文件读取已检查的计划	Read a reviewed plan from a file under the root
 stdin	从标准输入读取计划。与 file 二选一	Read a plan from stdin. Choose either stdin or file

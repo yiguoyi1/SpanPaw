@@ -2,6 +2,30 @@
 
 These calls assume an isolated sample root, an existing `out/` write root and user authorization for that step. For a preview-only request, run only read calls and the requested dry run. Never create a sample file or commit just to demonstrate a capability in a real workspace.
 
+## Recover a lost reply · v0.9.7
+
+Check the schema. Use a unique `idempotency_key` only on an approved file mutation. Send it at the top level of `io_write`, `io_edit` or `io_pipeline`. After a disconnect call `io_status` with that key and optionally `check` with the exact destination path. Use the original interface, grants and private store. In the CLI pair `--idempotency-key KEY` with `--receipt-dir DIR` on the commit, then use `status KEY --receipt-dir DIR` under the same root.
+
+A successful lookup may describe a failed operation. Read `receipt.state` and `receipt.committed`. For an interrupted plan, `confirmed` is a lower bound. Repeating the same request returns a historical summary when complete. Never substitute a new key to bypass an uncertain result. A direct append observation covers only the appended range. Check versions and backups before further edits.
+
+给整份已批准的提交一个唯一键，预览不用键。断线后先查历史，单独核对现在的文件。状态未知时先保留现场。写入前可用 `expect_same_ranges` 核对两个非空引用是否来自同一文件版本的相同位置。
+
+For this isolated example the operator must configure a private `--receipt-dir` outside the sample root and grant `write,status`. Only create `out/summary.txt` if approved. Use a fresh key for each new task and keep the same key across reconnects.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/summary.txt","text":"ready\n","idempotency_key":"summary-42"}}
+```
+
+If the reply is lost, reconnect with the same permissions and ask about the original key first.
+
+```json
+{"name":"io_status","arguments":{"idempotency_key":"summary-42","check":"out/summary.txt"}}
+```
+
+`receipt.committed:true` records the past write. `observed.state: version_matches` means the current file still matches the committed version. Stop when both checks pass. For other outcomes, inspect the target and any backup before taking further action.
+
+在隔离的示例目录中，先授权创建文件。服务端需配置独立的私有回执目录并开放 `write,status`。断线后保留原键，先查回执和当前文件版本。两项均相符即可结束。
+
 ## Choose the operation
 
 | Goal | Tool and guard |
@@ -39,6 +63,8 @@ In v0.9.6 the checked producer supplies the encoding, delimiter and header choic
 If two authorized outputs need the same rows, place both `write` steps directly after the selection and reuse its ID. SpanPaw can feed both from a single scan. Use `include_header:false` on a headerless CSV copy and on its matching `diff` against the reference. A check of the original bytes reopens the source. References expire with the call.
 
 For JSON, select a complete value with `read` and `path` (JSON Pointer, `""` for the root). Use `query` with `array` and `where` for a single object reference or `count:true` for a total. An object reference requires exactly one match. The output retains original quotes and escapes. For several changes on the same original, put disjoint changes in a single `edit` step's `edits` list. Supply `dry_run:true`, review the preview, then remove `dry_run` and `show_changes` and pass the approved `if_plan` in a separate call. Verify `backup_version` when reopening an actual backup. Keep document, image and archive edits on the standalone tool.
+
+In v0.9.7, review `examples/check-citation.json` in the kit. Step 10 requires the field match and the cited line to select the same nonempty byte ranges in the same file version. A mismatch prevents publication. Keep the final byte check and scope both destination paths to the approved write root.
 
 For a cross-format claim on v0.9.6, see `examples/prove-20.json` at the kit root. Pin the archive, check the known facts, then compare one export with two independent selections by fields and line. Adjust all three destination paths to the authorized write root. After a late mismatch, inspect `committed` before retrying.
 

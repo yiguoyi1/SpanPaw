@@ -145,6 +145,10 @@ footer{color:var(--muted);font-size:13px}
 #proof{margin-bottom:28px;padding:24px 27px;scroll-margin:12px}
 #proof .row{flex-wrap:wrap;gap:8px}
 #proof .note{margin:6px 0 15px}
+#proof-compare{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:16px 0}
+#proof-prompt{font-size:14px;color:var(--berry);font-weight:600}
+#proof-mode{display:inline-grid;grid-template-columns:1fr 1fr;max-width:100%}
+#proof-mode button{white-space:normal;line-height:1.4}
 #proof-options{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
 #proof-options button{font-size:14px;line-height:1.35;border:1px solid var(--line);border-radius:12px;padding:10px 6px}
 #proof-options button:hover{background:#fff4f6;border-color:#d0a2aa}
@@ -222,7 +226,7 @@ footer{color:var(--muted);font-size:13px}
 <body id="en">
 <header>
   <div class="top">
-    <div class="logo">SpanPaw <span class="badge" id="release-badge">v0.9.6</span></div>
+    <div class="logo">SpanPaw <span class="badge" id="release-badge">v0.9.7</span></div>
     <div class="tabs" id="language" role="group" aria-label="Language"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
   </div>
   <div class="hero">
@@ -243,6 +247,10 @@ footer{color:var(--muted);font-size:13px}
       <span class="tag" id="proof-tag"></span>
     </div>
     <p class="note" id="proof-intro"></p>
+    <div id="proof-compare">
+      <div id="proof-mode" class="tabs" role="group"></div>
+      <span id="proof-prompt"></span>
+    </div>
     <div id="proof-options" role="group"></div>
     <div id="proof-stages"></div>
     <div id="proof-peek" aria-live="polite" hidden>
@@ -268,8 +276,8 @@ footer{color:var(--muted);font-size:13px}
     </div>
     <div class="scope">
       <span id="proof-note"></span>
-      <a href="examples/prove-20.json" id="proof-plan"></a>
-      <a href="docs/pipeline.zh-CN.md#proof" id="proof-guide"></a>
+      <a href="examples/check-citation.json" id="proof-plan"></a>
+      <a href="docs/pipeline.zh-CN.md#check-citation" id="proof-guide"></a>
     </div>
   </section>
   <section class="panel" aria-labelledby="question">
@@ -351,6 +359,7 @@ footer{color:var(--muted);font-size:13px}
 </main>
 <footer><p id="art-credit"></p><div class="footer"><span id="offline"></span><a href="LICENSE">MITNC-1.0</a></div></footer>
 <script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.7.1","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.1"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":505,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",13.7027,18.6919],["SpanPaw MCP",2.2008,3.5591],["Python",10.0432,13.334]],"xlsx":[["SpanPaw CLI",30.7781,45.0197],["SpanPaw MCP",19.5672,29.1293],["Python ZIP/XML",129.2819,162.4174],["openpyxl",345.3121,439.1906]],"pdf":[["SpanPaw CLI",23.6377,34.802],["SpanPaw MCP",10.9225,16.1954],["pdftotext + Python",63.5673,79.1431]],"jpeg":[["SpanPaw CLI",11.2846,15.8333],["SpanPaw MCP",0.5451,0.907],["Windows WIC",0.0997,0.2246],["Pillow",0.1821,0.2998]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",76],["jq",20]],"full":[["spanpaw",436],["cat",360],["jq",386]]},"rank_input":191000,"pipeline":{"tasks":{"single":{"paths":[[1,123,5.5365],[1,157,6.1364]],"cli":{"cli_pipeline":15.4309,"python_cli":94.2187,"jq_cli":241.3936}},"checked":{"paths":[[2,189,18.8114],[1,136,19.0298]],"cli":{"cli_pipeline":61.3573,"python_cli":144.5178,"jq_cli":295.9998}},"two":{"paths":[[3,325,32.0027],[1,175,20.7496]],"cli":{"cli_pipeline":67.7954,"python_cli":196.7945}},"log":{"paths":[[2,186,7.4003],[1,136,7.86]],"cli":{"cli_pipeline":21.7116,"python_cli":55.122,"rg_cli":17.6402}},"nested":{"paths":[[2,198,12.9255],[1,144,12.8166]],"cli":{"cli_pipeline":33.3966,"python_cli":118.4763,"jq_cli":277.35}}},"rounds":21,"schema":592,"version":"spanpaw 0.8.0-dev.1"}}</script>
+<script id="citation-data" type="application/json">{"plan":{"max_tokens":256,"steps":[{"id":"archive","op":"inspect","resource":"examples/incident.zip"},{"id":"word","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.docx","contains":"Six failed with HTTP 503","count":true,"expect_count":1},{"id":"slides","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.pptx","contains":"Request 20 was the only web failure","count":true,"expect_count":1},{"id":"report","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.pdf","contains":"Request 20 is the only web failure. It appears on line 21.","count":true,"expect_count":1},{"id":"sheet","op":"query","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/traffic.xlsx","sheet":"Requests","where":["request = 20","service = web","status = 503","source_line = 21"],"count":true,"expect_count":1},{"id":"stored","op":"query","resource":"examples/incident.zip","if_version_ref":"archive","member":"logs/traffic.jsonl","pointers":true,"where":["/request = 20","/service = web","/http/status = 503"],"count":true,"expect_count":"sheet"},{"id":"all503","op":"query","resource":"examples/traffic.jsonl","pointers":true,"where":["/http/status = 503"],"count":true,"expect_count":6},{"id":"web","op":"query","resource":"examples/traffic.jsonl","if_version_ref":"all503","pointers":true,"where":["/service = web","/http/status >= 500","/http/status \u003c 600"],"count":true,"expect_count":"stored"},{"id":"event","op":"query","resource":"examples/traffic.jsonl","if_version_ref":"all503","pointers":true,"where":["/request = 20","/service = web","/http/status = 503"],"return":"ref","expect_count":"web"},{"id":"line21","op":"read","resource":"examples/traffic.jsonl","expect_same_ranges":"event","lines":"21","return":"ref"},{"id":"save","op":"write","resource":"request-20.jsonl","from_ref":"event"},{"id":"by_id","op":"diff","resource":"request-20.jsonl","from_ref":"event","expect_equal":true}],"return":["save","by_id"]},"runs":{"match":{"state":"done","completed":12,"committed":["save"],"bytes":53},"cell":{"state":"error","completed":4,"committed":[],"failed":"sheet","error":"MATCH_COUNT"},"id":{"state":"error","completed":8,"committed":[],"failed":"event","error":"MATCH_COUNT"},"order":{"state":"error","completed":9,"committed":[],"failed":"line21","error":"RANGE_MISMATCH"},"exists":{"state":"error","completed":10,"committed":[],"failed":"save","error":"EXISTS"}},"record":"{\"request\":20,\"service\":\"web\",\"http\":{\"status\":503}}"}</script>
 <script id="proof-data" type="application/json">{"plan":{"max_tokens":256,"steps":[{"id":"archive","op":"inspect","resource":"examples/incident.zip"},{"id":"word","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.docx","contains":"Six failed with HTTP 503","count":true,"expect_count":1},{"id":"slides","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.pptx","contains":"Request 20 was the only web failure","count":true,"expect_count":1},{"id":"report","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.pdf","contains":"Request 20 is the only web failure. It appears on line 21.","count":true,"expect_count":1},{"id":"sheet","op":"query","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/traffic.xlsx","sheet":"Requests","where":["request = 20","service = web","status = 503","source_line = 21"],"count":true,"expect_count":1},{"id":"stored","op":"query","resource":"examples/incident.zip","if_version_ref":"archive","member":"logs/traffic.jsonl","pointers":true,"where":["/request = 20","/service = web","/http/status = 503"],"count":true,"expect_count":"sheet"},{"id":"all503","op":"query","resource":"examples/traffic.jsonl","pointers":true,"where":["/http/status = 503"],"count":true,"expect_count":6},{"id":"web","op":"query","resource":"examples/traffic.jsonl","if_version_ref":"all503","pointers":true,"where":["/service = web","/http/status >= 500","/http/status < 600"],"count":true,"expect_count":"stored"},{"id":"event","op":"query","resource":"examples/traffic.jsonl","if_version_ref":"all503","pointers":true,"where":["/request = 20","/service = web","/http/status = 503"],"return":"ref","expect_count":"web"},{"id":"line21","op":"read","resource":"examples/traffic.jsonl","if_version_ref":"all503","lines":"21","return":"ref"},{"id":"save","op":"write","resource":"request-20.jsonl","from_ref":"event"},{"id":"by_id","op":"diff","resource":"request-20.jsonl","from_ref":"event","expect_equal":true},{"id":"by_line","op":"diff","resource":"request-20.jsonl","from_ref":"line21","expect_equal":true}],"return":["save","by_id","by_line"]},"runs":{"match":{"state":"done","completed":13,"committed":["save"],"bytes":53},"cell":{"state":"error","completed":4,"committed":[],"failed":"sheet","error":"MATCH_COUNT"},"id":{"state":"error","completed":8,"committed":[],"failed":"event","error":"MATCH_COUNT"},"order":{"state":"partial","completed":12,"committed":["save"],"failed":"by_line","error":"CONTENT_MISMATCH"},"exists":{"state":"error","completed":10,"committed":[],"failed":"save","error":"EXISTS"}},"record":"{\"request\":20,\"service\":\"web\",\"http\":{\"status\":503}}"}</script>
 <script>
 "use strict";
@@ -370,7 +379,9 @@ const element = (tag, value) => {
   if (value !== undefined) node.textContent = value;
   return node;
 };
-const {plan:proof, runs:proofRuns, record:proofRecord} = JSON.parse($("proof-data").textContent);
+const proofCases = ["citation-data", "proof-data"].map(id => JSON.parse($(id).textContent));
+let proofMode = 0;
+const currentPlan = () => proofCases[proofMode].plan;
 const proofKeys = ["match", "cell", "id", "order", "exists"];
 const proofLabels = {
   archive:["锁定 ZIP 版本","Pin the ZIP version"],
@@ -399,24 +410,37 @@ function showStep(index) {
   $("proof-peek").hidden = index < 0;
   if(index < 0) return;
   txt("proof-peek-title", nodes[index].getAttribute("aria-label"));
-  txt("proof-args", showJSON(proof.steps[index]));
+  txt("proof-args", showJSON(currentPlan().steps[index]));
 }
 let proofCopyTimer;
 function renderProof() {
-  const run = proofRuns[proofKey], total = proof.steps.length;
+  const {plan:proof, runs, record:proofRecord} = proofCases[proofMode];
+  const run = runs[proofKey], total = proof.steps.length;
+  const before = proofMode === 0;
+  const stepLabel = id => before && id === "line21" ?
+    t("核对第 21 行与请求 20 的原始位置","Check that line 21 and request 20 select the same bytes") :
+    t(...proofLabels[id]);
   txt("proof-title",t("请求 20 真的在第 21 行吗？","Is request 20 really on line 21?"));
   txt("proof-tag",t("1 次调用 · "+total+" 步 · 回复 ≤ "+proof.max_tokens+" token",
     "1 call · "+total+" steps · reply ≤ "+proof.max_tokens+" tokens"));
   txt("proof-intro",t("报告说，唯一的 Web 5xx 是请求 20。下面五次实测都有六条 503。切换样本，点步骤编号查看真实参数。",
     "The report names request 20 as the only web 5xx. All five recorded runs have six 503s. Switch samples or select a step number to see its arguments."));
+  $("proof-mode").setAttribute("aria-label",t("何时核对行号","When to check the cited line"));
+  buttons("proof-mode", t(["写入前核对","写入后核对"],["Before saving","After saving"]), proofMode,
+    i => {proofMode=i; proofSelection=-1; renderProof();});
+  txt("proof-prompt", t("试试对调两行，再切换核对时机。","Swap two lines, then switch when the check runs."));
   $("proof-options").setAttribute("aria-label",t("切换已验证的样本","Choose a recorded run"));
   buttons("proof-options", t(["原始样本","Excel 改一格","编号 20 → 90","对调 21、22 行","已有同名文件"],
     ["Original","One Excel cell","ID 20 → 90","Swap lines 21–22","File exists"]),
     proofKeys.indexOf(proofKey), i => {proofKey=proofKeys[i]; renderProof();});
   const phases = [
     [0, 6, t("核对 ZIP","Check the ZIP"),t("Word、PPT、PDF、Excel、归档日志","Word, slides, PDF, Excel, archived log")],
-    [6, 10, t("定位原文","Locate the record"),t("按字段和行号各选一次","Select by fields and by line")],
-    [10, total, t("导出并验证","Export and verify"),t("保存一次，逐字节比对两次","One save, two byte checks")]
+    [6, 10, t("定位原文","Locate the record"),before ?
+      t("字段与行号必须指向同一处","Match the field and line positions") :
+      t("按字段和行号各选一次","Select by fields and by line")],
+    [10, total, t("导出并验证","Export and verify"),before ?
+      t("保存后比对原始字节","Recheck the exported bytes") :
+      t("保存一次，逐字节比对两次","One save, two byte checks")]
   ];
   const status = i => i < run.completed ? "passed" : proof.steps[i].id === run.failed ? "stopped" : "wait";
   const stateNames = {passed:t("通过","Passed"), stopped:t("停止","Stopped"), wait:t("未执行","Skipped")};
@@ -426,7 +450,7 @@ function renderProof() {
     for(let i=start; i<end; i++){
       const dot=element("li"), button=element("button",String(i+1).padStart(2,"0"));
       dot.className = status(i);
-      button.title = stateNames[dot.className]+" · "+t(...proofLabels[proof.steps[i].id]);
+      button.title = stateNames[dot.className]+" · "+stepLabel(proof.steps[i].id);
       button.setAttribute("aria-label", (i+1)+" · "+button.title);
       button.setAttribute("aria-controls", "proof-peek");
       button.addEventListener("click", () => showStep(proofSelection===i ? -1 : i));
@@ -439,7 +463,8 @@ function renderProof() {
   showStep(proofSelection);
   const outcomes = {
     match:[
-      t("两次比对都通过 · "+run.bytes+" 字节","Both comparisons passed · "+run.bytes+" bytes"),
+      before ? t("位置和字节都相符 · "+run.bytes+" 字节","Location and bytes match · "+run.bytes+" bytes") :
+        t("两次比对都通过 · "+run.bytes+" 字节","Both comparisons passed · "+run.bytes+" bytes"),
       t("按字段筛出的原始记录和第 21 行，都与导出文件完全一致。末尾换行也保留了。",
         "The exported bytes match both the selected record and line 21, including the final newline.")],
     cell:[
@@ -450,7 +475,10 @@ function renderProof() {
       t("总数没变，请求换了","Same total, different request"),
       t("仍然只有一条 Web 5xx，但它的编号是 90。请求 20 查不到，不会拿另一条记录交差。",
         "There is still one web 5xx, but its ID is 90. The requested record is missing. Nothing was exported.")],
-    order:[
+    order:before ? [
+      t("行号已过期，写入前停止","Stale line number caught before saving"),
+      t("请求 20 在第 22 行。第 10 步发现引用错位，没有创建文件。切换到写入后核对，看看同一份日志的结果。",
+        "Request 20 is on line 22. Step 10 caught the mismatch. No file was created. Switch to After saving to compare the same log.")] : [
       t("请求正确，行号已过期","Right request, stale line number"),
       t("请求 20 移到了第 22 行。按字段比对通过，按第 21 行比对失败。文件已保存，请先检查它再决定是否重试。",
         "Request 20 moved to line 22. The export matches the selected record but fails the line check. Inspect the saved file before retrying.")],
@@ -474,18 +502,21 @@ function renderProof() {
     const item=element("li"), progress=status(i);
     item.dataset.at=progress;
     item.append(element("code",String(i+1).padStart(2,"0")+" "+stateNames[progress]),
-      element("code",op+" / "+id), element("span",t(...proofLabels[id])));
+      element("code",op+" / "+id), element("span",stepLabel(id)));
     return item;
   }));
   const original = proofKey === "match";
-  txt("proof-command", original ? ".\\spanpaw.exe pipeline --file examples/prove-20.json" :
-    "python -B tools/check_proof.py .\\spanpaw.exe");
+  const command = before ? ".\\spanpaw.exe pipeline --file examples/check-citation.json" :
+    ".\\spanpaw.exe pipeline --file examples/prove-20.json";
+  txt("proof-command", original ? command :
+    "python -B tools/check_proof.py .\\spanpaw.exe"+(before ? " --before-write" : ""));
   txt("proof-note",original ?
     t("便携包根目录 · 运行命令将新建 request-20.jsonl。复制不会执行。","Kit root · Running this command creates request-20.jsonl. Copying never runs it.") :
     t("在便携包根目录用 Python 3.11+ 实测全部五种场景。只改临时副本。","Run all five cases from the kit root with Python 3.11+. Only disposable copies change."));
   txt("proof-plan",t("打开计划 ↗","Open plan ↗"));
   txt("proof-guide",t("复验说明 ↗","Reproduce ↗"));
-  $("proof-guide").href=t("docs/pipeline.zh-CN.md#proof","docs/pipeline.md#proof");
+  $("proof-plan").href=before ? "examples/check-citation.json" : "examples/prove-20.json";
+  $("proof-guide").href=t("docs/pipeline.zh-CN.md","docs/pipeline.md")+(before ? "#check-citation" : "#proof");
   clearTimeout(proofCopyTimer);
   txt("proof-copy",t("复制命令","Copy command"));
 }

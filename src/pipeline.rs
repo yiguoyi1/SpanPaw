@@ -49,7 +49,7 @@ pub(crate) fn command() -> Command {
 }
 
 fn arguments(cmd: Command) -> Command {
-    let mut cmd = cmd
+    let mut cmd = crate::receipt::arguments(cmd)
         .arg(
             Arg::new("file")
                 .long("file")
@@ -141,7 +141,13 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
                 args.insert(k, v);
             }
         }
-        Ok(dispatch(args, &scope, &OPS))
+        Ok(crate::receipt::cli(
+            &scope,
+            opts,
+            "pipeline",
+            args,
+            |a, s| dispatch(a, s, &OPS),
+        ))
     })();
     result.unwrap_or_else(|err| rejected(budget, err))
 }
@@ -225,6 +231,12 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
             help.push_str(" Search lines. PDF/DOCX/PPTX/XLSX text and ZIP names take count only.");
         }
         help.push_str(" Optional XLSX sheet. ZIP member and gzip take count only. expect_count checks a number or earlier ID. Budget each pass even for shared scans.");
+    }
+    if tools
+        .iter()
+        .any(|op| matches!(op, Op::Read | Op::Query | Op::Search))
+    {
+        help.push_str(" On refs, expect_same_ranges checks identical nonempty data positions in one file version.");
     }
     if tools.contains(&Op::Diff) {
         help.push_str(" diff checks bytes against other or from_ref.");

@@ -731,7 +731,7 @@ impl Request {
         serde_json::to_vec(&(self.op.name(), Semantic(&self.args))).expect("JSON request binding")
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: u64,
     pub end: u64,
@@ -889,9 +889,9 @@ mod contract_tests {
     fn contract_step_schema_keeps_per_operation_boundaries() {
         for (op, keys) in [
             (Inspect, "if_version if_version_ref"),
-            (Read, "bytes lines rows path return as delimiter no_header encoding if_version if_version_ref expect_count"),
-            (Search, "contains sheet member encoding return count if_version if_version_ref expect_count"),
-            (Query, "where sheet member array pointers as delimiter no_header encoding return count if_version if_version_ref expect_count"),
+            (Read, "bytes lines rows path return as delimiter no_header encoding if_version if_version_ref expect_count expect_same_ranges"),
+            (Search, "contains sheet member encoding return count if_version if_version_ref expect_count expect_same_ranges"),
+            (Query, "where sheet member array pointers as delimiter no_header encoding return count if_version if_version_ref expect_count expect_same_ranges"),
             (Diff, "other from_ref include_header expect_equal if_version if_version_ref"),
             (Write, "from_ref include_header expect_bytes dry_run if_plan"),
             (Edit, "replace compact edits array old new expect_matches encoding where field path text json as delimiter no_header pointers backup show_changes dry_run if_plan expect_bytes verify"),

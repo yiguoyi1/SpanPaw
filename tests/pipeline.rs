@@ -2446,3 +2446,120 @@ fn contract_verified_prefix_survives_later_conflict_and_unchanged_verify_is_char
     assert_eq!(noop["committed"], json!([]));
     assert_eq!(noop["results"]["ok"]["verified"], true);
 }
+
+#[test]
+fn range_guard_stops_wrong_citations_before_any_export_even_for_identical_bytes() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("events.log"), b"dup\r\ndup\r\nnext\r\n").unwrap();
+    let mut p = json!({"steps":[
+        {"id":"picked","op":"read","resource":"events.log","bytes":"0:5","return":"ref"},
+        {"id":"citation","op":"read","resource":"./events.log","lines":"2","return":"ref","expect_same_ranges":"picked"},
+        {"id":"save","op":"write","resource":"saved.log","from_ref":"picked"},
+        {"id":"verify","op":"diff","resource":"saved.log","from_ref":"picked","expect_equal":true}
+    ]});
+    let refused = plan(root, &p, 4);
+    assert_eq!(refused["failed"], "citation");
+    assert_eq!(refused["completed"], 1);
+    assert_eq!(refused["error"]["code"], "RANGE_MISMATCH");
+    assert_eq!(refused["committed"], json!([]));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    p["steps"][1]["lines"] = "1".into();
+    let ok = plan(root, &p, 0);
+    assert_eq!(ok["committed"], json!(["save"]));
+    assert_eq!(ok["results"]["verify"]["equal"], true);
+    assert_eq!(fs::read(root.join("saved.log")).unwrap(), b"dup\r\n");
+}
+
+#[test]
+fn range_guard_compares_data_not_table_headers_or_item_counts() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("rows.csv"), b"id,note\r\n1,\"a\r\nb\"\r\n2,z\r\n").unwrap();
+    let mut p = json!({"steps":[
+        {"id":"physical","op":"read","resource":"rows.csv","lines":"2-3","return":"ref"},
+        {"id":"logical","op":"query","resource":"rows.csv","where":["id=1"],"return":"ref","expect_same_ranges":"physical","expect_count":1},
+        {"id":"save","op":"write","resource":"one.csv","from_ref":"logical"}
+    ]});
+    p["steps"][0]["lines"] = "2".into();
+    assert_eq!(plan(root, &p, 4)["error"]["code"], "RANGE_MISMATCH");
+    assert!(!root.join("one.csv").exists());
+    p["steps"][0]["lines"] = "2-3".into();
+    let ok = plan(root, &p, 0);
+    assert_eq!(ok["committed"], json!(["save"]));
+    assert_eq!(
+        fs::read(root.join("one.csv")).unwrap(),
+        b"id,note\r\n1,\"a\r\nb\"\r\n"
+    );
+}
+
+#[test]
+fn range_guard_cannot_use_counts_other_paths_or_silent_empty_proofs() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("a.txt"), b"abc\n").unwrap();
+    fs::write(root.join("b.txt"), b"abc\n").unwrap();
+    let p = json!({"steps":[
+        {"id":"a","op":"read","resource":"a.txt","lines":"1","return":"ref"},
+        {"id":"save","op":"write","resource":"no.txt","from_ref":"a"},
+        {"id":"total","op":"search","resource":"a.txt","contains":"abc","count":true},
+        {"id":"guard","op":"search","resource":"a.txt","contains":"abc","return":"ref","expect_same_ranges":"a"}
+    ]});
+    for (name, id) in [
+        ("b.txt", "a"),
+        ("a.txt", "total"),
+        ("a.txt", "guard"),
+        ("a.txt", "missing"),
+    ] {
+        let mut invalid = p.clone();
+        invalid["steps"][3]["resource"] = name.into();
+        invalid["steps"][3]["expect_same_ranges"] = id.into();
+        let err = plan(root, &invalid, 2);
+        assert_eq!(err["completed"], 0);
+        assert_eq!(err["committed"], json!([]));
+        assert!(!root.join("no.txt").exists());
+    }
+    let mut counting = p;
+    counting["steps"][3]
+        .as_object_mut()
+        .unwrap()
+        .remove("return");
+    counting["steps"][3]["count"] = true.into();
+    assert_eq!(plan(root, &counting, 2)["completed"], 0);
+    assert!(!root.join("no.txt").exists());
+    let empty = json!({"steps":[
+        {"id":"first","op":"search","resource":"a.txt","contains":"never","return":"ref"},
+        {"id":"second","op":"search","resource":"a.txt","contains":"absent","return":"ref","expect_same_ranges":"first"}
+    ]});
+    assert_eq!(plan(root, &empty, 4)["error"]["code"], "RANGE_MISMATCH");
+}
+
+#[test]
+fn range_guard_handles_sparse_matches_in_read_only_mcp_without_extra_scans() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let bytes = b"{\"id\":1}\n{\"id\":2}\n{\"id\":1}\n";
+    fs::write(root.join("e.jsonl"), bytes).unwrap();
+    let mut p = json!({"steps":[
+        {"id":"rows","op":"query","resource":"e.jsonl","where":["id=1"],"return":"ref"},
+        {"id":"text","op":"search","resource":"e.jsonl","contains":":1","return":"ref","expect_same_ranges":"rows"}
+    ],"max_scan_bytes":54,"max_ranges":4});
+    let args = ["--tools", "query,search,pipeline", "--structured-only"];
+    let out = session(root, &args, &p);
+    let data = &out[2]["result"]["structuredContent"];
+    assert_eq!(data["state"], "done", "{data}");
+    assert_eq!(data["results"]["text"]["ranges"], 2);
+    assert_eq!(data["committed"], json!([]));
+    p["steps"][1]["contains"] = ":2".into();
+    let wrong = session(root, &args, &p);
+    assert_eq!(
+        wrong[2]["result"]["structuredContent"]["error"]["code"],
+        "RANGE_MISMATCH"
+    );
+    p["steps"][1]["contains"] = ":1".into();
+    p["max_scan_bytes"] = 53.into();
+    assert_eq!(plan(root, &p, 5)["error"]["code"], "SCAN_LIMIT");
+    p["max_scan_bytes"] = 54.into();
+    p["max_ranges"] = 3.into();
+    assert_eq!(plan(root, &p, 3)["error"]["code"], "INPUT_LIMIT");
+}

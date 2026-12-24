@@ -38,6 +38,7 @@ pub(super) struct Step {
     pub from: Option<usize>,
     pub header: Option<bool>,
     pub expected: Option<Count>,
+    pub same_ranges: Option<usize>,
     pub version: Option<Version>,
     pub other_output: Option<Version>,
     pub equal: Option<bool>,
@@ -117,6 +118,12 @@ impl Step {
         }
         self.records
             .map(|r| crate::spans::Reopen::for_records(&self.req, r.kind))
+    }
+
+    // A selection can check a previous ref. A diff or write consumes one.
+    // These fields are disjoint in the step contract.
+    pub(super) fn span_input(&self) -> Option<usize> {
+        self.from.or(self.same_ranges)
     }
 
     pub fn publishes(&self) -> bool {
@@ -361,6 +368,23 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         }
     }
     let equal = args.remove("expect_equal").map(boolean).transpose()?;
+    let same_ranges = args
+        .remove("expect_same_ranges")
+        .map(|v| index(steps, v))
+        .transpose()?;
+    if let Some(i) = same_ranges {
+        if !keep
+            || !steps[i].keep
+            || !args
+                .get("resource")
+                .and_then(Value::as_str)
+                .is_some_and(|s| same_path(s, steps[i].req.resource()))
+        {
+            return Err(Fault::arg(
+                "expect_same_ranges needs two return:ref selections on the same path.",
+            ));
+        }
+    }
     let expected = match args.remove("expect_count") {
         None => None,
         Some(v) if v.is_u64() => Some(Count::Literal(v.as_u64().unwrap())),
@@ -413,7 +437,9 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     let version = if matches!(op, Op::Write | Op::Edit) {
         None
     } else {
-        version.or(producer)
+        version
+            .or(producer)
+            .or_else(|| same_ranges.map(Version::Step))
     };
     let other_output = req
         .s("other")
@@ -536,6 +562,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         from,
         header,
         expected,
+        same_ranges,
         version,
         other_output,
         equal,

@@ -411,6 +411,8 @@ pub struct Session {
     structured_only: bool,
     legacy_initialized: bool,
     plans: Option<plans::Plans>,
+    store: Option<Box<crate::receipt::Store>>,
+    status: bool,
 }
 
 fn modern_request(id: &Value, method: &str, params: &Value) -> Result<bool, Response> {
@@ -493,6 +495,9 @@ impl Session {
             guide
                 .push_str(" Use io_pipeline for dependent steps. Call single operations directly.");
         }
+        if self.status {
+            guide.push_str(" Use a unique idempotency_key for each file mutation. Check io_status if a reply is lost.");
+        }
         guide
     }
 
@@ -500,21 +505,30 @@ impl Session {
         mut scope: Scope,
         names: Option<&str>,
         structured_only: bool,
+        store: Option<crate::receipt::Store>,
     ) -> Result<Self, Fault> {
         let write_root = scope.write_root()?;
         let mut tools = Vec::new();
         let mut pipeline = false;
+        let mut status = names.is_none() && store.is_some();
         if let Some(names) = names {
             for name in names.split(',') {
                 let name = name.trim();
                 let name = name.strip_prefix("io_").unwrap_or(name);
+                if name == "status" && !status {
+                    if store.is_none() {
+                        return Err(Fault::arg("The status tool requires --receipt-dir."));
+                    }
+                    status = true;
+                    continue;
+                }
                 if name == "pipeline" && !pipeline {
                     pipeline = true;
                     continue;
                 }
                 let op=Op::find(name)
                     .filter(|&op|op!=Op::Sample && !tools.contains(&op))
-                    .ok_or_else(||Fault::arg("Expected distinct tool names: inspect, read, search, query, diff, write, edit, pipeline."))?;
+                    .ok_or_else(||Fault::arg("Expected distinct tool names: inspect, read, search, query, diff, write, edit, pipeline, status."))?;
                 tools.push(op);
             }
             if tools.is_empty() {
@@ -544,6 +558,8 @@ impl Session {
             .then(plans::Plans::default);
         Ok(Self {
             plans,
+            store: store.map(Box::new),
+            status,
             scope,
             tools,
             pipeline,
@@ -622,6 +638,9 @@ impl Session {
                 if self.pipeline {
                     tools.push(crate::pipeline::describe(&self.tools));
                 }
+                if self.store.is_some() {
+                    crate::receipt::describe(&mut tools, self.status);
+                }
                 json!({"tools":tools})
             }
             "tools/call" => {
@@ -633,11 +652,36 @@ impl Session {
                 let Some(name) = params["name"].as_str().and_then(|s| s.strip_prefix("io_")) else {
                     return invalid();
                 };
-                let (payload, exit) = if name == "pipeline" && self.pipeline {
-                    crate::pipeline::dispatch(args, &self.scope, &self.tools)
+                let (payload, exit) = if name == "status" && self.status {
+                    self.store
+                        .as_ref()
+                        .expect("enabled status")
+                        .status(&self.scope, &args)
+                } else if name == "pipeline" && self.pipeline {
+                    crate::receipt::dispatch(
+                        self.store.as_deref(),
+                        &self.scope,
+                        name,
+                        args,
+                        |a, s| crate::pipeline::dispatch(a, s, &self.tools),
+                    )
                 } else if let Some(&op) = self.tools.iter().find(|op| op.name() == name) {
-                    if op == Op::Edit && args.contains_key("reuse") {
-                        plans::edit(self.plans.as_mut(), args, &self.scope, modern)
+                    if matches!(op, Op::Write | Op::Edit) {
+                        crate::receipt::dispatch(
+                            self.store.as_deref(),
+                            &self.scope,
+                            name,
+                            args,
+                            |a, s| {
+                                if op == Op::Edit && a.contains_key("reuse") {
+                                    // Only a fresh claim may consume a saved preview.
+                                    // Replays do not need this session's cache.
+                                    plans::edit(self.plans.as_mut(), a, s, modern)
+                                } else {
+                                    dispatch(op, a, s)
+                                }
+                            },
+                        )
                     } else {
                         dispatch(op, args, &self.scope)
                     }
@@ -701,7 +745,7 @@ fn decode(buf: &[u8]) -> Result<Value, Response> {
     if msg["method"] == "tools/call"
         && matches!(
             msg["params"]["name"].as_str(),
-            Some("io_edit" | "io_write" | "io_pipeline")
+            Some("io_edit" | "io_write" | "io_pipeline" | "io_status")
         )
         && !crate::query::unique::valid(buf)
     {
@@ -732,15 +776,13 @@ fn run(mut session: Session, mut reader: impl BufRead, mut out: impl Write) -> i
 
 /// The launcher may run from a different working directory. Keep the write
 /// grant relative to the validated read root and never edit a client's files.
-pub fn print_config(
-    root: &std::path::Path,
-    write_root: Option<&str>,
-    tools: Option<&str>,
-    structured_only: bool,
-    allow_edit: bool,
-    parallel_reads: bool,
-    client: Option<&str>,
-) -> io::Result<()> {
+pub fn print_config(root: &std::path::Path, opts: &clap::ArgMatches) -> io::Result<()> {
+    let write_root = opts.get_one::<String>("write_root").map(String::as_str);
+    let tools = opts.get_one::<String>("tools").map(String::as_str);
+    let client = opts.get_one::<String>("client").map(String::as_str);
+    let structured_only = opts.get_flag("structured_only");
+    let parallel_reads = opts.get_flag("parallel_reads");
+    let allow_edit = opts.get_flag("allow_edit");
     fn path_text(path: &std::path::Path) -> io::Result<&str> {
         path.to_str().ok_or_else(|| {
             io::Error::new(
@@ -752,6 +794,13 @@ pub fn print_config(
     let exe = std::env::current_exe()?;
     let root = std::path::absolute(root)?;
     let mut args = vec!["mcp", "--root", path_text(&root)?];
+    let store = opts
+        .get_one::<String>("receipt_dir")
+        .map(std::path::absolute)
+        .transpose()?;
+    if let Some(dir) = store.as_deref() {
+        args.extend(["--receipt-dir", path_text(dir)?]);
+    }
     if let Some(subdir) = write_root {
         args.extend(["--write-root", subdir]);
     }

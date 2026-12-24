@@ -17,7 +17,7 @@ from check_edits import Workspace, structured_session
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/query-local-files"
 READ = {"io_inspect", "io_read", "io_query", "io_search", "io_diff"}
-ALL = READ | {"io_write", "io_edit", "io_pipeline"}
+ALL = READ | {"io_write", "io_edit", "io_pipeline", "io_status"}
 
 
 def examples(folder):
@@ -40,10 +40,23 @@ def check(ws, skill):
         shutil.copyfile(ROOT / "examples" / name, ws.root / name)
     out = ws.root / "out"
     out.mkdir()
-    grants = "inspect,read,query,search,diff,write,edit,pipeline"
-    with structured_session(ws.binary, ws.root, "--write-root", "out", "--allow-edit",
-                            "--tools", grants) as session:
-        return replay(ws, skill, session, fixtures, out)
+    grants = "inspect,read,query,search,diff,write,edit,pipeline,status"
+    with tempfile.TemporaryDirectory(prefix="spanpaw-receipts-", dir=ws.root.parent) as receipts:
+        flags = ("--write-root", "out", "--allow-edit", "--receipt-dir", receipts, "--tools", grants)
+        with structured_session(ws.binary, ws.root, *flags) as session:
+            report = replay(ws, skill, session, fixtures, out)
+        # The same grants in a fresh process must recover the commit even though the file now exists.
+        specs = list(examples(skill))
+        write, = [args for tool, args in specs if tool == "io_write" and args.get("idempotency_key")]
+        lookup, = [args for tool, args in specs if tool == "io_status"]
+        assert lookup == {"idempotency_key": write["idempotency_key"], "check": write["resource"]}
+        with structured_session(ws.binary, ws.root, *flags) as reconnected:
+            status = reconnected("io_status", lookup)
+            assert status["receipt"]["committed"] is True and status["observed"]["state"] == "version_matches"
+            retry = reconnected("io_write", write)
+            assert retry["replayed"] is True and retry["version"] == status["observed"]["version"]
+        assert (out / "summary.txt").read_bytes() == b"ready\n"
+        return {**report, "reconnected": True}
 
 
 def replay(ws, skill, session, fixtures, out):
@@ -132,6 +145,10 @@ def replay(ws, skill, session, fixtures, out):
 
     assert (out / "watch.log").read_bytes() == b"ready\nstep=44\n"
     assert {t for t, _, _ in results} == ALL
+    receipt = find("io_status", check="out/summary.txt")
+    saved = find("io_write", resource="out/summary.txt")
+    assert receipt["receipt"]["committed"] is True and receipt["receipt"]["state"] == "done"
+    assert receipt["observed"] == {"state": "version_matches", "version": saved["version"]}
     log = find("io_read", resource="build.log", packed=True)
     assert log["first_line"] == 2 and log["state"] == "done"
     assert log["items"] == (ws.root / "build.log").read_text("utf8").splitlines()[1:4]

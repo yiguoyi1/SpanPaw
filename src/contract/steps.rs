@@ -38,7 +38,11 @@ impl Op {
             ]);
         }
         if matches!(self, Read | Search | Query) {
-            keys.extend([("return", Ref), ("expect_count", CountOrId)]);
+            keys.extend([
+                ("return", Ref),
+                ("expect_count", CountOrId),
+                ("expect_same_ranges", SourceId),
+            ]);
         }
         if matches!(self, Diff | Write) {
             keys.push(("from_ref", SourceId));

@@ -11,6 +11,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
 | [v0.9.5 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [日志增量读取与可选的直接追加](#log-polling)、支持时用块克隆暂存等长修改、[多组计数共读](pipeline.zh-CN.md#shared-counts)。Agent 速查有 18 个模板 |
 | [v0.9.6 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6) | 用 `inspect --capabilities` 查可用操作，跨日志、文档和压缩包[核对计数](pipeline.zh-CN.md#document-counts)，编辑后回读验证，保留无表头副本的格式 |
+| [v0.9.7 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [写入前核对引用位置](pipeline.zh-CN.md#check-citation)，[断线后查回执](recovery.zh-CN.md)，用 `status` 或 `io_status` 核对目标 |
 
 ## Agent 首次使用
 
@@ -528,6 +529,10 @@ $steps = '[{"path":"/targets/0/name","text":"local"},{"path":"/targets/1/feature
 $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 ```
 
+### 写入后断线 · v0.9.7
+
+批准写入后，一起传入 `--idempotency-key KEY` 和 `--receipt-dir DIR`。私有回执目录必须与工作根目录分开。保留原来的根和回执目录，用 `status KEY` 查历史。加 `--check DEST` 可单独核对当前目标。先确认 `receipt.committed` 或中断记录里的 `confirmed`，再决定下一步。[断线复现实例、MCP 和恢复限制](recovery.zh-CN.md)
+
 ### 版本、回执与限制
 
 - 已核对当前文件时可用 `--if-version`。它比较文件身份、长度和修改时间。需要核对内容时，用 `--dry-run` 取得 `plan`，去掉预览参数，保留同一目标、内容和备份路径，再加 `--if-plan`。两种条件可以一起使用。计划会校验目标、原始内容和预期结果，不能代替权限控制。使用标准输入时须重新提供相同内容。
@@ -647,9 +652,9 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
-在 v0.9.6 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+在 v0.9.7 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
-**只读计数与预算。** 在 v0.9.6 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+**只读计数与预算。** 在 v0.9.7 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
 
 同一检查还会通过 Codex 解析 `source_ref`，并对照 JSONL、gzip、XLSX 和 ZIP 内工作表的计数。单独的 `--exercise` 会读取 `packed_views`，再按返回的视图获取 Excel 第 22 行。
 
@@ -789,6 +794,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | 预览、局部修改、另存和备份 | `edit` | `io_edit` |
 | 从书签继续。MCP 用原调用的 cursor | `next` | — |
 | 复用原始片段、核验导出或对照多种格式的计数 | `pipeline` | `io_pipeline` |
+| 查询操作键的历史回执，按需核对目标或备份（v0.9.7） | `status` | `io_status` |
 | 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
 | 查看具体命令。用 help --agent 获取速查 | `help` | — |
 
@@ -846,8 +852,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--packed` | read, search, query, diff | `packed` | 顺序读行从 first_line 起逐行返回字符串。搜索、记录、反向或带偏移时按 columns 返回数组。字节 diff 按绝对偏移合并稀疏差异 |
 | `--compact` | sample, read, search, query, diff, edit, pipeline | `compact` | 保留定位和续读信息，流水线计数可用 source_ref 共用来源说明 |
 | `--limit` | sample, read, search, query, diff, next | `limit` | 限制每页条数或显示组数。默认值取决于操作 |
-| `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | 限制单份 JSON 回复的 UTF-8 字节，包含末尾换行 |
-| `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | 按 o200k_base 限制一份回复。协议封装另计 |
+| `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline, status | `max_bytes` | 限制单份 JSON 回复的 UTF-8 字节，包含末尾换行 |
+| `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline, status | `max_tokens` | 按 o200k_base 限制一份回复。协议封装另计 |
 | `--max-scan-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_scan_bytes` | 限制扫描量。检查 partial 或操作错误 |
 | `--cursor` | sample, read, search, query, diff | `cursor` | 沿用相同选择条件，把上次的 next 传回 |
 | `--save-next` | sample, read, search, query, diff, next | — | 将续读信息写入受信任的书签文件 |
@@ -892,6 +898,14 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--expect-matches` | write, edit | `expect_matches` | 限定匹配总数，默认要求唯一 |
 | `--backup` | write, edit | `backup` | 修改前把原件保存在未占用的路径 |
 | `--max-input-bytes` | write, edit | `max_input_bytes` | 限制写入输入或编码后的修改内容，区别于回执上限 |
+
+### 断线与重试（v0.9.7）
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--receipt-dir` | write, edit, pipeline, status, mcp | — | 已有的私有回执目录，必须和 root 分开。MCP 仅在启动时配置 |
+| `--idempotency-key` | write, edit, pipeline | `idempotency_key` | 一次文件写入使用一个唯一键。原请求重发返回历史摘要。status 把键作为位置参数 |
+| `--check` | status | `check` | 按写入时的路径核对目标或备份。观察结果和历史回执分开报告 |
 
 ### 流水线与 MCP 服务
 

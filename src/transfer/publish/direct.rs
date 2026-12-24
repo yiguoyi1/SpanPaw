@@ -95,6 +95,15 @@ pub(in crate::transfer) fn append(req: &Request, scope: &Scope, budget: Budget) 
         }
     }
 
+    if let Some(ticket) = &scope.recording {
+        let id = dst
+            .old
+            .as_ref()
+            .ok_or_else(Fault::conflict)?
+            .stamp
+            .file_id();
+        ticket.direct(dst.dst.name, id, start, &data)?;
+    }
     let mut writer = platform::lock_append(&dst.dst.path)?;
     if scope::version(&writer)? != version {
         return Err(Fault::conflict());

@@ -129,6 +129,8 @@ pub const MCP: &str = concat!(
     "required operation. For plans include pipeline and the steps it may use.\n",
     "For io_edit, reuse:true on dry_run keeps arguments in memory for up to\n",
     "5 min. After approval repeat reuse and paths with if_plan, omit edits.\n",
+    "For optional receipts use a private --receipt-dir outside --root. Include\n",
+    "status in an explicit tool list to look up keys after reconnecting.\n",
     "Without --print-config, the process waits for JSON-RPC on stdin.",
 );
 
@@ -151,6 +153,8 @@ pub const PIPELINE: &str = concat!(
     "\n\nUse count:true or return:\"ref\" for a query or line search. A reference\n",
     "lasts one call. Top-level return selects results (default last step).\n",
     "For worksheets, document text, ZIP names or members use count:true only.\n",
+    "On two refs from one file version, use expect_same_ranges with the first\n",
+    "ID to check nonempty source positions before writing.\n",
     "--compact can share count metadata via source_ref in the returned results.\n",
     "Adjacent counts on one input may share a scan. Independent counts may\n",
     "overlap. Budget one full pass per count. Results follow plan order.\n",
@@ -220,7 +224,9 @@ pub fn error_topic(args: &[String]) -> &str {
         [name, ..] => name,
         [] => return "--agent",
     };
-    if Op::find(command).is_some() || matches!(command.as_str(), "mcp" | "pipeline" | "next") {
+    if Op::find(command).is_some()
+        || matches!(command.as_str(), "mcp" | "pipeline" | "next" | "status")
+    {
         command
     } else {
         "--agent"

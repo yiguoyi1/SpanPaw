@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const PIPE_DEFAULT: u64 = 64 * 1024 * 1024;
-const INLINE_MAX: usize = 64 * 1024;
+pub(crate) const INLINE_MAX: usize = 64 * 1024;
 
 struct Sink<'a> {
     writer: &'a mut dyn Write,

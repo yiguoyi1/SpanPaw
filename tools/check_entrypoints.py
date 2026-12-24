@@ -35,6 +35,8 @@ CONFIG = 'mcp --root examples --print-config --client codex'
 MEMBER = "reports/traffic.xlsx"
 # Fixed argv for the examples in both languages. Never run input read from Markdown.
 MANUAL = {
+    "intro_read": "read examples/build.log --lines 1-3",
+    "intro_search": "search examples/build.log --contains ERROR --first",
     "samples": "inspect examples/traffic.jsonl --fields --sample-rows 3",
     "latest": "search examples/build.log --contains ERROR --reverse --first --context 1",
     "snippet": "search examples/build.log --contains E0308 --snippet 6",
@@ -70,6 +72,7 @@ PROFILES = {
     "find": ["--tools", "read,search", "--structured-only"],
     "edit_only": ["--write-root", "out", "--allow-edit", "--tools", "edit", "--structured-only"],
     "verified_export": ["--write-root", "out", "--tools", "query,diff,write,pipeline"],
+    "recover": ["--write-root", "out", "--tools", "write,status", "--receipt-dir", "receipts"],
 }
 
 
@@ -81,7 +84,12 @@ def rpc(exe, root, options, *calls):
     req = b"".join(compact({"jsonrpc": "2.0", "id": i, "method": method,
                             "params": {"_meta": META, **params}}) + b"\n"
                    for i, (method, params) in enumerate(calls, 1))
-    frames = command(exe, root, "mcp", "--root", ".", *options, stdin=req)
+    data = "."
+    if "--receipt-dir" in options:
+        data = "data"
+        (root / data / "out").mkdir(parents=True, exist_ok=True)
+        (root / "receipts").mkdir(exist_ok=True)
+    frames = command(exe, root, "mcp", "--root", data, *options, stdin=req)
     replies = [json.loads(line) for line in frames.splitlines()]
     check([r["id"] for r in replies] == list(range(1, len(calls) + 1)), "Missing MCP reply")
     return [reply["result"] for reply in replies]
@@ -153,6 +161,14 @@ def verify_manual(exe, root):
           and sample["fields"]["/http/status"] == ["number"], "Unexpected JSONL sample")
     log = root / "examples/build.log"
     source = log.read_bytes()
+    first = run("intro_read")
+    found = run("intro_search")
+    check([row["value"] for row in first["items"]] == [
+        "INFO build started", "INFO compiling telemetry", "WARN using the default target"],
+        "First three lines in the quick start changed")
+    check(len(found["items"]) == 1 and found["items"][0]["at"]["line"] == 4
+          and "E0308" in found["items"][0]["value"] and log.read_bytes() == source,
+          "Quick start should find the first error without changing the example")
     lines = source.decode().splitlines()
     latest, = run("latest")["items"]
     context = latest["context"]
@@ -316,6 +332,7 @@ def check_costs(snapshot):
                        ("edit", "--write-root out --allow-edit"),
                        ("find", " ".join(PROFILES["find"])),
                        ("edit_only", " ".join(PROFILES["edit_only"])),
+                       ("recover", " ".join(PROFILES["recover"])),
                        ("verified_export", "--write-root out --tools query,diff,write,pipeline")):
         title = f"\x60{label}\x60" if label else "默认只读 / Default read-only"
         extra = costs.get(key + "_instructions", {}).get("tokens", "—")
@@ -347,6 +364,10 @@ def check_pages(snapshot):
         check(compact(FIND_PLAN).decode() in raw, f"Missing stdin plan in {page}")
         blocks = re.findall(r"^\x60{3}([\w-]*)\n(.*?)\n\x60{3}$", raw, re.M | re.S)
         check(blocks and raw.count("\x60" * 3) == len(blocks) * 2, f"Unpaired code fence in {page}")
+        quick_start = "\n".join(prefix + MANUAL[k] for k in ("intro_read", "intro_search"))
+        check(blocks[0] == ("powershell", quick_start), f"Start {page} with reading and searching")
+        check(raw.index(quick_start) < raw.index(prefix + "write ") < raw.index('<a id="proof">'),
+              f"Explain basic commands before the pipeline in {page}")
         if baseline is None:
             baseline = blocks
         check(blocks == baseline, "Code samples differ between the two homepages")
@@ -655,7 +676,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -666,7 +687,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version in {"0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
+            check(version in {"0.9.7", "0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -681,9 +702,9 @@ def main():
         if snapshot:
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
-        if snapshot or version in {"0.9.6", "0.9.5", "0.9.0"}:
+        if snapshot or version in {"0.9.7", "0.9.6", "0.9.5", "0.9.0"}:
             report["short_calls"] = verify_short_calls(exe, root)
-        if snapshot or version in {"0.9.6", "0.9.5"}:
+        if snapshot or version in {"0.9.7", "0.9.6", "0.9.5"}:
             report["log"] = verify_log_example(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 
