@@ -150,17 +150,12 @@ The edit test used a local NTFS directory on the same Windows machine. One warmu
 
 **Linux XFS 块克隆验证 / Linux XFS copy-on-write check**
 
-在[三平台验证](https://github.com/yiguoyi1/SpanPaw/actions/runs/51570278835/job/159387032673)中，[检查脚本](../tools/check_reflink.py)用 `strace` 确认 `FICLONE` 成功。对含非对齐尾部的 16,777,233 字节文件，替换中间 10 字节后逐字节核对新文件和仍打开的原件。要在已启用 reflink 的 Linux 文件系统上复验，请将下方的 `.` 替换为该卷上的可写目录。这个用例验证克隆与内容隔离。实际延迟和物理写入量取决于文件系统。
+在 [v0.9.5-dev.2 的 XFS 验证](https://github.com/yiguoyi1/SpanPaw/actions/runs/51570278835/job/159387032673)中，[检查脚本](../tools/check_reflink.py)用 `strace` 确认 `FICLONE` 成功。对含非对齐尾部的 16,777,233 字节文件，替换中间 10 字节后逐字节核对新文件和仍打开的原件。要在已启用 reflink 的 Linux 文件系统上复验，请将下方的 `.` 替换为该卷上的可写目录。这个用例验证克隆与内容隔离。实际延迟和物理写入量取决于文件系统。
 
-The [Linux check](https://github.com/yiguoyi1/SpanPaw/actions/runs/51570278835/job/159387032673) traces a successful `FICLONE` on XFS. It compares every byte of the published file and the still-open original after changing 10 bytes in a 16,777,233-byte file with an unaligned tail. Run the check with `strace` on Linux and point `--temp-dir` at a writable reflink-capable volume. The test verifies cloning and isolation. Filesystem behavior determines latency and physical writes.
-
-复验时加 `--reflink`，让 Python 也通过 [fcntl.FICLONE](https://docs.python.org/3.13/library/fcntl.html) 克隆暂存文件，再定位、覆盖 10 字节、同步并替换。与逐块复制共用相同样本，每次改动后用完整摘要验收。请单独比较两种 Python 基线，避免把文件系统收益全算给工具。
-
-Pass `--reflink` on Linux with Python 3.12+ to add a native clone baseline. The same run tests Python copying in 1 MiB blocks, Python calling `FICLONE` and SpanPaw over resident MCP. Each stages a sibling, changes 10 bytes, syncs and replaces the original. Full-file verification is outside the timer. Failure to clone in the Python baseline stops the run.
+The [v0.9.5-dev.2 Linux check](https://github.com/yiguoyi1/SpanPaw/actions/runs/51570278835/job/159387032673) traces a successful `FICLONE` on XFS. It compares every byte of the published file and the still-open original after changing 10 bytes in a 16,777,233-byte file with an unaligned tail. Run the check with `strace` on Linux and point `--temp-dir` at a writable reflink-capable volume. The test verifies cloning and isolation. Filesystem behavior determines latency and physical writes.
 
 ```sh
 python -B tools/check_reflink.py ./target/release/spanpaw --temp-dir .
-python -B tools/compare_large_io.py ./target/release/spanpaw --temp-dir . --mib 32 --rounds 3 --edit-rounds 7 --reflink
 ```
 
 ```sh

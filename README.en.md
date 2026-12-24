@@ -13,23 +13,12 @@ Find a failed request in a PDF, trace it to an Excel cell and copy the original 
 
 > **New in v0.9.5** · [Read just the new bytes in a log](#log-polling) · [Count overlapping filters in one pass](#shared-counts) · [Change ten bytes in a large file](#range-edit)
 
-| Platform | CLI + MCP server + examples | Read-only desktop bundle |
-| --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) |
-| Linux x86-64 | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-linux-x86_64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-linux-x86_64.mcpb) |
-| macOS · Apple silicon | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-macos-aarch64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-macos-aarch64.mcpb) |
+**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS)
 
-Verify the source and [checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS) before opening these packages. The binaries have no publisher signature. Extract the ZIP to a new folder. In the extracted `SpanPaw` directory run `.\spanpaw.exe --version` in PowerShell or `./spanpaw --version` on Linux and macOS.
+The binary has no publisher signature. Verify the download source and hash, then extract the ZIP to a new directory. Open PowerShell in the `SpanPaw` folder. The CLI runs offline.
 
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>
-
-**Linux and macOS** · Save the matching ZIP and its `.zip.sha256` file together. Run `sha256sum -c NAME.zip.sha256` on Linux or `shasum -a 256 -c NAME.zip.sha256` on macOS with the actual filename. Extract after the check succeeds. From the kit directory try the two read-only calls below.
-
-```sh
-./spanpaw read examples/build.log --lines 1-3
-./spanpaw search examples/build.log --contains ERROR --first
-```
 
 **Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
@@ -1118,7 +1107,7 @@ MCP omits `io_pipeline` by default. With an existing `workspace/out`, start with
 
 ### Connect via MCP
 
-**Trying a read-only session?** Install the MCPB for your platform in a compatible client and select the `examples` folder from the extracted ZIP. Alternatively, print the configuration from the kit root and merge the `spanpaw` entry into your client.
+**Trying a read-only session?** Install the Windows x64 MCPB in a compatible client and select the `examples` folder from the extracted ZIP. Alternatively, print the configuration from the kit root and merge the `spanpaw` entry into your client.
 
 ```powershell
 .\spanpaw.exe mcp --root examples --print-config --client codex

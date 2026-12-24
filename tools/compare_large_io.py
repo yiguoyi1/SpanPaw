@@ -56,7 +56,7 @@ def observed(times, name, run, record):
     return result
 
 
-def compare_ranges(path, call, name, size, rounds, shuffle, original, reflink=None):
+def compare_ranges(path, call, name, size, rounds, shuffle, original):
     """Change ten middle bytes, with the same durable sibling workflow on both sides."""
     length = size * MIB
     offset = length // 2
@@ -85,30 +85,13 @@ def compare_ranges(path, call, name, size, rounds, shuffle, original, reflink=No
             os.fsync(out.fileno())
         os.replace(out.name, path)
 
-    def python_reflink():
-        # Explicit Linux baseline. A failed clone must never become a copy sample.
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
-            with path.open("rb") as src:
-                reflink.ioctl(out.fileno(), reflink.FICLONE, src.fileno())
-            out.seek(offset)
-            if out.write(change) != len(change):
-                raise OSError("Short write")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(out.name, path)
-
     def python_check():
         with path.open("rb") as f:
             f.seek(offset)
             return f.read(10)
 
-    baselines = {"python_staged": python_stage, "python_equal": python_check}
-    if reflink is not None:
-        baselines["python_reflink"] = python_reflink
     for i in range(-1, rounds):
         order = ["mcp_staged", "python_staged", "mcp_equal", "python_equal"]
-        if reflink is not None:
-            order.append("python_reflink")
         shuffle.shuffle(order)
         for mode in order:
             same = mode.endswith("equal")
@@ -116,7 +99,8 @@ def compare_ranges(path, call, name, size, rounds, shuffle, original, reflink=No
             version = call("io_read", {"resource": name, "since": "end"})["version"]
             req = {"resource": name, "bytes": f"{offset}:{offset + 10}",
                    "if_version": version, "text": (previous if same else change).decode()}
-            run = (lambda: call("io_edit", req)) if mode.startswith("mcp") else baselines[mode]
+            run = (lambda: call("io_edit", req)) if mode.startswith("mcp") else (
+                python_check if same else python_stage)
             result = observed(sample, mode, run, i >= 0)
             if mode.startswith("mcp"):
                 assert result["committed"] == result["changed"] == (not same)
@@ -139,7 +123,7 @@ def compare_ranges(path, call, name, size, rounds, shuffle, original, reflink=No
     return {k: metrics(v) for k, v in sorted(sample.items())}
 
 
-def compare(exe, size, repeats, root, edit_rounds, reflink=None):
+def compare(exe, size, repeats, root, edit_rounds):
     name = "out/run.log"
     path = root / name
     base = size * MIB
@@ -247,7 +231,7 @@ def compare(exe, size, repeats, root, edit_rounds, reflink=None):
         result = {"size_mib": size, "results": {k: metrics(v) for k, v in sorted(samples.items())}}
         if edit_rounds:
             result["range_edits"] = compare_ranges(
-                path, call, name, size, edit_rounds, shuffle, original.hexdigest(), reflink)
+                path, call, name, size, edit_rounds, shuffle, original.hexdigest())
         return result
 
 
@@ -259,17 +243,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=21)
     parser.add_argument("--edit-rounds", type=int, default=0,
                         help="Optional ten-byte staged edit rounds. Needs a second full file.")
-    parser.add_argument("--reflink", action="store_true",
-                        help="Also stage edits with Python FICLONE on a compatible Linux volume.")
     args = parser.parse_args()
-    reflink = None
-    if args.reflink:
-        if not args.edit_rounds or sys.platform != "linux":
-            parser.error("--reflink requires Linux and a positive --edit-rounds")
-        import fcntl
-        if not hasattr(fcntl, "FICLONE"):
-            parser.error("--reflink requires Python with fcntl.FICLONE")
-        reflink = fcntl
     if any(n <= 0 for n in args.mib) or args.rounds < 1 or args.edit_rounds < 0:
         parser.error("Use positive file sizes and round counts")
     if not __debug__:
@@ -295,15 +269,13 @@ def main():
         report["edit_rounds"] = args.edit_rounds
         report["method"] += [
             "Separate ten-byte middle edit with one warmup. Same known version pre-read.",
-            "Staged edits sync a fresh sibling and replace the original. Python copy uses 1 MiB blocks.",
+            "Both staged edits sync a fresh sibling and replace the original. Python uses 1 MiB blocks.",
             "Equal input keeps the original file. Python reads just the ten bytes at a known position.",
             "Byte-for-byte digest and restore checks are outside the timer. No backup or plan."
         ]
-    if reflink is not None:
-        report["method"].append("Python reflink uses FICLONE, seeks, writes ten bytes, syncs and replaces.")
     for mib in args.mib:
         with tempfile.TemporaryDirectory(dir=args.temp_dir, prefix="spanpaw-log-") as d:
-            report["cases"].append(compare(exe, mib, args.rounds, Path(d), args.edit_rounds, reflink))
+            report["cases"].append(compare(exe, mib, args.rounds, Path(d), args.edit_rounds))
     print(json.dumps(report, indent=2))
 
 

@@ -287,13 +287,12 @@ def check_downloads(root, repository, version):
                 raise ValueError(f"Missing development note or unpublished link in {name}")
         version = match[1]
     stem = f"SpanPaw-v{version}"
-    targets = ("windows-x86_64", "linux-x86_64", "macos-aarch64")
+    kit = f"{stem}-windows-x86_64"
     for name in ("README.md", "README.en.md"):
         text = (root / name).read_text("utf8")
         links = set(re.findall(r'(?:href="|\]\()(https://[^"\s)]+)', text))
         expected = {f"{base}/tag/v{version}"}
-        packages = [f"{stem}-{target}.{ext}" for target in targets for ext in ("zip", "mcpb")]
-        for file in [*packages, stem + "-windows-x86_64.zip.sha256", stem + "-source.zip", "SHA256SUMS"]:
+        for file in [kit + ".zip", kit + ".zip.sha256", kit + ".mcpb", stem + "-source.zip", "SHA256SUMS"]:
             expected.add(f"{base}/download/v{version}/{file}")
         if not expected <= links:
             raise ValueError(f"Missing release downloads in {name}: {sorted(expected - links)}")

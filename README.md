@@ -13,23 +13,12 @@
 
 > **v0.9.5 新功能** · [日志只读新增内容](#log-polling) · [多个重叠条件只扫一遍](#shared-counts) · [在大文件中只改 10 字节](#range-edit)
 
-| 系统 | 命令行、MCP 服务和样例 | 只读桌面扩展 |
-| --- | --- | --- |
-| Windows x64 | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) |
-| Linux x86-64 | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-linux-x86_64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-linux-x86_64.mcpb) |
-| macOS · Apple silicon | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-macos-aarch64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-macos-aarch64.mcpb) |
+**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS)
 
-下载后请先核对来源和[校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS)。发行程序没有发布者签名。将 ZIP 解压到新目录，在其中的 `SpanPaw` 文件夹打开终端。Windows 用 PowerShell 运行 `.\spanpaw.exe --version`，Linux 和 macOS 运行 `./spanpaw --version`。
+Windows 程序未提供发布者签名。核对下载来源和校验值后，将 ZIP 解压到新目录，在 `SpanPaw` 文件夹打开 PowerShell。命令行可离线运行。
 
 <details>
 <summary><strong>下载、校验和源码编译步骤</strong></summary>
-
-**Linux 和 macOS** · 将 ZIP 和对应的 `.zip.sha256` 校验文件放在一起。把 `NAME` 换成实际文件名的前缀，Linux 运行 `sha256sum -c NAME.zip.sha256`，macOS 运行 `shasum -a 256 -c NAME.zip.sha256`。校验通过后解压，进入便携目录试读随包样例。
-
-```sh
-./spanpaw read examples/build.log --lines 1-3
-./spanpaw search examples/build.log --contains ERROR --first
-```
 
 **Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
@@ -1118,7 +1107,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 
 ### 接入 MCP
 
-**只想让 Agent 试读？** 在兼容的客户端安装与系统架构匹配的 MCPB，选择从 ZIP 解压出的 `examples` 目录。也可以在便携包根目录打印配置，把 `spanpaw` 条目合并到客户端已有配置中。
+**只想让 Agent 试读？** 在兼容的客户端安装 Windows x64 MCPB，选择从 ZIP 解压出的 `examples` 目录。也可以在便携包根目录打印配置，把 `spanpaw` 条目合并到客户端已有配置中。
 
 ```powershell
 .\spanpaw.exe mcp --root examples --print-config --client codex
