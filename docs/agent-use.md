@@ -8,9 +8,9 @@
 >
 > Identify the failed web request in the sample PDF, spreadsheet and log. Return the ID, status and locations. Do not write files.
 
-在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。公开 v0.7.1 和开发版都支持下列只读调用。
+在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1 和 v0.8.0都支持下列只读调用。
 
-Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with both the v0.7.1 preview and the development build.
+Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with both v0.7.1 and v0.8.0.
 
 ```powershell
 .\spanpaw.exe --version
@@ -56,23 +56,23 @@ This prints local settings. Merge the entry into your configuration and restart 
 
 ## 在本项目里查证 · Verify this project’s own claims
 
-以下命令读取开发版仓库中的真实报告。第一条在两份 README 中查找已知单元格。第二条查帮助文本的 token 数。第三条按任务筛选性能报告，只返回目标字段。
+以下命令读取 v0.8.0 仓库或便携包中的实测报告。第一条在两份 README 中查找已知单元格。第二条查帮助文本的 token 数。第三条按任务筛选性能报告，只返回目标字段。
 
-Use the development checkout or kit for these reports. Locate a workbook reference across both homepages, read the brief’s token cost and select one case from the scaling benchmark.
+Use the v0.8.0 checkout or kit for these reports. Locate a workbook reference across both homepages, read the brief’s token cost and select one case from the scaling benchmark.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.8.0-dev.1.json --path /costs/agent/tokens --compact
+.\spanpaw.exe read examples/agent-interface-v0.8.0.json --path /costs/agent/tokens --compact
 .\spanpaw.exe query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-当前开发版速查有 16 个模板、404 token。公开 v0.7.1 是 15 个模板、359 token。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。每版帮助的测量都包含末尾换行。
+v0.8.0 速查有 16 个模板、404 token。v0.7.1 是 15 个模板、359 token。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。每版帮助的测量都包含末尾换行。
 
-The development brief has 16 templates in 404 tokens. The public v0.7.1 brief has 15 in 359 tokens. Both include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
+The v0.8.0 brief has 16 templates in 404 tokens. The v0.7.1 brief has 15 in 359 tokens. Both include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
 
-## v0.8.0-dev.1 · 复用原文并核验 / Verify an exact export
+## v0.8.0 · 复用原文并核验 / Verify an exact export
 
 审阅[计划](../examples/verified-export.json)并确认允许在当前目录新建 `failed.jsonl`。检查 `committed` 后再决定是否重试。[中文说明](pipeline.zh-CN.md)
 
@@ -102,9 +102,9 @@ Use `--parallel-reads` on read-only servers for a small independent read during 
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-开发版执行 39 个调用，含可选流水线。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+v0.8.0 的 Skill 示例包含 39 个调用，含可选流水线。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
 
-The development skill exercises 39 calls including the optional pipeline. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+The v0.8.0 skill exercises 39 calls including the optional pipeline. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
 
 <details>
 <summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>

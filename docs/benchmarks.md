@@ -4,9 +4,9 @@
 
 ## 当前接入开销 / Current interface costs
 
-[读数与内容指纹](../examples/agent-interface-v0.8.0-dev.1.json)来自本次 v0.8.0-dev.1 的帮助、Skill 和实际 MCP 工具清单。下文的八组性能数据保留各自的测试构建信息。两份开发构建版本号相同，帮助文案不同。
+[读数与内容指纹](../examples/agent-interface-v0.8.0.json)来自 v0.8.0 发行程序的帮助、随包 Skill 和实际 MCP 工具清单。下文的八组性能数据保留原测试版本 v0.8.0-dev.1 及其程序摘要。
 
-[Interface measurements](../examples/agent-interface-v0.8.0-dev.1.json) describe the current v0.8.0-dev.1 brief, skill and live MCP schemas. The eight benchmark reports below retain the fingerprint of their own test binary. The two development builds have different help text.
+[Interface measurements](../examples/agent-interface-v0.8.0.json) cover the v0.8.0 release executable, its bundled skill and live MCP schemas. The eight timing reports below retain the version and fingerprint of their original v0.8.0-dev.1 benchmark executable.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
@@ -336,7 +336,7 @@ python -B tools/compare_edits.py $sp --mib 1024 --runs 3 --documents --pipeline 
 
 ---
 
-## v0.7.1 · 已发布版本 / Published preview
+## v0.7.1 · 历史预览版 / Earlier preview
 
 [中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Edit data](../examples/edits-v0.7.1.json) · [Preview data](../examples/previews-v0.7.1.json)
 

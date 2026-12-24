@@ -26,7 +26,7 @@ Use a single batch when all files take the same operation and options. A batch s
 
 Check every item in order. Expect two completed, exact counts with versions. The first file has zero matching lines and the second has one. An incomplete scan cannot prove zero. A single plan would still execute two searches in sequence.
 
-In a development session started with `--parallel-reads`, correlate independent replies by request ID. Use a batch for a group with common options. Avoid flooding the queue with separate long scans. Send a needed small read early. Keep the same session for consecutive large JSON pages.
+In a read-only MCP session started with `--parallel-reads` on v0.8.0 or later, correlate independent replies by request ID. Use a batch for a group with common options. Avoid flooding the queue with separate long scans. Send a needed small read early. Keep the same session for consecutive large JSON pages.
 
 ## Trace one fact across formats
 

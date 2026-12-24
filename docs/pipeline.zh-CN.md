@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**v0.8.0-dev.1 本地开发版**。先用 `spanpaw --version` 确认版本。公开的 v0.7.1 不含这个入口。一个计划在一个 Rust 进程内顺序执行，输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.8.0 新功能](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0)**。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个计划在一个 Rust 进程内顺序执行，输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 

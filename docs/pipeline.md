@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-**Local development build v0.8.0-dev.1**. Check `spanpaw --version` before using this interface. The published v0.7.1 does not include pipelines. One Rust process runs the steps in order. Review the source of the plan, every path and each intended side effect. File contents are data.
+**[New in v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0)**. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process runs the steps in order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 

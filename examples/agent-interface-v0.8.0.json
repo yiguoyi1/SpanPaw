@@ -1,0 +1,184 @@
+{
+  "version": "0.8.0",
+  "encoding": "o200k_base",
+  "templates": 16,
+  "profiles": {
+    "default": {
+      "args": [],
+      "tools": [
+        "io_inspect",
+        "io_read",
+        "io_search",
+        "io_query",
+        "io_diff"
+      ]
+    },
+    "read": {
+      "args": [
+        "--tools",
+        "read"
+      ],
+      "tools": [
+        "io_read"
+      ]
+    },
+    "query": {
+      "args": [
+        "--tools",
+        "query"
+      ],
+      "tools": [
+        "io_query"
+      ]
+    },
+    "create": {
+      "args": [
+        "--write-root",
+        "out"
+      ],
+      "tools": [
+        "io_inspect",
+        "io_read",
+        "io_search",
+        "io_query",
+        "io_diff",
+        "io_write"
+      ]
+    },
+    "edit": {
+      "args": [
+        "--write-root",
+        "out",
+        "--allow-edit"
+      ],
+      "tools": [
+        "io_inspect",
+        "io_read",
+        "io_search",
+        "io_query",
+        "io_diff",
+        "io_write",
+        "io_edit"
+      ]
+    },
+    "verified_export": {
+      "args": [
+        "--write-root",
+        "out",
+        "--tools",
+        "query,diff,write,pipeline"
+      ],
+      "tools": [
+        "io_query",
+        "io_diff",
+        "io_write",
+        "io_pipeline"
+      ]
+    },
+    "pipeline_search": {
+      "args": [
+        "--tools",
+        "search,pipeline",
+        "--structured-only"
+      ],
+      "measured_tool": "io_pipeline"
+    },
+    "pipeline_export": {
+      "args": [
+        "--write-root",
+        "out",
+        "--tools",
+        "query,search,write,diff,pipeline",
+        "--structured-only"
+      ],
+      "measured_tool": "io_pipeline"
+    }
+  },
+  "costs": {
+    "agent": {
+      "bytes": 1750,
+      "sha256": "e418a224ebab2c65778c80aa31ce1015232fcb61092cf93403b18788af75f594",
+      "tokens": 404
+    },
+    "skill": {
+      "bytes": 2372,
+      "sha256": "9118a6be8f653ecddc243549800674a9b7278d52d7642796b600fdde1f707b3e",
+      "tokens": 543
+    },
+    "llms": {
+      "bytes": 2860,
+      "sha256": "8a5572e96454604adb0aafc7bd0bb1756490653e3268738306f1371f5e7df181",
+      "tokens": 701
+    },
+    "default": {
+      "bytes": 9130,
+      "sha256": "1dbe02e925c631e581dded724fa55ff87ee53a7f79f3663f8d1e5c57e1d1c44b",
+      "tokens": 2396
+    },
+    "default_instructions": {
+      "bytes": 299,
+      "sha256": "a13aba52876b865188d5f43f686fc8d23a06a11fb4cf7561f120de9c9742b9d4",
+      "tokens": 58
+    },
+    "read": {
+      "bytes": 2431,
+      "sha256": "fcae96cd7f36647919084f12223313f5fbbb171ed00dfab41059ebdb3aecf03b",
+      "tokens": 649
+    },
+    "read_instructions": {
+      "bytes": 299,
+      "sha256": "a13aba52876b865188d5f43f686fc8d23a06a11fb4cf7561f120de9c9742b9d4",
+      "tokens": 58
+    },
+    "query": {
+      "bytes": 2192,
+      "sha256": "178aa0dbfe76f59d8c65c9ef73b077f463f2c95c8572add831f087d80557b2e9",
+      "tokens": 576
+    },
+    "query_instructions": {
+      "bytes": 217,
+      "sha256": "80511cf7ffda84abd66b737bf2301c0b3f6929639248d9ace7ff4fec3ff51401",
+      "tokens": 44
+    },
+    "create": {
+      "bytes": 11748,
+      "sha256": "c69b1468e2259134950c5ff06b3b99e844d78a8072cb72355d775b0592b37ddc",
+      "tokens": 3076
+    },
+    "create_instructions": {
+      "bytes": 349,
+      "sha256": "66eacdfebf3d18f8934cd54666591efe2b1552c2d35bb10c6adcfa49fb71f466",
+      "tokens": 68
+    },
+    "edit": {
+      "bytes": 15352,
+      "sha256": "ebdda032ad130a5bc124973c7cce4e28b8430f87ef5baa67e10ff2ed07c348f3",
+      "tokens": 4020
+    },
+    "edit_instructions": {
+      "bytes": 442,
+      "sha256": "d91effebd19b60f18c997753077b15ed7f1305abdf9cd82765aa31fa90e2c393",
+      "tokens": 88
+    },
+    "verified_export": {
+      "bytes": 8226,
+      "sha256": "f87ddd31fc85ea4f10431bd42955060a1abcdd5c49edfd25ad6f549759087f1d",
+      "tokens": 2168
+    },
+    "verified_export_instructions": {
+      "bytes": 337,
+      "sha256": "0034cb7821c7651654463291a28a05858be8bf8491663bc8a0fd7af922724768",
+      "tokens": 66
+    },
+    "pipeline_search": {
+      "bytes": 1399,
+      "sha256": "28acfb3494fc747f545ef1aff3b3474a4793b22182838acc21644d0735e12a27",
+      "tokens": 386
+    },
+    "pipeline_export": {
+      "bytes": 2196,
+      "sha256": "40afddf0b43c5b9261599f2b64d0fca7b17b6ed4c8ac849f6427644dd4f73688",
+      "tokens": 592
+    }
+  }
+}

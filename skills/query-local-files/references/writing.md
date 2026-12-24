@@ -16,7 +16,7 @@ For one source on a server with editing enabled, `io_inspect` with `edit_hints:t
 <a id="verified-export"></a>
 ## Verify an export in one call · 一次完成原文导出和核验
 
-This development example requires `io_pipeline`, `io_query`, `io_write` and `io_diff`. The published v0.7.1 has no pipeline. This isolated example uses the bundled `traffic.jsonl` in the read root and an authorized, existing `out` directory. All fields in the six matching records will be written. Review the destination first. Use the stand-alone filtered write for an export that needs no second step.
+This v0.8.0 example requires `io_pipeline`, `io_query`, `io_write` and `io_diff`. The v0.7.1 preview has no pipeline. This isolated example uses the bundled `traffic.jsonl` in the read root and an authorized, existing `out` directory. All fields in the six matching records will be written. Review the destination first. Use the stand-alone filtered write for an export that needs no second step.
 
 ```json
 {

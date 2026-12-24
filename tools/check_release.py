@@ -567,10 +567,13 @@ def check(portable, temp, rebuilt=None):
     measured = json.loads((app / "examples/pipelines-v0.8.0-dev.1.json").read_bytes())
     assert measured["verified"] and measured["versions"]["encoding"] == "o200k_base"
     sizes = measured["help"]
-    # The timing run is immutable. The kit may have newer help on the same
-    # development version. Require a separate exact interface fingerprint.
+    # Keep the historical timing run intact and verify the current kit's
+    # help against the exact fingerprint for its package version.
     assert sizes["agent"]["bytes"] == 1759 and 300 <= sizes["agent"]["tokens"] <= 500
-    current = json.loads((app / "examples/agent-interface-v0.8.0-dev.1.json").read_bytes())
+    package = tomllib.loads((ROOT / "Cargo.toml").read_text("utf8"))["package"]
+    interface = f"examples/agent-interface-v{package['version']}.json"
+    current = json.loads((app / interface).read_bytes())
+    assert current["version"] == package["version"]
     agent = current["costs"]["agent"]
     assert current["templates"] == brief.count(b"\nspanpaw ") and current["encoding"] == "o200k_base"
     assert agent["bytes"] == len(brief) and 300 <= agent["tokens"] <= 500
@@ -620,7 +623,7 @@ def check(portable, temp, rebuilt=None):
     assert (app / "tools/check_codex.py").read_bytes() == (ROOT / "tools/check_codex.py").read_bytes()
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
-                 "examples/agent-interface-v0.8.0-dev.1.json",
+                 interface,
                  "tools/compare_pipelines.py", "tools/compare_scaling.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
                  "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
                  "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
@@ -801,7 +804,6 @@ def check(portable, temp, rebuilt=None):
     assert window["outside_window"] == "partial" and window["changed_source"] == "VERSION_CONFLICT"
     cfg = cli("mcp", "--root", "examples", "--print-config")["mcpServers"]["spanpaw"]
     version = rpc([cfg["command"], *cfg["args"]], temp)
-    package = tomllib.loads((ROOT / "Cargo.toml").read_text("utf8"))["package"]
     assert package["name"] == "spanpaw" and package["version"] == version
     assert subprocess.check_output([exe, "--version"], cwd=app, timeout=30).decode().strip() == f"spanpaw {version}"
     bundle = portable.with_suffix(".mcpb")

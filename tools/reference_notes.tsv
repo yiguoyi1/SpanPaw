@@ -8,7 +8,7 @@ diff	按行或字节比较，保留变化位置和两侧值	Compare lines or byt
 write	新建文件或目录，原样导出，受保护地追加或替换	Create files or directories, export original bytes, append or replace with guards
 edit	预览、局部修改、另存和备份	Preview a targeted edit, save a copy or keep a backup
 next	从书签继续。MCP 用原调用的 cursor	Resume a bookmark. In MCP pass cursor to the original tool
-pipeline	复用原始片段并核验导出，仅开发版	Reuse source ranges and verify exports in the development build
+pipeline	复用原始片段并核验导出	Reuse source ranges and verify exports
 mcp	以指定权限启动本地服务或打印客户端配置	Serve local tools under explicit grants or print client settings
 help	查看具体命令。用 help --agent 获取速查	Inspect one command or use help --agent for the short reference
 @	发现与读取	Discover and read

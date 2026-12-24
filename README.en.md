@@ -9,18 +9,18 @@
   Trace a PDF claim to a log line. Return only the evidence you need. Preview an Excel edit inside a ZIP.<br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust, CLI and MCP, works offline"><br>
   <a href="README.md">中文</a> · <strong>English</strong><br>
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1">v0.7.1 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.mcpb">MCPB</a>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
 </p>
 
 <details>
 <summary><strong>Download and verify · Unsigned Windows preview</strong></summary>
 
-<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SHA256SUMS">SHA-256</a></p>
+<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SHA256SUMS">SHA-256</a></p>
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.7.1-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.8.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -42,7 +42,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-On macOS or Linux use `./target/release/spanpaw`. For the examples below, substitute the binary you built for `.\spanpaw.exe`. Public downloads are the v0.7.1 preview. Pipelines and overlapping MCP reads require v0.8.0-dev.1. Check `--version` first.
+On macOS or Linux use `./target/release/spanpaw`. For the examples below, substitute the binary you built for `.\spanpaw.exe`. When upgrading, extract the kit to a new directory and check `--version`. Pipelines and opt-in overlapping MCP reads are available starting in v0.8.0.
 
 </details>
 
@@ -125,7 +125,7 @@ Word paragraph 14 mentions the service. PDF page 2 and slide 3 identify the requ
 </picture>
 </p>
 
-**Choose by task.** MCP starts read-only. `io_write` requires a creation grant. `io_edit` also requires permission to modify files. The development server exposes `io_pipeline` only on request.
+**Choose by task.** MCP starts read-only. `io_write` requires a creation grant. `io_edit` also requires permission to modify files. Expose `io_pipeline` explicitly with `--tools`.
 
 <!-- spanpaw:commands -->
 
@@ -140,7 +140,7 @@ Word paragraph 14 mentions the service. PDF page 2 and slide 3 identify the requ
 | Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
 | Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
-| Reuse source ranges and verify exports in the development build | `pipeline` | `io_pipeline` |
+| Reuse source ranges and verify exports | `pipeline` | `io_pipeline` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
 
@@ -290,7 +290,7 @@ The first returns `state=done`, `exact=true`, `count=0` and **`sheets_not_scanne
 
 A PDF prints `12` above `34`. Elsewhere it draws `RESULT 12` and `48` in separate runs on the same line. Searching for `1234` should miss and `RESULT 1248` should match. SpanPaw uses text positions and glyph widths to distinguish these cases. Both are regression tests.
 
-| What can go wrong | What you can verify in v0.7.1 |
+| What can go wrong | What you can verify |
 | --- | --- |
 | Chinese text in PDFs printed from Edge, fillable forms | `ToUnicode` and `ActualText` recover the phrase “第一份中文文件”. A test form matched on one page both before and after flattening |
 | Mixed Chinese and numeric text in Word PDFs | `共计1248件` matched in all four Word 16 exports. Control lines in SimSun, Microsoft YaHei and DengXian retained the typed spaces in `共计 1248 件` |
@@ -386,12 +386,12 @@ You can script each task. SpanPaw puts **position, version, coverage and outcome
 
 ### We use SpanPaw on this repository
 
-We used `search` to find stale usage figures, `edit --dry-run` to review the changes and `--if-plan` to save these two READMEs. We then checked the saved bytes against the reviewed text with `diff`. Run these read-only commands in the development checkout or kit.
+We used `search` to find stale usage figures, `edit --dry-run` to review the changes and `--if-plan` to save these two READMEs. We then checked the saved bytes against the reviewed text with `diff`. Run these read-only commands in the v0.8.0 checkout or kit.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.8.0-dev.1.json `
+.\spanpaw.exe read examples/agent-interface-v0.8.0.json `
   --path /costs/agent/tokens --compact
 ```
 
@@ -525,7 +525,7 @@ The 24-row fixture gives six errors. `api` has three, `worker` two and `other` o
 
 For each page, supply `next` as `--cursor` on the same selection and version. Decode binary `data_b64` separately for each page. A long record can span replies. Reassemble it by `fragment.offset`.
 
-**Whole-file check.** In a clean Git copy of this development build, we reconstructed all **357 files** across 515 pairs of CLI and MCP replies. Each page matched its source bytes. The 1,987,922-byte cover alone took 82 pages at the default 32 KiB reply limit. To repeat the check from a built checkout, run `python -B tools/check_full_read.py .\target\release\spanpaw.exe --tracked`. Counts vary by checkout. The report lists paths and hashes. Review it before sharing.
+**Whole-file check.** In a clean Git copy of v0.8.0, we reconstructed all **358 files** across 516 pairs of CLI and MCP replies. Each page matched its source bytes. The 1,987,922-byte cover alone took 82 pages at the default 32 KiB reply limit. To repeat the check from a built checkout, run `python -B tools/check_full_read.py .\target\release\spanpaw.exe --tracked`. Counts vary by checkout. The report lists paths and hashes. Review it before sharing.
 
 <details>
 <summary><strong>Rebuild and verify a complete file in 512-byte replies</strong></summary>
@@ -727,7 +727,7 @@ With `examples` as the authorized root, send `{"resource":"brand/spanpaw-cover.p
   ConvertFrom-Json | Select-Object width,height,image_bytes
 ```
 
-Try `spanpaw read examples/scanned-tickets.pdf --ocr --pages 1-2` for scanned PDFs and `spanpaw read receipt.jpg --ocr` for images. Windows defaults to the installed system OCR engine. Set `SPANPAW_OCR_LANG` to an installed language such as `zh-Hans-CN`. For other platforms or to use Tesseract, set `SPANPAW_TESSERACT` to a trusted absolute local executable path. Also set `SPANPAW_PDFTOPPM` for PDFs. External engines and language packs are separate installs. Follow cursors after at most eight pages per call. Check important names, numbers and low-quality scans against the original. [Current preview results](examples/previews-v0.7.1.json) · [Archived OCR sample from v0.6.0](examples/vision-v0.6.0.json)
+Try `spanpaw read examples/scanned-tickets.pdf --ocr --pages 1-2` for scanned PDFs and `spanpaw read receipt.jpg --ocr` for images. Windows defaults to the installed system OCR engine. Set `SPANPAW_OCR_LANG` to an installed language such as `zh-Hans-CN`. For other platforms or to use Tesseract, set `SPANPAW_TESSERACT` to a trusted absolute local executable path. Also set `SPANPAW_PDFTOPPM` for PDFs. External engines and language packs are separate installs. Follow cursors after at most eight pages per call. Check important names, numbers and low-quality scans against the original. [v0.7.1 preview results](examples/previews-v0.7.1.json) · [Archived OCR sample from v0.6.0](examples/vision-v0.6.0.json)
 
 </details>
 
@@ -803,7 +803,7 @@ $win = 'examples/' +
 
 Text views support UTF-8 and both byte orders of UTF-16 with a byte order mark. For unmarked UTF-16, specify `--encoding utf-16le` or `--encoding utf-16be`. A line-copy receipt identifies the source encoding and line range.
 
-**Try this in the development build.** `spanpaw pipeline --file examples/verified-utf16.json` copies records 11–13 into a new `bench-2g.jsonl` file. These 862 bytes have no BOM. The next query inherits `utf-16le` from that output version, checks the matching count, then a byte comparison verifies the copy against the source.
+**Verify the copy in a pipeline.** `spanpaw pipeline --file examples/verified-utf16.json` copies records 11–13 into a new `bench-2g.jsonl` file. These 862 bytes have no BOM. The next query inherits `utf-16le` from that output version, checks the matching count, then a byte comparison verifies the copy against the source.
 
 </details>
 
@@ -813,10 +813,10 @@ Text views support UTF-8 and both byte orders of UTF-16 with a byte order mark. 
 | --- | --- |
 | One lookup, count or export | Call `read`, `query` or `write --where` directly. Require an explicit count or `--all-matches` to export multiple records |
 | Same settings for several files | Pass 1–64 paths to `inspect`, `read` or `search`. Use an MCP `resource` array. Check each state and resume unfinished paths individually |
-| Verify an export or reuse one selection | Use development `pipeline` or `io_pipeline`. Steps run in order, passing source, version and ranges in memory |
+| Verify an export or reuse one selection | Use `pipeline` or `io_pipeline`. Steps run in order, passing source, version and ranges in memory |
 | A person or model needs to decide | Return the evidence or a preview. Make a separate call after approval |
 
-**Development build v0.8.0-dev.1**　Filter, export and verify the bytes in one call. Review the [three-step plan](examples/verified-export.json) first and authorize creation of `failed.jsonl` in the current directory. The v0.7.1 download has no pipeline command.
+**New in v0.8.0** · Filter, export and verify the bytes in one call. Review the [three-step plan](examples/verified-export.json) first and authorize creation of `failed.jsonl` in the current directory. The v0.7.1 download has no pipeline command.
 
 ```powershell
 .\spanpaw.exe --version
@@ -1011,7 +1011,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.8.0-dev.1 entry point | Measured | What you load |
+| v0.8.0 entry point | Measured | What you load |
 | --- | ---: | --- |
 | `help --agent` | **404 tokens** | 16 CLI templates |
 | `SKILL.md` | **543 tokens** | Tool choice, completion, preview and recovery |
@@ -1020,7 +1020,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 | Add `--write-root out` | **3076 tokens** | Create under an existing directory |
 | Also add `--allow-edit` | **4020 tokens** | Modify existing files under that directory |
 
-Each row is an alternative, measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array only. Protocol framing, session instructions and results cost extra. The public v0.7.1 brief has 15 templates in 359 tokens. [Current measurements](examples/agent-interface-v0.8.0-dev.1.json) · [Agent reference](llms.txt)
+Each row is an alternative, measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array only. Protocol framing, session instructions and results cost extra. The v0.7.1 brief has 15 templates in 359 tokens. [Current measurements](examples/agent-interface-v0.8.0.json) · [Agent reference](llms.txt)
 
 </details>
 
@@ -1053,7 +1053,7 @@ The following tables use the recorded v0.8.0-dev.1 benchmark build.
 
 Windows x64, fresh CLI processes. The first four tasks ran 21 times each and the 256 MiB task ran six times. Every output was independently verified. **Where do reads go?** One scan of the 64 MiB log feeds both outputs. The resident MCP process read about **72.0 MiB** in total, including the 8 MiB read back for comparison. A check against the original independently reopens the source. Process I/O includes cached reads and pipes.
 
-For two exports and comparison, the pipeline cut three calls to one and **saved 150 tokens**. A single export cost 34 extra tokens as a plan. [Adjust task count and schema cost in the development demo](showcase.html#cost-section-en) · [Three agent trials](docs/agent-trials.md#english)
+For two exports and comparison, the pipeline cut three calls to one and **saved 150 tokens**. A single export cost 34 extra tokens as a plan. [Adjust task count and schema cost in the interactive demo](showcase.html#cost-section-en) · [Three agent trials](docs/agent-trials.md#english)
 
 | 8 MiB input, separate calls → pipeline | MCP calls | Request + reply tokens | Median tool time (ms) |
 | --- | ---: | ---: | ---: |
@@ -1087,7 +1087,7 @@ With `--write-root out --tools query,search,write,diff,pipeline --structured-onl
 <details>
 <summary><strong>How do we check our own numbers using SpanPaw?</strong></summary>
 
-From the checkout or development kit, query the benchmark reports directly. The public v0.7.1 download does not contain these two development datasets.
+From the v0.8.0 checkout or portable kit, query the two bundled development benchmark reports directly.
 
 ```powershell
 $r = 'examples/edits-v0.8.0-dev.1.json'
@@ -1193,7 +1193,7 @@ Send an exact count over 128 MiB of logs followed immediately by a 1 KiB config 
 | Resident Python thread pool | 101/101 | 0.28 | 0.90 | 1.16 | 179.59 |
 | Resident Python + ripgrep | 101/101 | 0.35 | 0.52 | 0.56 | 59.65 |
 
-In the development build, `--parallel-reads` lets a simple read overlap one heavier call on a read-only MCP server. Sequential handling remains the default. Clients must match responses by ID. The command below checks the configuration. Drop `--print-config` to start the server. [Method and raw samples](docs/benchmarks.md#overlap)
+In v0.8.0, `--parallel-reads` lets a simple read overlap one heavier call on a read-only MCP server. Sequential handling remains the default. Clients must match responses by ID. The command below checks the configuration. Drop `--print-config` to start the server. [Method and raw samples](docs/benchmarks.md#overlap)
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config

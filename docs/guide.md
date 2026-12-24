@@ -6,8 +6,8 @@ Use the same selectors for local files, directories and standard streams. The CL
 
 | Check `spanpaw --version` first | Available entry points |
 | --- | --- |
-| [v0.7.1 public preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
-| v0.8.0-dev.1 development build | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads. The current brief has 16 templates |
+| [v0.7.1 previous preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
+| [v0.8.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads. The current brief has 16 templates |
 
 ## First session with an agent
 
@@ -545,7 +545,7 @@ The output extension determines encoding. JPEG `quality` accepts 1 to 100 and de
 
 - Read the server instructions and tool list. Use granted tools with paths relative to the granted directory. Prefer one direct call for one task. The read-only default lists five tools. `sample` and `next` are CLI commands.
 - For independent paths with shared options, pass a `resource` array to `io_inspect`, `io_read` or `io_search`. Check every state. Resume an unfinished item using its individual path and `cursor`.
-- The development server exposes `io_pipeline` only when included in `--tools` with the necessary operations and their grants. On failure check `failed` and `committed`. Earlier writes remain in place.
+- The server exposes `io_pipeline` only when included in `--tools` with the necessary operations and their grants. On failure check `failed` and `committed`. Earlier writes remain in place.
 
 **Installed the desktop bundle?** It reads only the folder you selected. For clients that use `mcpServers`, run the following command in the folder containing `spanpaw.exe` and `examples`.
 
@@ -641,7 +641,7 @@ The [command and option reference](#option-reference) maps CLI commands to MCP t
 
 ### Read a configuration while a scan is running
 
-For a read-only development server with a client that matches replies by JSON-RPC `id`, run the following in the portable directory.
+For a read-only v0.8.0 server with a client that matches replies by JSON-RPC `id`, run the following in the portable directory.
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools inspect,read,search,query,pipeline --parallel-reads --print-config
@@ -676,7 +676,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 - CLI operations take paths. MCP uses a root-relative `resource`, plus `other` for a comparison. Inspect, read and search accept 1–64 independent paths with shared options.
 - MCP has no separate sample or next tool. Use `io_read` with `limit` for a short read. Continue on the original tool with `cursor`. Some MCP views also accept a `range` object.
 - A dash means there is no matching MCP argument. Server startup switches belong in the client configuration. Creation, edits and plans have separate tool and grant checks.
-- The development build adds pipeline and `mcp --parallel-reads`. CLI plans use `--file` or `--stdin`. MCP `io_pipeline` accepts `steps` and optional `return` directly. [Steps and limits](pipeline.md)
+- v0.8.0 adds `pipeline` and `mcp --parallel-reads`. CLI plans use `--file` or `--stdin`. MCP `io_pipeline` accepts `steps` and optional `return` directly. [Steps and limits](pipeline.md)
 - `inspect` has no `--compact`. Check `truncated` on field discovery. To retrieve a value, use `read --path` or a position. Group disjoint changes in `edits` relative to the same original.
 
 <!-- spanpaw:options -->
@@ -692,7 +692,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
 | Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
-| Reuse source ranges and verify exports in the development build | `pipeline` | `io_pipeline` |
+| Reuse source ranges and verify exports | `pipeline` | `io_pipeline` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
 
@@ -816,9 +816,9 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 
 <!-- /spanpaw:options -->
 
-## Development performance and caching
+## Performance and caching
 
-**Development build performance.** Reuse the same MCP session and the returned `next` token for pages of an ordinary JSON array. For local UTF-8 JSON files from 128 KiB to 32 MiB, the first page validates the document. The server remembers up to 64 issued continuation tokens with the array boundaries, file version and OS change time. It retains no array contents. Each continuation checks the request and reopened file. Unfiltered short pages estimate read-ahead from earlier rows. Longer records expand the window as needed. Unknown or evicted tokens, a fresh process, other encodings, archive members, aggregate queries, `max_scan_bytes` or an unavailable change indicator use the normal reader and its cursor checks. `SPANPAW_NO_CACHE=1` disables this optimization. An old version can produce a stale cursor error.
+**JSON array paging.** Reuse the same MCP session and the returned `next` token for pages of an ordinary JSON array. For local UTF-8 JSON files from 128 KiB to 32 MiB, the first page validates the document. The server remembers up to 64 issued continuation tokens with the array boundaries, file version and OS change time. It retains no array contents. Each continuation checks the request and reopened file. Unfiltered short pages estimate read-ahead from earlier rows. Longer records expand the window as needed. Unknown or evicted tokens, a fresh process, other encodings, archive members, aggregate queries, `max_scan_bytes` or an unavailable change indicator use the normal reader and its cursor checks. `SPANPAW_NO_CACHE=1` disables this optimization. An old version can produce a stale cursor error.
 
 For independent reads specify 1–64 paths together. Eligible batches of eight or more paths prepare bounded pages on up to eight workers and assemble them in request order. Check each item's state within the shared budget. Dense UTF-8 JSONL counts and exports can use up to four workers for complete records in 4 MiB windows. Streams, early results and uncertain rows use the regular reader. MCP handles requests in order by default. See [overlapping read-only calls](#read-a-configuration-while-a-scan-is-running).
 
@@ -850,7 +850,7 @@ Check `state` and `exact` first. Omission fields point to positions in the selec
 
 ## Check units, identifiers and equations
 
-v0.7.1 also includes these v0.6.1 fixes. Read previously affected files again.
+v0.8.0 includes these v0.6.1 fixes. Read previously affected files again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.

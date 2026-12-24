@@ -6,8 +6,8 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 
 | 先检查 `spanpaw --version` | 可用入口 |
 | --- | --- |
-| [v0.7.1 公开预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
-| v0.8.0-dev.1 开发版 | 另有[流水线与原文核验](pipeline.zh-CN.md)、可选的只读并发。当前帮助有 16 个模板 |
+| [v0.7.1 旧预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
+| [v0.8.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 另有[流水线与原文核验](pipeline.zh-CN.md)、可选的只读并发。当前帮助有 16 个模板 |
 
 ## Agent 首次使用
 
@@ -545,7 +545,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 - 首次连接先读取服务器说明和工具列表。按启用的工具操作，路径均相对于授权目录。普通调用优先。只读 MCP 默认有五个工具，`sample` 和 `next` 由 CLI 提供。
 - 同一组独立文件用 `io_inspect`、`io_read` 或 `io_search` 的 `resource` 数组。核对每项状态。请求后续页时传单个文件和相应的 `cursor`。
-- 开发版的 `io_pipeline` 只在明确列入 `--tools` 后出现。还要列出计划需要的操作并满足各自的授权条件。失败时先看 `failed` 和 `committed`，已提交的文件仍保留。
+- `io_pipeline` 只在明确列入 `--tools` 后出现。还要列出计划需要的操作并满足各自的授权条件。失败时先看 `failed` 和 `committed`，已提交的文件仍保留。
 
 **已经用桌面包接入？** 它只读取安装时选择的目录。如果客户端使用 `mcpServers` 配置，可以让 SpanPaw 在本地生成。在包含 `spanpaw.exe` 和 `examples` 的目录运行下面这条命令。
 
@@ -641,7 +641,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 ### 大日志还在扫，先读一份配置
 
-开发版的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-RPC 的 `id` 对应回复。在便携目录运行下面的命令。
+v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-RPC 的 `id` 对应回复。在便携目录运行下面的命令。
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools inspect,read,search,query,pipeline --parallel-reads --print-config
@@ -676,7 +676,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - CLI 向操作传入路径，MCP 用相对于根目录的 `resource`。对比时另传 `other`。独立文件可以在 inspect、read、search 中传入 1–64 个路径。
 - MCP 没有单独的 sample 或 next 工具。只读一部分可用 `io_read` 和 `limit`。继续上一个请求时，给原工具传回 `cursor`。`range` 是部分视图可用的 MCP 范围写法。
 - 表中“—”表示没有对应的同名 MCP 请求字段。服务启动选项由客户端配置。创建、编辑和计划各自检查工具列表及授权。
-- 开发版增加 pipeline 和 `mcp --parallel-reads`。CLI 的 `--file`、`--stdin` 用于提交计划，MCP 的 `io_pipeline` 直接接收 `steps` 和可选的 `return`。[查看步骤与限制](pipeline.zh-CN.md)
+- v0.8.0 增加 `pipeline` 和 `mcp --parallel-reads`。CLI 的 `--file`、`--stdin` 用于提交计划，MCP 的 `io_pipeline` 直接接收 `steps` 和可选的 `return`。[查看步骤与限制](pipeline.zh-CN.md)
 - `inspect` 无 `--compact`。发现字段时先核对 `truncated`。只需一项时用 `read --path` 或按位置选择。做多项修改时使用一组 `edits`，坐标全部基于原件。
 
 <!-- spanpaw:options -->
@@ -692,7 +692,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | 新建文件或目录，原样导出，受保护地追加或替换 | `write` | `io_write` |
 | 预览、局部修改、另存和备份 | `edit` | `io_edit` |
 | 从书签继续。MCP 用原调用的 cursor | `next` | — |
-| 复用原始片段并核验导出，仅开发版 | `pipeline` | `io_pipeline` |
+| 复用原始片段并核验导出 | `pipeline` | `io_pipeline` |
 | 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
 | 查看具体命令。用 help --agent 获取速查 | `help` | — |
 
@@ -816,9 +816,9 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 <!-- /spanpaw:options -->
 
-## 开发版性能与缓存
+## 性能与缓存
 
-**开发版性能提示** 读取普通 JSON 数组的后续页时，复用原来的 MCP 会话和返回的 `next`。对 128 KiB 至 32 MiB 的本地 UTF-8 JSON，第一页校验完整文档。服务最多记住 64 个已发出的续读标记及其数组边界、文件版本和系统变更时间，不保留数组内容。续读时重新打开文件并核对请求。无筛选的小页会参考前面记录的大小预读，遇到长记录再按需扩展。标记未知或被淘汰、换进程、其他编码、压缩包成员、聚合查询、带 `max_scan_bytes` 或无法获取变更时间时，仍走常规读取和游标校验。`SPANPAW_NO_CACHE=1` 可关闭这项优化。版本过期会导致游标失效。
+**JSON 数组翻页。** 读取普通 JSON 数组的后续页时，复用原来的 MCP 会话和返回的 `next`。对 128 KiB 至 32 MiB 的本地 UTF-8 JSON，第一页校验完整文档。服务最多记住 64 个已发出的续读标记及其数组边界、文件版本和系统变更时间，不保留数组内容。续读时重新打开文件并核对请求。无筛选的小页会参考前面记录的大小预读，遇到长记录再按需扩展。标记未知或被淘汰、换进程、其他编码、压缩包成员、聚合查询、带 `max_scan_bytes` 或无法获取变更时间时，仍走常规读取和游标校验。`SPANPAW_NO_CACHE=1` 可关闭这项优化。版本过期会导致游标失效。
 
 批量读取可提交 1 至 64 个路径。满足条件且至少 8 个文件的批次使用最多 8 个工作线程准备有限大小的结果，再按请求顺序组装。注意总预算和每个文件的状态。密集的 UTF-8 JSONL 计数和导出可用最多 4 个线程，在 4 MiB 窗口中处理完整记录。标准流、提前返回和不确定的记录走常规读取。MCP 默认按顺序处理各次请求。[只读服务可同时接收一项独立的小读取](#大日志还在扫先读一份配置)。
 
@@ -850,7 +850,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 ## 核对文档里的单位、编号和公式
 
-v0.7.1 也保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
+v0.8.0 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
 
 - **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
 - **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。
