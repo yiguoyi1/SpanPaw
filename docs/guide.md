@@ -99,12 +99,15 @@ Text views recognize UTF-8 and marked UTF-16LE or UTF-16BE. Inspect a file to se
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe search examples/build.log --contains ERROR --offsets --packed --compact
 .\spanpaw.exe query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact
 ```
 
 - For forward lines without offsets, `first_line` is 2 here. Add the zero-based item index. The compiler error in `items[2]` is on line 4. Empty lines count. A finished empty page has `first_line:null`.
 - Otherwise read `columns`. A search may skip lines. Reverse lines use `from_end` and offsets. For this query the first item `[1,[0,503,"api"]]` is row 1. The inner values follow `value_fields`. Missing fields leave a keyed object, so an absent value stays distinct from JSON `null`.
 - Keep `packed` and `compact` unchanged when resuming. Reassemble a fragmented JSON string or array before interpreting it. For totals use `--count`. Skip packing for one short result, snippets, context, whole files and document positions. Byte diff has its own `--packed` layout.
+
+For a search, `columns` is `["line","start","end","value"]` here. The first three values are `[4,74,140]`. The range `[74,140)` covers line 4 including its terminator. `value` holds the text without that terminator. To request an excerpt or surrounding lines, drop `--packed` and use `--snippet` or `--first --context`.
 
 ### Choose between the complete source and extracted text
 

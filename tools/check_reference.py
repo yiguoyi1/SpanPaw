@@ -96,6 +96,18 @@ def inventory(exe, folder):
     return commands, fields, cli, mcp
 
 
+def check_home_options(fields):
+    """Every option needs a use or explanation before the performance reports."""
+    for name, heading in (("README.md", "## 实测对照"), ("README.en.md", "## Benchmarks")):
+        intro, marker, _ = (ROOT / name).read_text("utf8").partition("\n" + heading + "\n")
+        check(marker, f"{name}: missing benchmark boundary")
+        code = re.findall(r"^\x60{3}[\w-]*\n(.*?)\n\x60{3}$|\x60([^\x60\n]+)\x60", intro, re.M | re.S)
+        seen = {flag for block, inline in code
+                for flag in re.findall(r"(?<![\w-])--([a-z][a-z0-9-]*)\b", block or inline)}
+        missing = sorted(set(fields) - seen)
+        check(not missing, f"{name}: missing option examples or usage notes {missing}")
+
+
 def check_snippets(cli, mcp):
     """Check literal calls in documentation without interpreting shell input."""
     common = ("README.md", "README.en.md", "docs/guide.zh-CN.md", "docs/guide.md",
@@ -121,7 +133,7 @@ def check_snippets(cli, mcp):
                 counts["mcp_examples"] += 1
             elif lang in {"sh", "powershell", "console"}:
                 for line in re.sub(r"[\x60\\]\n\s*", " ", block).splitlines():
-                    match = direct.match(line)
+                    match = direct.search(line)
                     if not match:
                         continue
                     name, rest = match.groups()
@@ -209,6 +221,7 @@ def main():
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-reference-", dir=args.temp_dir) as temp:
         data = inventory(exe, Path(temp))
+    check_home_options(data[1])
     examples = check_snippets(data[2], data[3])
     changes = []
     for en, home, guide in [(False, "README.md", "docs/guide.zh-CN.md"),

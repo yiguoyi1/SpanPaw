@@ -44,7 +44,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-On macOS or Linux use `./target/release/spanpaw`. For the examples below, substitute the binary you built for `.\spanpaw.exe`. When upgrading, extract the kit to a new directory and check `--version`. Pipelines and opt-in overlapping MCP reads are available starting in v0.8.0.
+On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Use `--version` to distinguish the v0.8.0 download from v0.9.0-dev.1 in this checkout. Extract kit upgrades to a fresh directory.
 
 </details>
 
@@ -144,6 +144,52 @@ Use `read FILE --full` for a whole file. Large files can still span multiple rep
 1. Check the destination and the proposed change. Copy the returned `plan` value.
 2. To save, keep the same paths and edits. Remove `--dry-run` and `--show-changes` if present. Add `--if-plan=VALUE`, replacing `VALUE` with the plan you copied.
 3. Check that `committed` is `true` and use `read` to verify the result. If the file changed, preview again.
+
+</details>
+
+<details>
+<summary><strong>Find the latest error, sample fields and bookmark the next page</strong></summary>
+
+```powershell
+.\spanpaw.exe search examples/build.log --contains ERROR --reverse --first --context 1
+.\spanpaw.exe search examples/build.log --contains E0308 --snippet 6
+.\spanpaw.exe inspect examples/traffic.jsonl --fields --sample-rows 3
+```
+
+- The last `ERROR` is three lines from the end. `context` keeps one line on either side in file order.
+- `--snippet 6` keeps up to six characters on either side of the match, giving `error[E0308] expe`. `hit` points to the match and `at` to the whole line.
+- `/http/status` is numeric in the first three requests. With `coverage="sample"`, later rows may have other fields or types.
+
+**Resume after closing the terminal.** The bookmark `build-p2.spanpaw` contains paths and filters. Choose an unused name. The example reads lines 3 and 4 only after a successful save. To resume later, run the `next` line alone from the same root. Open only bookmarks you trust.
+
+```powershell
+$page = .\spanpaw.exe read examples/build.log --limit 2 --save-next build-p2.spanpaw | ConvertFrom-Json
+$page
+if ($LASTEXITCODE -eq 0 -and $page.state -eq 'more') {
+    .\spanpaw.exe next build-p2.spanpaw
+}
+```
+
+</details>
+
+<details>
+<summary><strong>Preview a directory, raw bytes, encoded text, a CSV with its header or a deletion</strong></summary>
+
+These previews leave the originals intact. Choose unused destination names.
+
+```powershell
+.\spanpaw.exe write reports --kind directory --dry-run
+.\spanpaw.exe write sample.bin --base64 QUJD --max-input-bytes 3 --dry-run
+.\spanpaw.exe write note.txt --text OK --encoding utf-16le --bom --dry-run
+.\spanpaw.exe write failed.csv --from examples/jobs.csv --where status=failed `
+  --expect-matches 1 --include-header --dry-run
+.\spanpaw.exe edit examples/build.log --lines 4 --delete --dry-run
+```
+
+- A directory preview checks the destination. It has no file edit `plan`.
+- `QUJD` decodes to `ABC`, exactly the three-byte input limit. Encoding `OK` in UTF-16LE takes four bytes plus a two-byte BOM.
+- The CSV filter requires exactly one failed record. Its 380 original bytes plus the 20-byte header give 400 bytes. Embedded newlines survive.
+- Removing line 4 including its line ending would drop 66 bytes from the log, leaving 120 bytes.
 
 </details>
 
@@ -511,12 +557,17 @@ The first command locates the first mention of the cell in both files and report
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe search examples/build.log --contains ERROR --offsets --packed --compact
+.\spanpaw.exe query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact
 .\spanpaw.exe edit examples/build.log --replace ERROR WARN --replace telemetry metrics --compact --dry-run
 ```
 
 - **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
-- **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint.
+- **Keep search positions and project columns.** Read search results in `columns` order. `[4,74,140,…]` locates line 4 at source bytes `[74,140)`. The first query item `[1,[0,503,"api"]]` gives row 1 and its values in `value_fields` order. A missing field keeps the object keyed so it remains distinct from `null`. Keep `--packed --compact` on later pages.
+- **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint. Check `changes_omitted` beyond eight preview entries. An error’s `edit_index` counts from 1 in input order.
 - **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested.
+
+**Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
 
 [Two real requests](skills/query-local-files/references/writing.md) · [Measurements with rg, jq and Python](docs/benchmarks.md#agent-cost)
 
@@ -800,6 +851,8 @@ You get the two source lines from cell 2. SpanPaw skips prose and outputs and ne
 
 **Two changes.** Line 1 raises `workers` from `2` to `4`. Line 3 adds `retry=1`. The unchanged `format=json` line stays out of the response. `diff` pairs lines by position, so an insertion in the middle can shift later comparisons.
 
+For byte positions run `.\spanpaw.exe diff examples/old.conf examples/new.conf --packed --compact`. The first difference spans `[8,9)`. The right side adds `[22,30)`. Sparse single-byte changes can also share an `at.offsets` array. Match each offset to the decoded bytes at that index on both sides.
+
 ### Which features are on for desktop?
 
 The same `settings.json` configures desktop and server builds. Use a JSON Pointer to read just the feature list for the first target.
@@ -939,6 +992,15 @@ Text views support UTF-8 and both byte orders of UTF-16 with a byte order mark. 
 | Verify an export or reuse one selection | Use `pipeline` or `io_pipeline`. Steps run in order, passing source, version and ranges in memory |
 | A person or model needs to decide | Return the evidence or a preview. Make a separate call after approval |
 
+**Want to try a pipeline without creating a file?** Pass this plan on stdin. It requires exactly one matching line and allows one contiguous range.
+
+```powershell
+$plan = '{"steps":[{"id":"hits","op":"search","resource":"examples/build.log","contains":"ERROR","return":"ref","expect_count":1}]}'
+$plan | .\spanpaw.exe pipeline --stdin --max-ranges 1
+```
+
+Expect `count=1`, `ranges=1` and `bytes=66` in `results.hits`. An empty `committed` list confirms no writes. The reference expires at the end of this call.
+
 **New in v0.8.0** · Filter, export and verify the bytes in one call. Review the [three-step plan](examples/verified-export.json) first and authorize creation of `failed.jsonl` in the current directory. The v0.7.1 download has no pipeline command.
 
 ```powershell
@@ -1016,6 +1078,12 @@ For the same web failure, these are the MCP `tools/call` parameters. Because the
 
 Read `structuredContent` once. It should give the same request 20 as the CLI. Use `--structured-only` if the client reads that field directly and can skip the duplicate JSON text.
 
+If your client matches out-of-order replies by request ID, enable `--parallel-reads` on a read-only server. A small independent read can finish during a large scan. This command only prints the configuration.
+
+```powershell
+.\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
+```
+
 <details>
 <summary><strong>Scope access, enable writes, review a preview and recover</strong></summary>
 
@@ -1031,7 +1099,7 @@ These commands assume an existing `out` subdirectory inside `workspace`. They on
 2. Preview with `dry_run:true`. Include `show_changes:true` only when values can be shared. Check the location, count and output path. Stop for preview-only requests.
 3. After approval keep the arguments, remove `dry_run` and `show_changes`, and pass `plan` as `if_plan`. Verify `committed`, the output version and the saved contents. Inspect files after a conflict or interruption.
 
-CLI `--root` scopes paths. The read-only default applies to MCP. The [39 tested skill examples](tools/check_skill.py) cover [reading](skills/query-local-files/references/reading.md) and [writing and recovery](skills/query-local-files/references/writing.md).
+CLI `--root` scopes paths. MCP defaults to read-only. The [43 tested skill examples](tools/check_skill.py) in this checkout cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.8.0 kit has 39.
 
 </details>
 
@@ -1318,11 +1386,7 @@ Send an exact count over 128 MiB of logs followed immediately by a 1 KiB config 
 | Resident Python thread pool | 101/101 | 0.28 | 0.90 | 1.16 | 179.59 |
 | Resident Python + ripgrep | 101/101 | 0.35 | 0.52 | 0.56 | 59.65 |
 
-In v0.8.0, `--parallel-reads` lets a simple read overlap one heavier call on a read-only MCP server. Sequential handling remains the default. Clients must match responses by ID. The command below checks the configuration. Drop `--print-config` to start the server. [Method and raw samples](docs/benchmarks.md#overlap)
-
-```powershell
-.\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
-```
+v0.8.0 handles requests sequentially by default. This test enabled `--parallel-reads` on a read-only MCP server so a small read could overlap a heavier call. [Method and raw samples](docs/benchmarks.md#overlap)
 
 </details>
 
@@ -1466,7 +1530,7 @@ python -B tools/check_entrypoints.py $sp
 python -B tools/check_skill.py $sp
 ```
 
-`check_reference.py` checks both language pairs against live CLI options and MCP fields. `check_entrypoints.py` replays the quickstart, checks the original data behind these examples and verifies interface fingerprints. Add `--tokens --office` with `tiktoken` and `openpyxl` installed for independent checks. Pass the ripgrep executable path with `--rg` to verify the matched line. `check_skill.py` replays the 39 skill calls in order.
+`check_reference.py` checks the bilingual tables and homepage coverage against the CLI and MCP interfaces. `check_entrypoints.py` replays the quickstart and checks the data and interface fingerprints. Pass the v0.8.0 binary with `--published` for shared examples only. Add `--tokens --office` with `tiktoken` and `openpyxl` installed for independent checks. Use `--rg` with the ripgrep executable to verify the matched line. `check_skill.py` runs the skill examples and checks their advertised count.
 
 See [benchmark methods and raw runs](docs/benchmarks.md) or the [user guide](docs/guide.md). A small sanitized example, the expected answer and `--version` make a useful report. For sensitive issues follow [the security guide](SECURITY.md).
 

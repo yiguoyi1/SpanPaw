@@ -33,6 +33,34 @@ DEFAULT = 'search examples/traffic.xlsx --contains error_rate --count --compact'
 SECOND = 'search examples/traffic.xlsx --sheet Services --contains error_rate --locations --compact'
 CONFIG = 'mcp --root examples --print-config --client codex'
 MEMBER = "reports/traffic.xlsx"
+# Fixed argv for the examples in both languages. Never run input read from Markdown.
+MANUAL = {
+    "samples": "inspect examples/traffic.jsonl --fields --sample-rows 3",
+    "latest": "search examples/build.log --contains ERROR --reverse --first --context 1",
+    "snippet": "search examples/build.log --contains E0308 --snippet 6",
+    "first": "read examples/build.log --limit 2 --save-next build-p2.spanpaw",
+    "resume": "next build-p2.spanpaw",
+    "folder": "write reports --kind directory --dry-run",
+    "binary": "write sample.bin --base64 QUJD --max-input-bytes 3 --dry-run",
+    "text": "write note.txt --text OK --encoding utf-16le --bom --dry-run",
+    "csv": "write failed.csv --from examples/jobs.csv --where status=failed --expect-matches 1 --include-header --dry-run",
+    "remove": "edit examples/build.log --lines 4 --delete --dry-run",
+    "pipe": "pipeline --stdin --max-ranges 1",
+    "parallel": "mcp --root examples --tools read,search --parallel-reads --print-config",
+    "diff": "diff examples/old.conf examples/new.conf --packed --compact",
+}
+FIND_PLAN = {"steps": [{"id": "hits", "op": "search", "resource": "examples/build.log",
+                        "contains": "ERROR", "return": "ref", "expect_count": 1}]}
+PACKED = {
+    "lines": "read examples/build.log --lines 2-4 --packed --compact",
+    "hits": "search examples/build.log --contains ERROR --offsets --packed --compact",
+    "table": "query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact",
+    "edit": "edit examples/build.log --replace ERROR WARN --replace telemetry metrics --compact --dry-run",
+}
+EDIT_PLAN = {"steps": [{"id": "fix", "op": "edit", "resource": "examples/build.log",
+                        "replace": [["ERROR", "WARN"], ["telemetry", "metrics"]],
+                        "compact": True, "dry_run": True}]}
+
 MCP_QUERY = {"name": "io_query", "arguments": {
     "resource": "traffic.xlsx", "where": ["service = web", "status >= 500"],
     "select": ["request", "status", "source_line"], "compact": True}}
@@ -115,13 +143,81 @@ def interfaces(exe, root, version, recount):
                       "templates": brief.count(b"\nspanpaw "), "profiles": profiles, "costs": costs}
 
 
+def verify_manual(exe, root):
+    """Check v0.8-compatible commands in a fresh workspace, including a real bookmark."""
+    def run(key, *, stdin=None):
+        return json.loads(command(exe, root, *MANUAL[key].split(), stdin=stdin))
+
+    sample = run("samples")
+    check(sample["coverage"] == "sample" and sample["rows_sampled"] == 3
+          and sample["fields"]["/http/status"] == ["number"], "Unexpected JSONL sample")
+    log = root / "examples/build.log"
+    source = log.read_bytes()
+    lines = source.decode().splitlines()
+    latest, = run("latest")["items"]
+    context = latest["context"]
+    check(latest["at"]["from_end"] == 3 and context["before"] == lines[2:3]
+          and context["after"] == lines[4:5], "Wrong reverse search context")
+    excerpt, = run("snippet")["items"]
+    check(excerpt["truncated"] and excerpt["value"] == "error[E0308] expe"
+          and source[excerpt["hit"]["start"]:excerpt["hit"]["end"]] == b"E0308", "Wrong snippet")
+    first = run("first")
+    check(first["state"] == "more" and (root / "build-p2.spanpaw").is_file(), "Missing bookmark")
+    existing = cli(exe, root, *MANUAL["first"].split(), status=4)
+    check(existing["error"]["code"] == "EXISTS", "Refuse to overwrite the first bookmark")
+    second = run("resume")
+    check([item["at"]["line"] for item in second["items"]] == [3, 4]
+          and [item["value"] for item in second["items"]] == lines[2:4], "Wrong bookmark page")
+    for key, size in (("folder", None), ("binary", 3), ("text", 6), ("csv", 400), ("remove", 120)):
+        preview = run(key)
+        check(preview["dry_run"] and not preview["committed"] and preview.get("result_bytes") == size,
+              f"Wrong preview for {key}")
+        if key == "folder":
+            check(preview["kind"] == "directory" and "plan" not in preview, "Wrong directory preview")
+        if key == "csv":
+            check(preview["matches"] == 1 and preview["include_header"], "Missing CSV header")
+    check(log.read_bytes() == source and not any((root / p).exists() for p in
+          ("reports", "sample.bin", "note.txt", "failed.csv")), "Manual previews changed the workspace")
+    plan = run("pipe", stdin=compact(FIND_PLAN))
+    match = plan["results"]["hits"]
+    check(not plan["committed"] and (match["count"], match["ranges"], match["bytes"]) == (1, 1, 66),
+          "Wrong stdin plan selection")
+    diff = cli(exe, ROOT, *MANUAL["diff"].split())
+    check([x["at"] for x in diff["items"]] == [{"start": 8, "end": 9}, {"start": 22, "end": 30}],
+          "Wrong byte ranges in the configuration diff")
+    flags = run("parallel")["mcpServers"]["spanpaw"]["args"]
+    check("--parallel-reads" in flags and "--write-root" not in flags, "Expected a read-only profile")
+    return {"commands": len(MANUAL), "bookmark_lines": [item["at"]["line"] for item in second["items"]],
+            "selection_bytes": match["bytes"]}
+
+
 def verify_short_calls(exe, root):
     """Replay the development recipes on disposable copies of the bundled samples."""
     samples = root / "examples"
     source = (samples / "build.log").read_bytes()
-    page = cli(exe, root, "read", "examples/build.log", "--lines", "2-4", "--packed", "--compact")
+    page = cli(exe, root, *PACKED["lines"].split())
     check(page["first_line"] == 2 and page["items"] == source.decode().splitlines()[1:4]
           and page["state"] == "done", "Guide line numbers changed")
+    hits = cli(exe, root, *PACKED["hits"].split())
+    check(hits["columns"] == ["line", "start", "end", "value"]
+          and hits["items"] == [[4, 74, 140, source[74:140].decode().rstrip("\n")]],
+          "Packed search lost its original byte range")
+    table = cli(exe, root, *PACKED["table"].split())
+    rows = [json.loads(line) for line in (samples / "traffic.jsonl").read_bytes().splitlines()]
+    check(table["columns"] == ["row", "value"] and table["value_fields"] == ["request", "/http/status", "service"]
+          and table["items"] == [[i, [r["request"], r["http"]["status"], r["service"]]]
+                                 for i, r in enumerate(rows, 1)], "Changed projected column order")
+    direct = cli(exe, root, *PACKED["edit"].split())
+    chain = json.loads(command(exe, root, "pipeline", "--stdin", stdin=compact(EDIT_PLAN)))
+    fix = chain["results"]["fix"]
+    check(not chain["committed"] and not direct["committed"] and fix["bytes_written"] == 0
+          and fix["spans"] == direct["spans"] == [[34, 43, 7], [74, 79, 4]]
+          and fix["plan"] == direct["plan"] and (samples / "build.log").read_bytes() == source,
+          "Pipeline preview and direct edit disagree")
+    for name in ("pipeline.md", "pipeline.zh-CN.md"):
+        doc = (ROOT / "docs" / name).read_text("utf8")
+        plans = [json.loads(block) for block in re.findall(r"^\x60{3}json\n(.*?)\n\x60{3}$", doc, re.M | re.S)]
+        check(EDIT_PLAN in plans, f"Missing batch preview in {name}")
     args = ["edit", "examples/build.log", "--output", "reviewed.log", "--replace", "ERROR", "WARN",
             "--replace", "telemetry", "metrics", "--compact"]
     preview = cli(exe, root, *args, "--dry-run")
@@ -137,7 +233,8 @@ def verify_short_calls(exe, root):
         flags = PROFILES[profile]
         config = command(exe, root, "mcp", "--root", "examples", *flags, "--print-config", "--client", "codex")
         check(all(compact(flag) in config for flag in flags), f"Incomplete {profile} configuration")
-    return {"lines": len(page["items"]), "verified_copy_bytes": len(expected)}
+    return {"lines": len(page["items"]), "projected_rows": len(rows), "preview_spans": len(fix["spans"]),
+            "verified_copy_bytes": len(expected)}
 
 
 def check_payloads(snapshot, table):
@@ -201,6 +298,9 @@ def check_pages(snapshot):
             continue
         for args in (COPY, DEFAULT, SECOND, CONFIG, HINT, "help --agent"):
             check(prefix + args in flat, f"Missing example in {page}: {args}")
+        for args in (*MANUAL.values(), *PACKED.values()):
+            check(prefix + args in flat, f"Missing manual command in {page}: {args}")
+        check(compact(FIND_PLAN).decode() in raw, f"Missing stdin plan in {page}")
         blocks = re.findall(r"^\x60{3}([\w-]*)\n(.*?)\n\x60{3}$", raw, re.M | re.S)
         check(blocks and raw.count("\x60" * 3) == len(blocks) * 2, f"Unpaired code fence in {page}")
         if baseline is None:
@@ -506,7 +606,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Only check shared examples with v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -517,7 +617,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version == "0.7.1", "Use the v0.7.1 executable for --published")
+            check(version in {"0.8.0", "0.7.1"}, "Use v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -526,6 +626,8 @@ def main():
             check(snapshot == json.loads(recorded.read_bytes()), "Agent entry points changed. Review --measure.")
         report = try_examples(exe, root, args.rg and args.rg.resolve(strict=True),
                               args.jq and args.jq.resolve(strict=True), args.office)
+        if version != "0.7.1":
+            report["manual"] = verify_manual(exe, root)
         check_pages(snapshot)
         if snapshot:
             check_costs(snapshot)

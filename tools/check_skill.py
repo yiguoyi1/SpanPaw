@@ -177,6 +177,12 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="spanpaw-skill-", dir=args.temp_dir) as tmp:
         report = check(Workspace(Path(tmp), args.binary.resolve(strict=True)), args.skill)
+    if args.skill.resolve() == SKILL.resolve():
+        n = report["examples"]
+        for page, label in (("README.md", f"{n} 个 Skill 示例"),
+                            ("README.en.md", f"{n} tested skill examples")):
+            if f"[{label}](tools/check_skill.py)" not in (ROOT / page).read_text("utf8"):
+                raise ValueError(f"{page}: expected the current skill example count ({n})")
     print(json.dumps(report))
 
 

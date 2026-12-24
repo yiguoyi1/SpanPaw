@@ -119,9 +119,9 @@ Use `--parallel-reads` on read-only servers for a small independent read during 
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-v0.8.0 的 Skill 示例包含 39 个调用，含可选流水线。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+v0.9.0-dev.1 的 Skill 有 43 个示例，覆盖全部 8 个工具，包含打包读取、打包查询和两次调用的编辑审批。v0.8.0 便携包有 39 个示例。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
 
-The v0.8.0 skill exercises 39 calls including the optional pipeline. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+The v0.9.0-dev.1 skill has 43 examples across all eight tools, including packed reads and queries and a two-call reviewed edit. The v0.8.0 kit has 39 examples. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
 
 <details>
 <summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>

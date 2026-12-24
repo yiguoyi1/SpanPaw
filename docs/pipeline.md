@@ -149,6 +149,19 @@ On selections, `expect_count` accepts a nonnegative integer or an earlier select
 
 ## Preview and recovery
 
+**v0.9.0-dev.1 · Preview two replacements in the sample log.** From the project root pass this plan to `pipeline --stdin`, or save it as `preview.json` and run `.\spanpaw.exe pipeline --file preview.json`.
+
+```json
+{"steps":[
+  {"id":"fix","op":"edit","resource":"examples/build.log",
+   "replace":[["ERROR","WARN"],["telemetry","metrics"]],"compact":true,"dry_run":true}
+]}
+```
+
+Expect `committed=[]` and `results.fix.bytes_written=0`. The spans in `results.fix.spans` are `[[34,43,7],[74,79,4]]` in source order. Each gives the start, exclusive end and number of inserted bytes. The first span corresponds to the second input pair. Check `changes_omitted` before approval. Add `show_changes:true` to the preview only if you need to see the source text. Stop here for a preview-only request.
+
+**Preview, backup and approved write**
+
 Suppose `app.conf` contains exactly one `workers=2`, and the edit and backup are authorized. MCP also requires `edit`, `--allow-edit` and an appropriate `--write-root`. Start with the preview alone. Use `show_changes` only when sharing excerpts is permitted.
 
 ```json

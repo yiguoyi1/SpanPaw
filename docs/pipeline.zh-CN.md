@@ -149,6 +149,19 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 ## 预览和失败恢复
 
+**v0.9.0-dev.1 · 用随包日志预览两处替换。** 在项目根目录把以下计划交给 `pipeline --stdin`，或将其保存为 `preview.json` 后运行 `.\spanpaw.exe pipeline --file preview.json`。
+
+```json
+{"steps":[
+  {"id":"fix","op":"edit","resource":"examples/build.log",
+   "replace":[["ERROR","WARN"],["telemetry","metrics"]],"compact":true,"dry_run":true}
+]}
+```
+
+`committed=[]`，`results.fix.bytes_written=0`。`results.fix.spans` 按原件中的位置返回 `[[34,43,7],[74,79,4]]`，每项是起点、右端（不含）和插入字节数。第一项对应输入的第二组替换。审批前先检查 `changes_omitted`，需要核对原文时才在预览中加 `show_changes:true`。若只要预览，到此停止。
+
+**预览、备份和确认写入**
+
 例如 `app.conf` 里只有一处 `workers=2`，并且允许修改和备份。MCP 还需启用 `edit`、`--allow-edit` 和正确的 `--write-root`。先提交只含预览的请求，确认可以显示片段时再用 `show_changes`。
 
 ```json

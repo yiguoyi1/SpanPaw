@@ -99,12 +99,15 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe search examples/build.log --contains ERROR --offsets --packed --compact
 .\spanpaw.exe query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact
 ```
 
 - 正向读行且未要求字节位置时，第一页从 `first_line` 开始。这里是 2，加上从零开始的数组下标，`items[2]` 的编译错误就在第 4 行。空行也占一个位置。读取结束且没有结果时 `first_line:null`。
 - 其他布局按 `columns` 解读。搜索结果可以跳行，逆序行带 `from_end` 和字节范围。查询首项 `[1,[0,503,"api"]]` 对应源数据第 1 行，内层数组按 `value_fields` 排列。缺字段时保留带键的对象，能分清字段缺失和显式的 JSON `null`。
 - 续读时保持 `packed` 和 `compact` 不变。分片的 JSON 字符串或数组要拼完整再解析。只需要总数用 `--count`。只读一条短记录、片段、上下文、完整文件或文档位置时，省去打包。字节差异的 `--packed` 有自己的布局。
+
+搜索也可将多次命中的行和字节位置一起打包。上例的 `columns` 为 `["line","start","end","value"]`。首项的前三个值是 `[4,74,140]`。区间 `[74,140)` 覆盖第 4 行和行尾，`value` 仅含正文。要看命中附近的几个字符或上下文，去掉 `--packed` 后用 `--snippet` 或 `--first --context`。
 
 ### 读完整原文，还是提取文档里的文字？
 

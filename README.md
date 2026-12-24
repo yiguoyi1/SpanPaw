@@ -44,7 +44,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-macOS 和 Linux 使用 `./target/release/spanpaw`。下文的 Windows 示例请把 `.\spanpaw.exe` 换成实际构建出的程序。从旧版升级时，请解压到新目录，运行 `--version` 确认是 v0.8.0。流水线和可选的 MCP 并发读取从此版开始提供。
+macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。用 `--version` 区分上方下载的 v0.8.0 和当前源码的 v0.9.0-dev.1。升级便携包时解压到新目录。
 
 </details>
 
@@ -144,6 +144,52 @@ $q.items.value
 1. 核对目标文件和预览内容，记下返回的 `plan` 值。
 2. 确认要保存后，保留路径和修改参数，去掉 `--dry-run` 和 `--show-changes`（如有），加上 `--if-plan=预览返回的值`。
 3. 检查 `committed` 是否为 `true`，再用 `read` 读回核对。若文件已经变化，重新预览。
+
+</details>
+
+<details>
+<summary><strong>从日志末尾找错误、抽查字段、保存续读书签</strong></summary>
+
+```powershell
+.\spanpaw.exe search examples/build.log --contains ERROR --reverse --first --context 1
+.\spanpaw.exe search examples/build.log --contains E0308 --snippet 6
+.\spanpaw.exe inspect examples/traffic.jsonl --fields --sample-rows 3
+```
+
+- 倒着查，最后一次 `ERROR` 在倒数第 3 行。`context` 保留前后各一行，仍按文件顺序排列。
+- 只想看错误码附近的内容，`--snippet 6` 在命中两侧各取最多 6 个字符，得到 `error[E0308] expe`。`hit` 指向匹配本身，`at` 指向整行。
+- 前 3 条请求的 `/http/status` 都是数字。`coverage="sample"` 表示只做了抽样，后面还可能出现其他字段或类型。
+
+**关掉终端后还想接着读？** 书签 `build-p2.spanpaw` 保存路径和筛选参数。请使用未占用的文件名。示例只在成功保存后才读第 3、4 行。想稍后继续，可以关掉终端，在同一根目录单独运行 `next` 那一行。请只打开自己信任的书签。
+
+```powershell
+$page = .\spanpaw.exe read examples/build.log --limit 2 --save-next build-p2.spanpaw | ConvertFrom-Json
+$page
+if ($LASTEXITCODE -eq 0 -and $page.state -eq 'more') {
+    .\spanpaw.exe next build-p2.spanpaw
+}
+```
+
+</details>
+
+<details>
+<summary><strong>预览建目录、写入字节、指定编码、带表头导出和删行</strong></summary>
+
+这些命令均保留原件。请选未占用的目标名。
+
+```powershell
+.\spanpaw.exe write reports --kind directory --dry-run
+.\spanpaw.exe write sample.bin --base64 QUJD --max-input-bytes 3 --dry-run
+.\spanpaw.exe write note.txt --text OK --encoding utf-16le --bom --dry-run
+.\spanpaw.exe write failed.csv --from examples/jobs.csv --where status=failed `
+  --expect-matches 1 --include-header --dry-run
+.\spanpaw.exe edit examples/build.log --lines 4 --delete --dry-run
+```
+
+- 建目录的预览只检查目标，不返回文件编辑用的 `plan`。
+- `QUJD` 解码为 `ABC`，刚好是输入上限 3 字节。`OK` 用 UTF-16LE 编码后占 4 字节，加上 BOM 共 6 字节。
+- 要求恰好一条失败记录。复制它的 380 字节原文，再带上 20 字节表头，共 400 字节。记录里的换行原样保留。
+- 删掉日志第 4 行会连同行尾一起移除 66 字节。当前预览显示剩余 120 字节。
 
 </details>
 
@@ -511,12 +557,17 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe search examples/build.log --contains ERROR --offsets --packed --compact
+.\spanpaw.exe query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact
 .\spanpaw.exe edit examples/build.log --replace ERROR WARN --replace telemetry metrics --compact --dry-run
 ```
 
 - **读 3 行，只记 1 个起点。** `first_line=2`，`items[2]` 的错误就在第 4 行。读取本项目 `src/read.rs` 前 50 行，每次上限 350 token，按行返回对象需要 4 次，打包后需要 2 次。行号和空行都能还原。
-- **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。
+- **搜索和查表也能打包。** 按 `columns` 解读搜索结果，`[4,74,140,…]` 表示第 4 行的原始字节区间 `[74,140)`。查询的第一项 `[1,[0,503,"api"]]` 表示第 1 条记录，内层值按 `value_fields` 排列。缺字段时保留带键的对象，能区分缺失和 `null`。跨页保留 `--packed --compact`。
+- **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。 预览最多列出 8 处，检查 `changes_omitted`。报错中的 `edit_index` 从 1 开始，指向输入顺序。
 - **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。
+
+**如何确认写入结果？** 获准后，CLI 编辑可在 `--if-plan` 后带上计划值并加 `--verify`。若收到 `VERIFY_FAILED` 且 `committed:true`，先检查已经写出的文件，避免重复修改。MCP 的 `reuse` 只在同一进程内有效，限 5 分钟、一次提交尝试。收到 `PLAN_EXPIRED` 时重新预览并确认。
 
 [看两次真实请求](skills/query-local-files/references/writing.md) · [和 rg、jq、Python 的实测](docs/benchmarks.md#agent-cost)
 
@@ -800,6 +851,8 @@ CSV 和 TSV 默认把第一条记录当作列名。**表头未知且内容敏感
 
 共 **两处变化**。第 1 行的 `workers` 从 `2` 变成 `4`，第 3 行多了 `retry=1`。`format=json` 没变，结果里就没有这一行。`diff` 按位置配对，在文件中间插入一行会影响后面的比较。
 
+如果下游要用原始字节位置，运行 `.\spanpaw.exe diff examples/old.conf examples/new.conf --packed --compact`。这里第一个差异是 `[8,9)`，第二个是右侧新增的 `[22,30)`。分散的单字节改动还可以合并为 `at.offsets`，按下标对应左右两侧解码后的字节。
+
 ### 只查桌面版启用了哪些功能
 
 `settings.json` 同时配置了桌面版和服务端。用 JSON Pointer 直接取第一个目标的功能列表。
@@ -939,6 +992,15 @@ $win = 'examples/' +
 | 导出后要核验，或同一选区要用两次 | `pipeline` 或 `io_pipeline`。在进程内传递来源、版本和范围，按顺序执行 |
 | 中途需要人或模型判断 | 先返回证据或预览。批准后再发起下一次调用 |
 
+**只想试流水线，先不创建文件？** 这份计划从标准输入传入。它要求恰好命中一行，最多保留一个连续区间。
+
+```powershell
+$plan = '{"steps":[{"id":"hits","op":"search","resource":"examples/build.log","contains":"ERROR","return":"ref","expect_count":1}]}'
+$plan | .\spanpaw.exe pipeline --stdin --max-ranges 1
+```
+
+`results.hits` 应有 `count=1`、`ranges=1` 和 `bytes=66`。`committed=[]` 表示没有提交写入。引用随本次调用结束而失效。
+
 **v0.8.0 新功能** · 一次调用完成筛选、导出和逐字节复查。先审阅[三步计划](examples/verified-export.json)，确认允许在当前目录新建 `failed.jsonl`。旧版 v0.7.1 不含这个命令。
 
 ```powershell
@@ -1016,6 +1078,12 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 
 查看 `structuredContent`，应该与 CLI 一样命中请求 20。客户端能直接消费这个字段时，服务端可加 `--structured-only`，省去重复的 JSON 文本。
 
+如果客户端能按请求 ID 匹配乱序回复，可以在只读服务里启用 `--parallel-reads`。扫描大文件时，独立的小读取有机会先返回。下面只打印配置。
+
+```powershell
+.\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
+```
+
 <details>
 <summary><strong>限制目录、开放写入、预览后确认和出错恢复</strong></summary>
 
@@ -1031,7 +1099,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 2. 预览传 `dry_run:true`。只有允许展示值时才加 `show_changes:true`。核对位置、数量和副本路径。如果只要求预览，到此停止。
 3. 获准提交后保持原参数，移除 `dry_run` 与 `show_changes`，把 `plan` 作为 `if_plan` 传回。检查 `committed`、目标版本和实际内容。遇到冲突或中断先复查文件。
 
-CLI 的 `--root` 限制路径范围。默认只读是 MCP 的授权方式。完整的 [39 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)和[修改恢复](skills/query-local-files/references/writing.md)。
+CLI 的 `--root` 限制路径范围。MCP 默认只读。当前源码的 [43 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.8.0 便携包有 39 个。
 
 </details>
 
@@ -1318,11 +1386,7 @@ SpanPaw 使用常驻 MCP，包含本地请求和 JSON 回执。Python 库已加�
 | 常驻 Python 线程池 | 101/101 | 0.28 | 0.90 | 1.16 | 179.59 |
 | 常驻 Python + ripgrep | 101/101 | 0.35 | 0.52 | 0.56 | 59.65 |
 
-v0.8.0 的 `--parallel-reads` 仅适用于只读 MCP。它允许一次简单读取与一个较重的调用重叠。默认仍按顺序处理。客户端须支持按 ID 匹配回复。下面的命令只检查配置，启动服务时去掉 `--print-config`。[测量方法与原始记录](docs/benchmarks.md#overlap)
-
-```powershell
-.\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
-```
+v0.8.0 默认顺序处理。这里开启了只读 MCP 的 `--parallel-reads`，让一次小读取与另一个耗时较长的调用重叠。[测量方法与原始记录](docs/benchmarks.md#overlap)
 
 </details>
 
@@ -1466,7 +1530,7 @@ python -B tools/check_entrypoints.py $sp
 python -B tools/check_skill.py $sp
 ```
 
-`check_reference.py` 对照 CLI 和 MCP 实际接口检查中英文命令表和参数表。`check_entrypoints.py` 复验入门示例、原始数据和入口指纹。安装 `tiktoken` 和 `openpyxl` 后可加 `--tokens --office` 独立核对。`--rg` 可指定 ripgrep 程序路径复查命中行。`check_skill.py` 按顺序执行 Skill 里的 39 个调用。
+`check_reference.py` 对照 CLI 和 MCP 实际接口，检查双语命令表、参数表和首页功能覆盖。`check_entrypoints.py` 复验入门示例、原始数据和入口指纹。给它传入 v0.8.0 的程序并加 `--published` 可单独检查共用示例。安装 `tiktoken` 和 `openpyxl` 后可加 `--tokens --office` 独立核对。`--rg` 可指定 ripgrep 程序路径复查命中行。`check_skill.py` 逐个执行 Skill 示例，并核对首页标注的数量。
 
 查看[测试条件和原始记录](docs/benchmarks.md)或[中文指南](docs/guide.zh-CN.md)。欢迎提供去掉隐私的最小样例、期望结果和 `--version`。请按[安全说明](SECURITY.md)报告敏感问题。
 
