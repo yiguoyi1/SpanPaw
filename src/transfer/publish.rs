@@ -20,6 +20,11 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static STAGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 struct Location<'a> {
     name: &'a str,
     path: PathBuf,
@@ -69,6 +74,8 @@ impl<'a> Location<'a> {
         self.path.parent().ok_or_else(Fault::denied)
     }
     fn temp(&self, previous: Option<&Original>) -> Result<NamedTempFile> {
+        #[cfg(test)]
+        STAGES.set(STAGES.get() + 1);
         let temp = tempfile::Builder::new()
             .prefix(".spanpaw-")
             .tempfile_in(self.dir()?)?;
@@ -387,7 +394,7 @@ impl<'a> Destination<'a> {
     pub(super) fn result(&self, exact_size: Option<u64>) -> Result<Stage> {
         self.stage(exact_size, None)
     }
-    /// The caller has proved that each replacement occupies exactly its old range.
+    /// The caller compared equal-length content or disjoint equal-width ranges.
     /// This proof cannot replace a plan digest or authorize a separate output.
     pub(super) fn compared(&self, size: u64, changed: bool) -> Result<Stage> {
         if self.plan()
@@ -399,12 +406,15 @@ impl<'a> Destination<'a> {
         }
         self.stage(Some(size), Some(changed))
     }
-    fn stage(&self, exact_size: Option<u64>, compared: Option<bool>) -> Result<Stage> {
-        if exact_size
-            .zip(self.req.num("expect_bytes"))
-            .is_some_and(|(n, expected)| n != expected)
-        {
+    pub(super) fn check_size(&self, size: u64) -> Result<()> {
+        if self.req.num("expect_bytes").is_some_and(|n| n != size) {
             return Err(Fault::data("Result length differs from expect_bytes."));
+        }
+        Ok(())
+    }
+    fn stage(&self, exact_size: Option<u64>, compared: Option<bool>) -> Result<Stage> {
+        if let Some(n) = exact_size {
+            self.check_size(n)?;
         }
         // A size change proves the result is different. Only hash it for a
         // content plan. A same-size replacement may still be a no-op.
@@ -425,25 +435,44 @@ impl<'a> Destination<'a> {
         old.file.rewind()?;
         Ok((&mut old.file, old.stamp.len))
     }
-    pub(super) fn append_prefix(
+    pub(super) fn append_stage(
         &mut self,
-        out: &mut Stage,
+        input_size: Option<u64>,
         text: Option<crate::encoding::Encoding>,
-    ) -> Result<()> {
+    ) -> Result<Stage> {
+        let len = self.old.as_ref().ok_or_else(Fault::conflict)?.stamp.len;
+        // Only an unreviewed empty append can skip staging. A preview and
+        // its commit both need the exact source and result digests.
+        let empty = input_size == Some(0) && !self.plan();
+        let mut out = if empty {
+            self.compared(len, false)?
+        } else {
+            let size = input_size
+                .map(|n| {
+                    len.checked_add(n)
+                        .ok_or_else(|| Fault::limit("Result is too large."))
+                })
+                .transpose()?;
+            self.result(size)?
+        };
+        if empty && text.is_none() {
+            return Ok(out);
+        }
+        // Even an empty text append must validate the existing encoding.
         let old = self.old.as_mut().ok_or_else(Fault::conflict)?;
         old.file.rewind()?;
         let mut input = (&old.file).take(old.stamp.len);
         if let Some(enc) = text {
-            if super::copy_text(&mut input, out, enc)? != old.stamp.len {
+            if super::copy_text(&mut input, &mut out, enc)? != old.stamp.len {
                 return Err(Fault::conflict());
             }
         } else {
-            copy::exact(&mut input, out, old.stamp.len)?;
+            copy::exact(&mut input, &mut out, old.stamp.len)?;
         }
         // The validated prefix is byte-for-byte identical to the entire old
         // file. Snapshot its digest before writing the first appended byte.
         out.source_digest = out.digest.clone().map(|hash| hash.finalize().into());
-        Ok(())
+        Ok(out)
     }
     fn check(&self) -> Result<()> {
         self.dst.confirm(self.scope)?;
@@ -481,9 +510,7 @@ impl<'a> Destination<'a> {
         if out.exact_size.is_some_and(|n| n != size) {
             return Err(Fault::conflict());
         }
-        if req.num("expect_bytes").is_some_and(|n| n != size) {
-            return Err(Fault::data("Result length differs from expect_bytes."));
-        }
+        self.check_size(size)?;
         let plan = self.plan();
         let replacing = self.old.is_some() && req.s("output").is_none();
         let after = out.digest.map(|d| <[u8; 32]>::from(d.finalize()));

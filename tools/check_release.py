@@ -28,7 +28,11 @@ def check_license(manifest, license_bytes):
 
 def check_development_runs(root, reports, name, text, rows):
     """Cross-check published task costs, independently of language and release host."""
-    pipeline, pages, groups, edits, overlap, scaling, previews, routes = reports
+    pipeline, pages, groups, edits, overlap, scaling, routes, full, large = reports
+    # The image comparisons use a separate archived executable.
+    previews = json.loads((root / "examples/previews-v0.8.0-dev.1.json").read_bytes())
+    if previews["sha256"] not in (root / "docs/benchmarks.md").read_text("utf8"):
+        raise ValueError("Missing historical preview build")
     digest = pipeline["sha256"]
     if (not re.fullmatch("[0-9a-f]{64}", digest)
             or any(data["sha256"] != digest for data in reports)
@@ -44,9 +48,14 @@ def check_development_runs(root, reports, name, text, rows):
         phases = ("milliseconds", "through_read_ms") if through else ("milliseconds",)
         return tuple(f'{case[phase][key]["median"]:.2f}' for phase in phases)
 
-    if (not routes["verified"] or routes["rounds"] != 101 or routes["warmups"] != 4
+    if (not routes["verified"] or routes["rounds"] != 101 or routes["warmups"] != 5
             or [g["matches"] for g in routes["cases"]] != [2, 960, 7680, 7680, 960, 2]):
         raise ValueError("Incomplete route measurements")
+    if (pipeline["rounds"] != 11 or pages["rounds"] != 9 or groups["rounds"] != 21
+            or overlap["rounds"] != 101 or overlap["view"] != "packed_lines"
+            or full["rounds"] != 101 or full["view"] != "full"
+            or full["config_sha256"] != overlap["config_sha256"]):
+        raise ValueError("Incomplete paging, file group or overlap measurements")
     for i, case in enumerate(routes["cases"]):
         if (case["enabled_first"] != (i < 3)
                 or any(len(v["samples"]) != routes["rounds"] for v in case["ms"].values())
@@ -75,19 +84,37 @@ def check_development_runs(root, reports, name, text, rows):
         raise ValueError("Missing delivery measurements")
 
     expected_jobs = ["csv_group", "jsonl_group", "json_group", "dense_lines", "sparse_lines",
-                     "json_edit_1", "json_edit_64"]
+                     "log_terms", "nested_counts", "json_edit_1", "json_edit_64"]
     if ([c["job"] for c in scaling["cases"]] != expected_jobs
             or not scaling["verified"] or scaling["rounds"] != 11):
         raise ValueError("Incomplete scaling measurements")
     for case in scaling["cases"]:
         job = case["job"]
+        if job.endswith("_group") or job in ("nested_counts", "log_terms"):
+            io = case["windows_process_read_bytes"]
+            size = case["source_bytes"]
+            if (case["count_steps"] != case["groups"]
+                    or not size <= io["counts_mcp"] < size + 8192
+                    or not 0 <= io["direct_counts_mcp"] - size * case["count_steps"] < 8192):
+                raise ValueError(f"Unexpected scan volumes for {job}")
+        if job in ("nested_counts", "log_terms"):
+            if job == "nested_counts":
+                assert case["counts"] == {"failed": 16384, "web": 5462, "slow": 11144, "both": 2786}
+                others = ("duckdb_cli", "jq_cli")
+            else:
+                assert case["matches"] == 526336
+                others = ("rg_cli_per_term",)
+            require(job, *elapsed(case, "counts_cli"),
+                    tuple(elapsed(case, key)[0] for key in others),
+                    tuple(str(round(io[key] / 1024**2)) for key in ("direct_counts_mcp", "counts_mcp")))
+            continue
         if job.endswith("_group"):
             keys = ("spanpaw_cli", "spanpaw_mcp", "python_warm", "duckdb_cli", "jq_cli")
-            if (case["rows"], case["groups"], case["matches"]) != (32768, 8, 16384):
+            if (case["rows"], case["groups"], case["matches"]) != (65536, 8, 32768):
                 raise ValueError("Mismatched grouped input")
         elif job.endswith("_lines"):
             keys = ("spanpaw_cli", "rg_cli", "python_warm", "spanpaw_mcp", "pipeline_mcp")
-            if case["rows"] != 262144 or case["matches"] * case["stride"] != case["rows"]:
+            if case["rows"] != 524288 or case["matches"] * case["stride"] != case["rows"]:
                 raise ValueError("Mismatched log input")
         else:
             keys = ("spanpaw_cli", "spanpaw_mcp", "python_warm", "jq_cli")
@@ -116,7 +143,7 @@ def check_development_runs(root, reports, name, text, rows):
         require("multi-file " + case["op"],
                 *(f'{series[k]["ms"]["median"]:.2f}' if k in series else () for k in keys))
 
-    for key in ("spanpaw_parallel", "python_thread", "python_rg"):
+    for key in ("spanpaw_serial", "spanpaw_parallel", "python_thread", "python_rg"):
         entry = overlap["groups"][key]
         require("concurrent read " + key, (str(entry["config_first"]), str(overlap["rounds"])),
                 *(f'{entry["config_ms"][p]:.2f}' for p in ("median", "p95", "p99")),
@@ -133,6 +160,18 @@ def check_development_runs(root, reports, name, text, rows):
             values += (median(task, "jq"),)
         require(task, median(task, "sp_version"), median(task, "sp_version", "including_inspect"),
                 median(task, "sp_plan"), values)
+    transfers = edits["transfers"]["results"]
+    if (edits["log"]["size_mib"] != 32 or edits["transfers"]["size_mib"] != 32
+            or large["log"]["size_mib"] != 1024):
+        raise ValueError("Wrong write benchmark inputs")
+    for key in ("same/sp_cli", "same/cmp_cli", "last/sp_version", "last/py_compare_stage"):
+        value = transfers[key]["total"]
+        if value["n"] != 11 or f'{value["p50"]:.2f}' not in text:
+            raise ValueError(f"Missing transfer measurement for {key} in {name}")
+    for key in ("append/sp_version", "append/win32_sync"):
+        value = large["log"]["results"][key]["total"]
+        if value["n"] != 1 or f'{value["p50"]:,.2f}' not in text:
+            raise ValueError(f"Missing single observation for {key} in {name}")
     for v in (median("offsets", "sp_pipeline"), median("append", "win32_sync"),
               median("edit", "win32_sync"), str(pipeline["pipeline_schema_tokens"])):
         if v not in text:
@@ -145,8 +184,9 @@ def check_example_tables(root):
     cases = json.loads((examples / "edge-cases-v0.7.1.json").read_bytes())
     handoff = json.loads((examples / "handoff-v0.7.1.json").read_bytes())
     node = cases["verified"]["node_copy"]
-    reports = [json.loads((examples / f"{key}-v0.8.0-dev.1.json").read_bytes())
-               for key in ("pipelines", "json-pages", "file-groups", "edits", "overlap", "scaling", "previews", "routes")]
+    reports = [json.loads((examples / f"{key}-v0.9.5-dev.1.json").read_bytes())
+               for key in ("pipelines", "json-pages", "file-groups", "edits", "overlap", "scaling",
+                           "routes", "overlap-full", "edits-1g")]
     pipeline = reports[0]
     # Test our CRLF guarantees independently of external tool versions.
     crlf = json.loads((examples / "crlf-windows.json").read_bytes())
@@ -191,7 +231,7 @@ def check_example_tables(root):
             if expected not in rows:
                 raise ValueError(f"Stale pipeline measurement for {case['job']} in {name}")
             jobs.add(case["job"])
-        assert jobs == {"single", "checked", "two", "log", "nested"}
+        assert jobs == {"single", "checked", "two", "log", "nested", "log_two"}
         for digest in ("source_and_copy_sha256", "compact_sha256"):
             if node[digest][:12] not in text:
                 raise ValueError(f"Missing JSON byte comparison in {name}")
@@ -561,8 +601,9 @@ def check(portable, temp, rebuilt=None):
     check_docs(app)
     brief = subprocess.check_output([exe, "help", "--agent"], cwd=app, timeout=15)
     assert brief == (ROOT / "src/agent_help.txt").read_bytes()
-    assert brief.count(b"\nspanpaw ") == 16
+    assert brief.count(b"\nspanpaw ") == 18
     assert b"spanpaw pipeline --file examples/verified-export.json" in brief
+    assert b"spanpaw pipeline --file examples/overlapping-counts.json" in brief
     assert all(item in brief for item in (b"--if-plan", b"--cursor", b"partial",
                                           b"--packed", b"--replace", b"--verify"))
     measured = json.loads((app / "examples/pipelines-v0.8.0-dev.1.json").read_bytes())
@@ -580,6 +621,9 @@ def check(portable, temp, rebuilt=None):
     assert agent["bytes"] == len(brief) and 300 <= agent["tokens"] <= 500
     assert agent["sha256"] == hashlib.sha256(brief).hexdigest()
     assert sizes["agent"]["tokens"] < sizes["full"]["tokens"]
+    counts = cli("pipeline", "--file", "examples/overlapping-counts.json")
+    assert not counts["committed"] and counts["completed"] == 3
+    assert {k: v["count"] for k, v in counts["results"].items()} == {"failed": 6, "recent": 2, "web": 1}
     pipeline = cli("pipeline", "--file", "examples/verified-export.json")
     assert pipeline["state"] == "done" and pipeline["committed"] == ["export"]
     saved, checked = pipeline["results"]["export"], pipeline["results"]["verify"]
@@ -753,14 +797,21 @@ def check(portable, temp, rebuilt=None):
             expected.update(batch=1, enabled_batch=1)
         assert calls == expected
     scaling = json.loads(subprocess.check_output(
-        [sys.executable, "-B", "tools/compare_scaling.py", exe, "--rows", "257", "--json-rows", "128",
+        [sys.executable, "-B", "tools/compare_scaling.py", exe, "--counts", "--rows", "257", "--json-rows", "128",
          "--rounds", "1", "--warm", "0", "--temp-dir", temp], cwd=app, timeout=60))
     assert scaling["sha256"] == smoke["sha256"]
     assert scaling["verified"]
     assert [c["job"] for c in scaling["cases"]] == [
-        "csv_group", "jsonl_group", "json_group", "dense_lines", "sparse_lines", "json_edit_1", "json_edit_64"
+        "csv_group", "jsonl_group", "json_group", "dense_lines", "sparse_lines",
+        "log_terms", "nested_counts", "json_edit_1", "json_edit_64"
     ]
     for case in scaling["cases"]:
+        if "count_steps" in case:
+            assert case["count_steps"] == case["groups"]
+            assert set(case["milliseconds"]) >= {"counts_cli", "counts_mcp", "direct_counts_mcp"}
+            if case["job"] in ("nested_counts", "log_terms"):
+                assert case["count_steps"] == 4 and len(case["output_sha256"]) == len(case["source_sha256"]) == 64
+                continue
         assert set(case["milliseconds"]) >= {"spanpaw_cli", "spanpaw_mcp", "python_warm"}
         assert len(case["output_sha256"]) == len(case["source_sha256"]) == 64
         if case["job"].startswith("json_edit"):
@@ -774,21 +825,24 @@ def check(portable, temp, rebuilt=None):
         else:
             assert case["matches"] == 129 and case["groups"] == 8
     for script in ("compare_json_pages", "compare_file_groups", "compare_overlap"):
+        flags = {"compare_overlap": ["--packed-lines"], "compare_file_groups": ["--pipeline"]}
         checked = json.loads(subprocess.check_output(
-            [sys.executable, "-B", f"tools/{script}.py", exe, "--mib", "2",
+            [sys.executable, "-B", f"tools/{script}.py", exe, *flags.get(script, []), "--mib", "2",
              "--rounds", "1", "--warm", "0", "--temp-dir", temp], cwd=app, timeout=90))
         assert checked["sha256"] == smoke["sha256"]
         if script == "compare_overlap":
-            assert checked["matching_lines"] == 512
+            assert checked["matching_lines"] == 512 and checked["view"] == "packed_lines"
             assert set(checked["groups"]) == {"spanpaw_serial", "spanpaw_parallel", "python_thread"}
         elif script == "compare_json_pages":
             assert [case["limit"] for case in checked["cases"]] == [1, 20, 256]
         else:
             assert len(checked["cases"]) == 2
+            assert {"pipeline_cli", "pipeline_mcp"} <= checked["cases"][1]["groups"].keys()
     edits = json.loads(subprocess.check_output(
-        [sys.executable, "-B", "tools/compare_edits.py", exe, "--pipeline", "--mib", "1",
+        [sys.executable, "-B", "tools/compare_edits.py", exe, "--pipeline", "--transfers", "--mib", "1",
          "--runs", "1", "--temp-dir", temp], cwd=app, timeout=90))
     assert edits["sha256"] == smoke["sha256"] and "edit/sp_backup_plan" in edits["log"]["results"]
+    assert {"last/sp_version", "reject/sp_version", "slice/sp_version"} <= edits["transfers"]["results"].keys()
     # No third-party tools are needed to replay the three Python comparisons.
     tasks = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/compare_tasks.py", exe, "--rounds", "1", "--temp-dir", temp],

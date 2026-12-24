@@ -11,6 +11,8 @@
 
 Read, search and edit local files from a terminal or an AI assistant. The CLI works offline.
 
+> The downloads above are **v0.9.0**. This checkout is **v0.9.5-dev.1**. Try [three overlapping counts in one scan](#shared-counts) or check the [measurements](docs/benchmarks.md#v095).
+
 **Windows x64** Download the unsigned preview ZIP above, verify it and extract it. Open PowerShell in the folder with `spanpaw.exe`.<br>
 **macOS and Linux** Build from source with Rust. The examples below use PowerShell.
 
@@ -538,18 +540,32 @@ For a short text file, a single JSON value, recursive code search or a table joi
 
 You can script each task. SpanPaw puts **position, version, coverage and outcome** in a shared CLI and MCP response. Use the bundled files to check the differences above.
 
+<a id="shared-counts"></a>
+
+### One failed request, three ways to count it
+
+Request 20 returned HTTP 503. It belongs to three sets in the sample log — all failures, failures with a request number of at least 16, and failures from the web service. Ask for all three counts in one call. **A row can count toward several totals.**
+
+```powershell
+.\spanpaw.exe pipeline --file examples/overlapping-counts.json
+```
+
+In the [read-only plan](examples/overlapping-counts.json), the last two steps pin the first version with `if_version_ref`. Check for three `exact:true` results, matching file versions and `committed:[]`. Expect **6, 2 and 1**. The sets overlap, so adding the counts would double-count requests.
+
+Use `query --count-by` for groups on one field. For overlapping conditions, place compatible counts on the same file together. v0.9.5-dev.1 can scan once. Budget the full input for each step. [How sharing and limits work](docs/pipeline.md#shared-counts)
+
 ### We use SpanPaw on this repository
 
-To update these pages we located old figures with `search`, reviewed each change with `edit --dry-run`, applied it with `--if-plan` and checked the saved bytes. Try these commands in the v0.9.0 kit or source directory.
+To update these pages we located old figures with `search`, reviewed each change with `edit --dry-run`, applied it with `--if-plan` and checked the saved bytes. Run these from the source or development kit root. In the v0.9.0 kit use `agent-interface-v0.9.0.json` in the second command.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.0.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.5-dev.1.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 429 tokens in v0.9.0 and 404 in v0.8.0.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 472 tokens in v0.9.5-dev.1 and 429 in v0.9.0.
 
 ### Let the agent send the text once
 
@@ -565,7 +581,7 @@ The first command locates the first mention of the cell in both files and report
 - **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
 - **Keep search positions and project columns.** Read search results in `columns` order. `[4,74,140,…]` locates line 4 at source bytes `[74,140)`. The first query item `[1,[0,503,"api"]]` gives row 1 and its values in `value_fields` order. A missing field keeps the object keyed so it remains distinct from `null`. Keep `--packed --compact` on later pages.
 - **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint. Check `changes_omitted` beyond eight preview entries. An error’s `edit_index` counts from 1 in input order.
-- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.0.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
+- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.5-dev.1.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
 
 **Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
 
@@ -989,7 +1005,8 @@ Text views support UTF-8 and both byte orders of UTF-16 with a byte order mark. 
 | --- | --- |
 | One lookup, count or export | Call `read`, `query` or `write --where` directly. Require an explicit count or `--all-matches` to export multiple records |
 | Same settings for several files | Pass 1–64 paths to `inspect`, `read` or `search`. Use an MCP `resource` array. Check each state and resume unfinished paths individually |
-| Verify an export or reuse one selection | Use `pipeline` or `io_pipeline`. Steps run in order, passing source, version and ranges in memory |
+| Count overlapping conditions on one file | A [read-only plan](#shared-counts) can share one scan. Independent counts on different files may run concurrently |
+| Verify an export or reuse one selection | `pipeline` or `io_pipeline` passes sources, versions and ranges in memory, confirms results and commits writes in order |
 | A person or model needs to decide | Return the evidence or a preview. Make a separate call after approval |
 
 **Want to try a pipeline without creating a file?** Pass this plan on stdin. It requires exactly one matching line and allows one contiguous range.
@@ -1078,7 +1095,7 @@ For the same web failure, these are the MCP `tools/call` parameters. Because the
 
 Read `structuredContent` once. It should give the same request 20 as the CLI. Use `--structured-only` if the client reads that field directly and can skip the duplicate JSON text.
 
-If your client matches out-of-order replies by request ID, enable `--parallel-reads` on a read-only server. A small independent read can finish during a large scan. This command only prints the configuration.
+If your client matches out-of-order replies by request ID, enable `--parallel-reads` on a read-only server. A small independent read can finish during a large scan. The development build also accepts single-file `io_read` line ranges with `packed:true` and a reply cap of at most 64 KiB. This command only prints the configuration.
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
@@ -1099,7 +1116,7 @@ These commands assume an existing `out` subdirectory inside `workspace`. They on
 2. Preview with `dry_run:true`. Include `show_changes:true` only when values can be shared. Check the location, count and output path. Stop for preview-only requests.
 3. After approval keep the arguments, remove `dry_run` and `show_changes`, and pass `plan` as `if_plan`. Verify `committed`, the output version and the saved contents. Inspect files after a conflict or interruption.
 
-CLI `--root` scopes paths. MCP defaults to read-only. The [43 tested skill examples](tools/check_skill.py) in v0.9.0 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.8.0 kit has 39.
+CLI `--root` scopes paths. MCP defaults to read-only. The [44 tested skill examples](tools/check_skill.py) in v0.9.5-dev.1 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.0 kit has 43.
 
 </details>
 
@@ -1202,10 +1219,10 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.9.0 entry point | Measured | When to use it |
+| v0.9.5-dev.1 entry point | Measured | When to use it |
 | --- | ---: | --- |
-| `help --agent` | **429 tokens** | 16 CLI templates |
-| `SKILL.md` | **588 tokens** | Tool choice, completion, approval and recovery |
+| `help --agent` | **472 tokens** | 18 CLI templates |
+| `SKILL.md` | **635 tokens** | Tool choice, completion, approval and recovery |
 | `--tools read` | **630 tokens** | Read by position |
 | `--tools read,search` | **1164 tokens** | Find a match and read its source |
 | Default MCP | **2334 tokens** | Five read-only tools |
@@ -1213,7 +1230,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 | Also add `--allow-edit` | **4027 tokens** | All seven regular tools |
 | With edit grants select only `--tools edit` | **990 tokens** | Preview, commit and verify through `io_edit` |
 
-Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 386 tokens with search or 592 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.0 snapshot](examples/agent-interface-v0.9.0.json) · [v0.8.0 snapshot](examples/agent-interface-v0.8.0.json) · [Agent reference](llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 395 tokens with search or 591 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.5-dev.1 snapshot](examples/agent-interface-v0.9.5-dev.1.json) · [v0.9.0 snapshot](examples/agent-interface-v0.9.0.json) · [Agent reference](llms.txt)
 
 </details>
 
@@ -1234,31 +1251,32 @@ Each row is an alternative measured with `o200k_base`. The first two count the e
 <details>
 <summary><strong>Does it save time? Compare with Python, jq and rg and count the calls</strong></summary>
 
-The following tables use the recorded v0.8.0-dev.1 benchmark build.
+The following tables use the recorded v0.9.5-dev.1 benchmark build.
 
 | CLI task, median elapsed time (ms) | SpanPaw | Python | jq or ripgrep |
 | --- | ---: | ---: | ---: |
-| 8 MiB JSONL, filter 5xx, export twice and compare bytes | 67.8 | 196.8 | — |
-| 8 MiB JSONL, filter `/http/status`, export and recount | 33.4 | 118.5 | jq 277.4 |
-| 8 MiB log, filter `ERROR` and recount | 21.7 | 55.1 | rg 17.6 |
-| 64 MiB log, export two 4 MiB files and compare their bytes | 36.9 | 164.7 | rg + Python 57.3 |
-| 256 MiB JSONL, export 128 MiB and compare with the original spans | 175.7 | 550.1 (offsets) | — |
+| 8 MiB JSONL, filter 5xx, export twice and compare bytes | 74.1 | 264.4 | — |
+| 8 MiB JSONL, filter `/http/status`, export and recount | 39.7 | 196.8 | jq 469.6 |
+| 8 MiB log, filter `ERROR` and recount | 30.8 | 85.7 | rg 31.8 |
+| 8 MiB log, export two 512 KiB files and compare bytes | 33.7 | 107.8 | rg + Python 38.8 |
+| 8 MiB JSONL, export 4 MiB and verify against the original spans | 35.5 | 93.7 (offsets) | — |
 
-Windows x64, fresh CLI processes. The first four tasks ran 21 times each and the 256 MiB task ran six times. Every output was independently verified. **Where do reads go?** One scan of the 64 MiB log feeds both outputs. The resident MCP process read about **72.0 MiB** in total, including the 8 MiB read back for comparison. A check against the original independently reopens the source. Process I/O includes cached reads and pipes.
+Windows x64 with a fresh process for each CLI invocation. Eleven rounds for the first four tasks and five for the last, with independent checks each time. **Where does the I/O go?** One scan of the 8 MiB log supplies two copies. Resident MCP read about **9.0 MiB**, including 1 MiB to compare the copies. Verification against the original reopens it. Process counters include cached I/O and pipes.
 
-For two exports and comparison, the pipeline cut three calls to one and **saved 150 tokens**. A single export cost 34 extra tokens as a plan. [Adjust task count and schema cost in the interactive demo](showcase.html#cost-section-en) · [Three agent trials](docs/agent-trials.md#english)
+For two exports and comparison, the pipeline cut three calls to one and **saved 148 tokens**. A single export cost 34 extra tokens as a plan. [Explore task count and schema cost in the historical demo](showcase.html#cost-section-en) · [Three agent trials](docs/agent-trials.md#english)
 
 | 8 MiB input, separate calls → pipeline | MCP calls | Request + reply tokens | Median tool time (ms) |
 | --- | ---: | ---: | ---: |
-| Filter and export once | 1 → 1 | 123 → 157 | 5.5 → 6.1 |
-| Export, then recount | 2 → 1 | 189 → 136 | 18.8 → 19.0 |
-| Export two copies and compare | 3 → 1 | 325 → 175 | 32.0 → 20.7 |
-| Filter and recount log lines | 2 → 1 | 186 → 136 | 7.4 → 7.9 |
-| Filter a nested field, then recount | 2 → 1 | 198 → 144 | 12.9 → 12.8 |
+| Filter and export once | 1 → 1 | 121 → 155 | 9.4 → 10.1 |
+| Export, then recount | 2 → 1 | 187 → 138 | 56.6 → 56.4 |
+| Export two copies and compare | 3 → 1 | 323 → 175 | 94.0 → 59.0 |
+| Filter and recount log lines | 2 → 1 | 188 → 135 | 16.8 → 18.6 |
+| Filter a nested field, then recount | 2 → 1 | 198 → 144 | 29.8 → 30.0 |
+| Export two log copies and compare | 3 → 1 | 314 → 166 | 23.5 → 20.3 |
 
-Resident MCP, 21 rounds per task, excluding inference. **Fewer calls do not guarantee less tool time.** For two JSONL exports, separate calls copy the first output. The plan reuses the original selection. For two copies from the 64 MiB log, the median changed from 25.8 ms to 23.9 ms.
+Resident MCP, 11 rounds per task, excluding inference. **Fewer calls do not guarantee lower tool time.** For two JSONL exports the direct path copies the first output. The plan reuses the original selection. Use `write --where` for a single export.
 
-With `--write-root out --tools query,search,write,diff,pipeline --structured-only`, the `io_pipeline` tool definition costs 592 tokens. Two exports with comparison saved 150 tokens per task. If the definition is sent once, 4 such tasks cover that cost. References expire after each call. **A failure stops the plan and leaves earlier writes in place.** Inspect `committed` before retrying. [Methods and raw results](docs/benchmarks.md#pipeline) · [Grants and budgets](docs/pipeline.md)
+With `--write-root out --tools query,search,write,diff,pipeline --structured-only`, the `io_pipeline` tool definition costs 591 tokens. Two exports with comparison saved 148 tokens per task. If the definition is sent once, 4 such tasks cover that cost. References expire after each call. **A failure stops the plan and leaves earlier writes in place.** Inspect `committed` before retrying. [Methods and raw results](docs/benchmarks.md#v095) · [Grants and budgets](docs/pipeline.md)
 
 </details>
 
@@ -1266,37 +1284,46 @@ With `--write-root out --tools query,search,write,diff,pipeline --structured-onl
 
 **Same tasks against standard tools.** Windows x64 medians in milliseconds. Resident MCP includes local transport and parsing. Each row identifies the tested version. Development timings refer to the archived benchmark build. Current help and skill costs are measured separately.
 
+**How much reading does one scan save?** Both tasks check each exact count independently. A row can belong to several groups. CLI timings include startup. The last column shows approximate process reads for resident SpanPaw MCP, including pipes and cached I/O. It cannot measure physical disk traffic.
+
+| v0.9.5-dev.1 · 11-round medians | SpanPaw CLI | Other CLIs | MCP separate → one plan |
+| --- | ---: | ---: | ---: |
+| 8 MiB JSONL, count failures, web failures, slow requests and slow failures | 28.17 ms | DuckDB 100.63 ms · jq 836.30 ms | 32 → 8 MiB |
+| 16 MiB log, count lines for `ERROR`, `ERR`, `INFO` and `WARN` separately | 30.85 ms | ripgrep once per term, 105.57 ms total | 64 → 16 MiB |
+
+DuckDB uses one SQL statement and jq one `reduce`. The ripgrep comparison uses four processes for four independent line counts. To find lines containing any of the terms, one multi-pattern search suffices. Prefer `query --count-by` for groups on one field. [Reproduce](docs/benchmarks.md#v095) · [Raw data](examples/scaling-v0.9.5-dev.1.json)
+
 | Task | SpanPaw | Alternative | Tested |
 | --- | ---: | ---: | --- |
 | 13 hits across five formats | MCP **2.20** | Warm Python 10.04 | v0.7.1 |
 | Last record in a 25,000-row workbook | CLI **30.78** | openpyxl 345.31 | v0.7.1 |
 | Page 90 of a 160-page PDF | CLI **13.38** | pdftotext 13.98 | v0.7.1 |
 | Dimensions of one JPEG | MCP 0.55 | WIC **0.10** | v0.7.1 |
-| Edit one Excel cell, including version lookup | MCP **90.77** | openpyxl 403.40 | v0.8 dev |
-| Append 100 bytes to a 1 GiB log, including version lookup | MCP 1037.13 | Native append and flush **3.47** | v0.8 dev |
+| Edit one Excel cell, including version lookup | MCP **128.68** | openpyxl 783.12 | v0.9.5-dev.1 |
+| Append 100 bytes to a 32 MiB log, including version lookup | MCP 53.53 | Native append and flush **3.96** | v0.9.5-dev.1 |
 
 **When to use something else.** Try `rg` for a symbol, `jq` for one JSON value, DuckDB for joins and the system image API for dimensions. Prefer native append for a live log. SpanPaw stages the entire result for pre-commit checks and replacement. This extra I/O matters at large sizes.
 
 <details>
 <summary><strong>How do we check our own numbers using SpanPaw?</strong></summary>
 
-From the v0.9.0 checkout or portable kit, query the two bundled development benchmark reports directly.
+From the v0.9.5-dev.1 checkout or portable kit, query the two bundled development benchmark reports directly.
 
 ```powershell
-$r = 'examples/edits-v0.8.0-dev.1.json'
+$r = 'examples/edits-v0.9.5-dev.1.json'
 .\spanpaw.exe read $r --path /documents/results/xlsx~1sp_version/including_inspect/p50 --compact
 .\spanpaw.exe read $r --path /documents/results/xlsx~1py_stage/total/p50 --compact
 ```
 
-These return `90.7721` and `403.4041`. JSON Pointer encodes a slash inside a key as `~1`. You can also find the 64-change case in the scaling array with its source offsets.
+These return `128.678` and `783.1162`. JSON Pointer encodes a slash inside a key as `~1`. You can also find the 64-change case in the scaling array with its source offsets.
 
 ```powershell
-.\spanpaw.exe query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers `
+.\spanpaw.exe query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-Record 7 covers 64 edits across 125,000 rows with a CLI median of 40.303 ms.
+Record 9 covers 64 edits across 125,000 rows with a CLI median of 68.0225 ms.
 
 </details>
 
@@ -1329,131 +1356,134 @@ CLI and `pdftotext` launch a fresh process each time. MCP includes local transpo
 </details>
 
 <details>
-<summary><strong>v0.8 dev · Eight edit tasks, staging, previews and backups</strong></summary>
+<summary><strong>v0.9.5-dev.1 · Eight edit tasks, staging, previews and backups</strong></summary>
 
 Change 14 bytes at each of 1,000 positions in a 4,096,000-byte file. Submit one `--edits -` array. All positions refer to the same original and the file is replaced once. Equal-width replacements that already match can skip staging and return `changed:false` and `committed:false`.
 
 | Same task (ms) | Known version | Inspect then commit | Preview then commit by plan | Staged reference |
 | --- | ---: | ---: | ---: | ---: |
-| Overwrite 10 B in the middle of a 1 GiB log | 1298.97 | 1303.56 | 3108.88 | Python 1202.93 |
-| Append one 100 B line to a 1 GiB log | 1032.39 | 1037.13 | 2501.21 | Python 1206.46 |
-| Overwrite 1,000 distinct positions in one batch | 10.19 | 13.84 | 25.51 | Python 16.65 |
-| Replace 1,000 occurrences of one literal | 8.81 | 12.25 | 24.18 | Python 16.72 |
-| Update the final status in 125,000 JSON rows | 58.95 | 63.04 | 124.37 | Python 189.43 · jq 812.48 |
-| Edit Excel row 9,001 and retain another sheet’s formula | 84.17 | 90.77 | 157.30 | openpyxl 403.40 |
-| Change one marker in Word paragraph 1,801 | 11.49 | 16.94 | 23.13 | python-docx 51.60 |
-| Change one ZIP member and preserve 16 others | 14.52 | 18.95 | 27.80 | zipfile 114.40 |
+| Overwrite 10 B in the middle of a 32 MiB log | 45.32 | 50.08 | 126.93 | Python 53.63 |
+| Append one 100 B line to a 32 MiB log | 48.86 | 53.53 | 117.41 | Python 59.74 |
+| Overwrite 1,000 distinct positions in one batch | 17.15 | 22.87 | 41.72 | Python 33.77 |
+| Replace 1,000 occurrences of one literal | 13.39 | 20.10 | 35.24 | Python 28.57 |
+| Update the final status in 125,000 JSON rows | 86.41 | 94.80 | 180.67 | Python 296.41 · jq 1424.49 |
+| Edit Excel row 9,001 and retain another sheet’s formula | 122.64 | 128.68 | 253.99 | openpyxl 783.12 |
+| Change one marker in Word paragraph 1,801 | 18.07 | 27.00 | 36.97 | python-docx 67.37 |
+| Change one ZIP member and preserve 16 others | 25.74 | 31.34 | 43.09 | zipfile 165.64 |
 
-Resident SpanPaw MCP includes the request and JSON receipt. Python libraries are loaded. jq includes startup. Staged references flush a temporary file and replace the original. Medians of three runs per 1 GiB case and seven per other case. An independent hash or reader checks each result. The JSON test also checks unrelated whitespace and the spelling `1.2300`.
+Resident SpanPaw MCP includes the request and JSON receipt. Python libraries are loaded. jq includes startup. Staged references flush a temporary file and replace the original. Medians of eleven runs per 32 MiB log case and seven per other case. An independent hash or reader checks each result. The JSON test also checks unrelated whitespace and the spelling `1.2300`.
 
-**When review and recovery matter**, previewing those 1,000 edits, committing by plan, creating a backup and checking for differences took 37.68 ms across two calls, excluding human review. The preview leaves files intact. Try the [JSON extraction plan](examples/verified-json.json) followed by the [two-change preview](examples/preview-edits.json).
+**When review and recovery matter**, previewing those 1,000 edits, committing by plan, creating a backup and checking for differences took 60.18 ms across two calls, excluding human review. The preview leaves files intact. Try the [JSON extraction plan](examples/verified-json.json) followed by the [two-change preview](examples/preview-edits.json).
 
-**Prefer native append for continuous logs.** Direct Win32 writes with flush took 3.47 ms for append and 3.67 ms for the 10-byte overwrite. SpanPaw stages a full result for changes. Even a one-line append to a 1 GiB file writes about 1 GiB, plus another 1 GiB with a backup. An interruption can leave a partial direct write. [Process I/O and detailed comparisons](docs/benchmarks.md#edits)
+**Check whether a replacement is necessary.** For two identical 32 MiB files, `write --mode replace` with a known target version compares every byte and skips writing. The CLI took 38.15 ms and GNU `cmp -s` took 107.24 ms. When only the tail changed, resident MCP with a known version took 54.95 ms. Resident Python compared blocks then staged the file in 96.73 ms. Both flushed and replaced the file. A difference in the middle can still make SpanPaw reread the prefix. [Transfer measurements](examples/edits-v0.9.5-dev.1.json)
+
+**Use native append for continuous logs.** For 32 MiB, direct Win32 writes with flush took 3.96 ms for append and 3.69 ms for a 10-byte overwrite. An interruption can leave a partial direct write. SpanPaw stages a complete result. In a separate [single trial on 1 GiB](examples/edits-1g-v0.9.5-dev.1.json), appending 100 bytes still wrote about 1 GiB and took 2,223.11 ms with a known version. Native append with flush took 4.65 ms. This is one observation. [Full comparisons](docs/benchmarks.md#v095)
 
 </details>
 
 <details>
-<summary><strong>v0.8 dev · JSON paging memory, multiple files and overlapping requests</strong></summary>
+<summary><strong>v0.9.5-dev.1 · JSON paging memory, multiple files and overlapping requests</strong></summary>
 
 ### How much memory does paging need?
 
-Get `id` and `status` from the same 30 MiB JSON file. Python retains the parsed object. SpanPaw validates the full document on the first page, then checks a cursor issued by the same MCP server and the file identity before resuming. It keeps no complete parsed object between calls.
+Get `id` and `status` from the same 24 MiB JSON file. Python retains the parsed object. SpanPaw validates the full document on the first page, then checks a cursor issued by the same MCP server and the file identity before resuming. It keeps no complete parsed object between calls.
 
 | Selection | MCP total (ms) | Python total (ms) | MCP peak (MiB) | Python peak (MiB) |
 | --- | ---: | ---: | ---: | ---: |
-| 100 pages × 1 | 45.04 | 75.75 | 37.9 | 101.9 |
-| 100 pages × 20 | 49.07 | 81.13 | 37.9 | 101.9 |
-| 120 pages × 256 | 103.20 | 123.95 | 37.9 | 101.9 |
+| 100 pages × 1 | 79.95 | 102.65 | 31.9 | 84.0 |
+| 100 pages × 20 | 89.11 | 109.63 | 31.8 | 84.0 |
+| 96 pages × 256 | 158.41 | 189.85 | 31.9 | 83.9 |
 
-On the first 2,000 rows, page one took 22.42 ms with SpanPaw and 73.44 ms with Python. **Python served later pages faster** at 0.06 ms versus 0.23 ms. With `offsets:true`, the full pass took 111.44 ms and all 30,720 original byte ranges were checked. Medians over 15 sequences, with peak process working set.
+On the first 2,000 rows, page one took 29.04 ms with SpanPaw and 93.08 ms with Python. **Python served later pages faster** at 0.14 ms versus 0.55 ms. With `offsets:true`, the full pass took 174.57 ms and all 24,576 original byte ranges were checked. Medians over 9 sequences, with peak process working set.
 
 ### What if the request spans many files?
 
 | Same task (ms) | SpanPaw CLI | Python CLI | ripgrep CLI | SpanPaw MCP | Resident Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Read 64 × 1 KiB in full | 13.57 | 35.25 | — | 4.70 | 3.76 |
-| Count error lines in 16 × 4 MiB logs | 12.74 | 118.43 | 12.82 | 4.15 | 89.91 |
+| Read 64 × 1 KiB in full | 24.96 | 59.09 | — | 9.74 | 8.71 |
+| Count error lines in 16 × 4 MiB logs | 20.44 | 197.19 | 18.24 | 6.52 | 148.00 |
 
-Medians over 101 rounds. CLI includes startup. Resident calls include local request and response handling. Each line with `ERROR` counts once, even with multiple hits. Files with zero hits are required. **ripgrep is a good pick for a single search.** A running MCP server can return the state, version and count for each file in one batch. [Methods, p95 and p99](docs/benchmarks.md#pages)
+Medians over 21 rounds. CLI includes startup. Resident calls include local request and response handling. Each line with `ERROR` counts once, even with multiple hits. Files with zero hits are required. **ripgrep is a good pick for a single search.** A running MCP server can return the state, version and count for each file in one batch. [Methods, p95 and p99](docs/benchmarks.md#v095)
 
 ### Can a config read finish while a log is scanning?
 
-Send an exact count over 128 MiB of logs followed immediately by a 1 KiB config read. A client matching replies by request ID can use the config as soon as it arrives. Each round checks the UTF-8 and CRLF bytes and the count of 32,768 matching lines.
+Start an exact count over a 32 MiB log and immediately request a 1 KiB config. SpanPaw uses `io_read` with `lines` and `packed:true`. Match replies by request ID. Check the decoded config and 8,192 matching lines every round.
 
 | Two requests (ms) | Config first | Config median | Config p95 | Config p99 | Both done, median |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| SpanPaw MCP `--parallel-reads` | 101/101 | 0.42 | 0.62 | 0.76 | 24.06 |
-| Resident Python thread pool | 101/101 | 0.28 | 0.90 | 1.16 | 179.59 |
-| Resident Python + ripgrep | 101/101 | 0.35 | 0.52 | 0.56 | 59.65 |
+| SpanPaw MCP default serial | 0/101 | 13.42 | 16.91 | 18.19 | 13.42 |
+| SpanPaw MCP `--parallel-reads` | 101/101 | 0.72 | 0.92 | 1.13 | 12.99 |
+| Resident Python thread pool | 101/101 | 0.48 | 1.08 | 1.38 | 71.65 |
+| Resident Python + ripgrep | 101/101 | 0.55 | 0.67 | 0.81 | 34.07 |
 
-v0.8.0 handles requests sequentially by default. This test enabled `--parallel-reads` on a read-only MCP server so a small read could overlap a heavier call. [Method and raw samples](docs/benchmarks.md#overlap)
+Each method ran 101 rounds. On read-only MCP, `--parallel-reads` lets a small read overlap a longer call. Python delivered the config sooner at the median. SpanPaw finished both tasks sooner here. [Method and raw samples](docs/benchmarks.md#v095)
 
 </details>
 
 <details>
-<summary><strong>v0.8 dev · Search routes, pipelines and independent readback</strong></summary>
+<summary><strong>Pipeline overhead and independent readback</strong></summary>
 
 ### Does enabling pipelines slow down ordinary search?
 
-Two read-only MCP servers receive identical searches. One exposes `search`, the other `search,pipeline`. A starts the latter first. B reverses the start and test order. Medians in milliseconds after four warmups and 101 interleaved rounds. Direct sends one request per file. A plan and a batch each make one call.
+v0.9.5-dev.1 · Two read-only MCP servers receive identical searches. One exposes `search`, the other `search,pipeline`. A starts the latter first. B reverses the start and test order. Medians in milliseconds after five warmups and 101 interleaved rounds. Direct sends one request per file. A plan and a batch each make one call.
 
 | Count matching lines | Direct, off | Direct, on | Plan | Batch, off / on | ripgrep CLI |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 KiB · A | 0.290 | 0.277 | 0.340 | — | 6.727 |
-| 4 MiB · A | 0.961 | 0.934 | 0.994 | — | 8.998 |
-| 16 × 4 MiB · A | 16.301 | 16.098 | 15.662 | 4.019 / 4.097 | 12.683 |
-| 16 × 4 MiB · B | 15.749 | 15.436 | 15.306 | 3.969 / 3.988 | 12.775 |
-| 4 MiB · B | 0.951 | 0.813 | 0.898 | — | 8.390 |
-| 1 KiB · B | 0.298 | 0.226 | 0.319 | — | 6.753 |
+| 1 KiB · A | 0.597 | 0.569 | 0.782 | — | 10.598 |
+| 4 MiB · A | 1.813 | 1.700 | 1.943 | — | 13.461 |
+| 16 × 4 MiB · A | 30.980 | 30.120 | 7.919 | 5.910 / 5.983 | 17.790 |
+| 16 × 4 MiB · B | 30.899 | 30.891 | 7.987 | 5.987 / 5.871 | 17.231 |
+| 4 MiB · B | 1.721 | 1.602 | 1.823 | — | 13.426 |
+| 1 KiB · B | 0.565 | 0.511 | 0.718 | — | 10.258 |
 
-Enabling the tool showed no consistent increase in direct search time on this host. **Batch independent files.** A plan runs in sequence. A batch can search several files concurrently. In A, 16 separate requests and structured replies used 1114 tokens, the plan 960, and the batch 780. For the read-only `--tools search,pipeline --structured-only` profile, the `io_pipeline` definition cost 386 tokens. ripgrep includes startup. All methods verified line counts per file. SpanPaw also checked file versions.
+**Use a direct call for one small search and a batch for the same search across files.** Enabling the pipeline tool did not raise the direct medians here. A plan can overlap independent counts and supports step references and assertions. In A, requests plus structured replies totaled 1100 tokens for 16 direct calls, 946 for the plan and 766 for the batch. The `io_pipeline` definition under `--tools search,pipeline --structured-only` adds 395 tokens. All routes checked per-file counts. SpanPaw also checked versions. ripgrep includes startup.
 
 ```console
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
 
-[Raw samples](examples/routes-v0.8.0-dev.1.json) · [Method](docs/benchmarks.md#routes)
+[Raw samples](examples/routes-v0.9.5-dev.1.json) · [Method](docs/benchmarks.md#v095)
 
-### How soon can the next step use the file?
+### v0.9.5-dev.1 · How soon can the next step use the file?
 
-Each pair shows **time to reply / time through the first independent read**, in milliseconds. Both clocks start together. The harness reopens and reads every output, including both files for a two-copy task, then checks the bytes outside the timer. These 21-run medians include normal Windows cache and file-open costs. They do not measure crash durability.
+Each pair shows **time to reply / time through the first independent read**, in milliseconds. Both clocks start together. The harness reopens and reads every output, including both files for a two-copy task, then checks the bytes outside the timer. These 11-run medians include normal Windows cache and file-open costs. They do not measure crash durability.
 
 | 8 MiB JSONL | Separate CLI | CLI plan | Separate MCP | MCP plan | Warm Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Export | 14.71 / 56.56 | 15.43 / 59.70 | 5.54 / 18.67 | 6.14 / 18.77 | 62.78 / 110.55 |
-| Export and recount | 61.97 / 62.14 | 61.36 / 61.51 | 18.81 / 18.97 | 19.03 / 19.15 | 115.71 / 115.87 |
-| Export twice and compare | 107.89 / 108.16 | 67.80 / 68.05 | 32.00 / 32.23 | 20.75 / 20.98 | 156.29 / 156.52 |
+| Export | 24.07 / 63.24 | 24.95 / 62.79 | 9.40 / 55.55 | 10.06 / 55.87 | 111.87 / 155.99 |
+| Export and recount | 55.10 / 55.41 | 65.44 / 65.69 | 56.60 / 56.88 | 56.37 / 56.59 | 162.22 / 162.59 |
+| Export twice and compare | 103.66 / 104.18 | 74.10 / 74.63 | 93.95 / 94.37 | 59.04 / 59.47 | 201.78 / 202.65 |
 
 </details>
 
 <details>
-<summary><strong>v0.8 dev · Wide tables, dense matches and batched changes</strong></summary>
+<summary><strong>v0.9.5-dev.1 · Wide tables, dense matches and batched changes</strong></summary>
 
 Medians in milliseconds over 11 rounds. CLI times include process startup. MCP and Python use warm processes. Each implementation must pass the same result checks.
 
-**Count failed requests per service.** Of 32,768 records, 16,384 meet `status >= 500` across eight services. The CSV needs only its first and last columns. Skipped columns can contain quoted newlines.
+**Count failed requests per service.** Of 65,536 records, 32,768 meet `status >= 500` across eight services. The CSV needs only its first and last columns. Skipped columns can contain quoted newlines.
 
 | Group by service | SpanPaw CLI | SpanPaw MCP | Warm Python | DuckDB CLI | jq CLI |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 128-column CSV | 14.70 | 6.06 | 192.21 | 107.94 | — |
-| JSONL | 12.14 | 3.58 | 49.62 | 54.27 | 187.94 |
-| JSON array | 18.83 | 10.30 | 19.30 | 54.66 | 183.28 |
+| 128-column CSV | 37.36 | 22.29 | 680.00 | 202.33 | — |
+| JSONL | 24.40 | 9.58 | 144.82 | 94.49 | 610.22 |
+| JSON array | 50.29 | 34.47 | 68.86 | 99.42 | 628.54 |
 
-**What if the same error appears twice on a line?** Each matching line contains two instances of `ERROR`. The test counts lines once across 262,144 lines. The last two columns isolate the cost of wrapping one operation in a plan.
+**What if the same error appears twice on a line?** Each matching line contains two instances of `ERROR`. The test counts lines once across 524,288 lines. The last two columns isolate the cost of wrapping one operation in a plan.
 
-| 8 MiB log | SpanPaw CLI | rg CLI | Warm Python | Direct MCP | MCP plan |
+| 16 MiB log | SpanPaw CLI | rg CLI | Warm Python | Direct MCP | MCP plan |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 in 2 lines | 11.63 | 12.91 | 59.11 | 3.12 | 3.53 |
-| 1 in 256 lines | 10.85 | 11.00 | 54.99 | 1.89 | 2.23 |
+| 1 in 2 lines | 24.13 | 29.17 | 171.98 | 9.79 | 10.68 |
+| 1 in 256 lines | 20.85 | 21.13 | 164.98 | 6.53 | 6.93 |
 
 **Edit a large JSON file.** Apply one or 64 changes to the same 125,000-record compact input. Write a new copy and leave the source intact. Cells show time to reply / time through the independent read. All four methods must produce identical bytes. Publication and recovery guarantees differ.
 
 | New JSON copy | SpanPaw CLI | SpanPaw MCP | Warm Python | jq CLI |
 | --- | ---: | ---: | ---: | ---: |
-| 1 change | 40.39 / 50.63 | 30.23 / 37.95 | 143.84 / 158.18 | 711.43 / 724.94 |
-| 64 changes | 40.30 / 56.27 | 32.02 / 39.28 | 139.48 / 155.56 | 712.73 / 726.61 |
+| 1 change | 69.80 / 83.26 | 54.82 / 72.73 | 222.41 / 241.52 | 1303.86 / 1317.89 |
+| 64 changes | 68.02 / 78.02 | 44.61 / 57.03 | 212.32 / 227.46 | 1270.15 / 1282.84 |
 
-[Raw measurements](examples/scaling-v0.8.0-dev.1.json) · [Reproduce the tests](docs/benchmarks.md#scaling)
+[Raw measurements](examples/scaling-v0.9.5-dev.1.json) · [Reproduce the tests](docs/benchmarks.md#v095)
 
 </details>
 

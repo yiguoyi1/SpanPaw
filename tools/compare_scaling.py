@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from compare_pipelines import Server, encode, summary
+from compare_pipelines import Server, encode, process_counters, summary
 
 
 def sha(data):
@@ -71,6 +71,43 @@ def timed(opts, job, source, variants, expected, output=None):
 def run(root, argv, data=None, dest=None):
     return subprocess.run(argv, cwd=root, input=data, stdout=dest or subprocess.PIPE,
                           check=True, timeout=120).stdout
+
+
+def count_plan(opts, server, root, path, op, predicates, expected, variants):
+    """Equal fixture answers for one pipeline and N direct calls. Windows I/O
+    includes the request pipe and cached file reads. Measure it outside timing.
+    """
+    calls = {k: {"resource": path.name, "count": True, **args} for k, args in predicates.items()}
+    steps = [dict(id=k, op=op, **args) for k, args in calls.items()]
+    plan = {"steps": steps, "return": list(calls)}
+    packet = encode(plan)
+
+    def extract(results):
+        assert results.keys() == calls.keys()
+        assert all(v["exact"] and v["version"] for v in results.values())
+        assert len({v["version"] for v in results.values()}) == 1
+        return {k: v["count"] for k, v in results.items()}
+
+    def decode(body):
+        assert body["state"] == "done" and not body["committed"]
+        assert body["completed"] == len(calls)
+        return extract(body["results"])
+
+    def direct():
+        return extract({k: server.call(op, args)[1] for k, args in calls.items()})
+
+    cmd = [opts.exe, "pipeline", "--stdin"]
+    variants["counts_cli"] = lambda: decode(json.loads(run(root, cmd, packet)))
+    variants["counts_mcp"] = lambda: decode(server.call("pipeline", plan)[1])
+    variants["direct_counts_mcp"] = direct
+    io = {}
+    for key in ("counts_mcp", "direct_counts_mcp"):
+        before = process_counters(server.child)
+        assert variants[key]() == expected
+        after = process_counters(server.child)
+        if before is not None:
+            io[key] = after["read_transfer_bytes"] - before["read_transfer_bytes"]
+    return {"count_steps": len(steps), "windows_process_read_bytes": io}
 
 
 def grouped(opts, server, root, fmt):
@@ -142,8 +179,80 @@ def grouped(opts, server, root, fmt):
         expr = f"reduce {items} as $r " + "({}; if $r.status >= 500 then .[$r.service] += 1 else . end)"
         flags = "-bc" if array else "-bnc"
         variants["jq_cli"] = lambda: json.loads(run(root, [opts.jq, flags, expr, path.name]))
+    details = {}
+    if opts.counts:
+        # Known labels in this synthetic fixture only. In general a grouped
+        # query can also discover unexpected values and report missing fields.
+        predicates = {f"s{i}": {"where": ["status>=500", f"service=s{i}"]} for i in range(8)}
+        details = count_plan(opts, server, root, path, "query", predicates, expected, variants)
     job = fmt + "_group"
-    return dict(timed(opts, job, path, variants, expected), rows=opts.rows)
+    return dict(timed(opts, job, path, variants, expected), rows=opts.rows, **details)
+
+
+def nested_counts(opts, server, root):
+    """Overlapping filters across two levels, including a missing latency."""
+    src = root / "traffic.jsonl"
+    expected = dict(failed=0, web=0, slow=0, both=0)
+    with src.open("xb") as dst:
+        for i in range(opts.rows):
+            web, failed = i % 3 == 0, i % 4 == 0
+            latency = i % 1000 if i % 7 else None
+            slow = latency is not None and latency >= 800
+            expected["failed"] += failed
+            expected["web"] += failed and web
+            expected["slow"] += slow
+            expected["both"] += slow and failed
+            http = {"status": 503 if failed else 200}
+            if latency is not None:
+                http["ms"] = latency
+            row = encode({"request": i, "service": "web" if web else "api", "http": http})
+            assert len(row) < 120
+            dst.write((row[:-1] + b',"note":"').ljust(125, b"x") + b'"}\n')
+
+    def python():
+        values = dict.fromkeys(expected, 0)
+        with src.open("rb") as f:
+            for row in map(json.loads, f):
+                failed = row["http"]["status"] >= 500
+                slow = row["http"].get("ms", 0) >= 800
+                values["failed"] += failed
+                values["web"] += failed and row["service"] == "web"
+                values["slow"] += slow
+                values["both"] += slow and failed
+        return values
+
+    variants = {"python_warm": python}
+    if opts.jq:
+        expression = (
+            "reduce inputs as $r ({failed:0,web:0,slow:0,both:0}; "
+            "($r.http.status >= 500) as $f | ($r.http.ms >= 800) as $s | "
+            "if $f then .failed += 1 else . end | "
+            'if ($f and $r.service == "web") then .web += 1 else . end | '
+            "if $s then .slow += 1 else . end | if ($s and $f) then .both += 1 else . end)"
+        )
+        variants["jq_cli"] = lambda: json.loads(run(root, [opts.jq, "-bnc", expression, src.name]))
+    if opts.duckdb:
+        sql = (
+            "SELECT count(*) FILTER (WHERE http.status>=500), "
+            "count(*) FILTER (WHERE http.status>=500 AND service='web'), "
+            "count(*) FILTER (WHERE http.ms>=800), "
+            "count(*) FILTER (WHERE http.ms>=800 AND http.status>=500) "
+            "FROM read_json('traffic.jsonl', format='newline_delimited', "
+            "columns={service:'VARCHAR',http:'STRUCT(status INTEGER, ms INTEGER)'})"
+        )
+
+        def duckdb():
+            raw = run(root, [opts.duckdb, "-init", "empty.sql", "-csv", "-noheader", ":memory:", sql])
+            return dict(zip(expected, map(int, raw.split(b",")), strict=True))
+
+        variants["duckdb_cli"] = duckdb
+    failed, slow = "/http/status >= 500", "/http/ms >= 800"
+    filters = {"failed": [failed], "web": [failed, "/service = web"],
+               "slow": [slow], "both": [slow, failed]}
+    predicates = {key: {"pointers": True, "where": tests} for key, tests in filters.items()}
+    details = count_plan(opts, server, root, src, "query", predicates, expected, variants)
+    return dict(timed(opts, "nested_counts", src, variants, expected),
+                rows=opts.rows, counts=expected, **details)
 
 
 def log_count(opts, server, root, stride):
@@ -183,6 +292,40 @@ def log_count(opts, server, root, stride):
         variants["rg_cli"] = lambda: int(run(root, rg))
     job = "dense_lines" if stride == 2 else "sparse_lines"
     return dict(timed(opts, job, source, variants, expected), rows=rows, stride=stride)
+
+
+def log_terms(opts, server, root):
+    # log_count has just generated the last fixture with one hit per 256 lines.
+    source = root / "events.log"
+    rows = opts.rows * 8
+    hits = (rows + 255) // 256
+    expected = {"ERROR": hits, "ERR": hits, "INFO": rows - hits, "WARN": 0}
+    needles = {term: {"contains": term} for term in expected}
+
+    def python():
+        keys = {k: k.encode() for k in needles}
+        counts = dict.fromkeys(keys, 0)
+        with source.open("rb") as log:
+            for line in log:
+                for k, needle in keys.items():
+                    counts[k] += needle in line
+        return counts
+
+    def rg():
+        result = {}
+        for term in needles:
+            cmd = [opts.rg, "--no-config", "--color", "never", "--include-zero",
+                   "-aFc", term, source.name]
+            process = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, timeout=120)
+            assert process.returncode in (0, 1)
+            result[term] = int(process.stdout)
+        return result
+
+    variants = {"python_warm": python}
+    if opts.rg:
+        variants["rg_cli_per_term"] = rg
+    details = count_plan(opts, server, root, source, "search", needles, expected, variants)
+    return dict(timed(opts, "log_terms", source, variants, expected), rows=rows, **details)
 
 
 def edit(opts, server, root, count):
@@ -244,6 +387,7 @@ def main():
     parser.add_argument("--jq", type=Path)
     parser.add_argument("--rg", type=Path)
     parser.add_argument("--duckdb", type=Path)
+    parser.add_argument("--counts", action="store_true", help="Also check adjacent pipeline counts")
     parser.add_argument("--output", type=Path)
     opts = parser.parse_args()
     if not __debug__:
@@ -270,6 +414,9 @@ def main():
         with Server(opts.exe, root, tools="query,edit,search,pipeline", allow_edit=True) as server:
             report["cases"] = [grouped(opts, server, root, fmt) for fmt in ("csv", "jsonl", "json")]
             report["cases"].extend(log_count(opts, server, root, stride) for stride in (2, 256))
+            if opts.counts:
+                report["cases"].append(log_terms(opts, server, root))
+                report["cases"].append(nested_counts(opts, server, root))
             report["cases"].extend(edit(opts, server, root, n) for n in (1, 64))
     report["verified"] = True
     raw = json.dumps(report, indent=2)

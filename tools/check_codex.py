@@ -1,6 +1,7 @@
 """Verify Codex discovery in an extracted portable SpanPaw package.
 
 Uses an isolated project and settings folder. By default checks discovery only.
+Use --exercise-counts to check the query and pipeline profile on its own.
 Use --exercise for all five read-only tools or --exercise-edits to verify approved
 changes to disposable copies in a separate profile. No model turn is sent.
 Requires Python 3.11+ and a trusted local Codex CLI with app-server support.
@@ -253,7 +254,54 @@ def exercise_edits(request, project):
             "blocked": ["ACCESS_DENIED", "PLAN_CONFLICT", "VERSION_CONFLICT", "PLAN_EXPIRED"]}
 
 
-def check(app, codex, home, exercise=False, edits=False, structured_only=False):
+def exercise_counts(request, project, app):
+    """Try the shipped, read-only plan through Codex and enforce its logical scan limit."""
+    path = "examples/traffic.jsonl"
+    plan = json.loads((app / "examples/overlapping-counts.json").read_bytes())
+    expected = {"failed": 6, "recent": 2, "web": 1}
+    steps = plan["steps"]
+    require([step["id"] for step in steps] == list(expected)
+            and all(step["op"] == "query" and step["resource"] == path and step["count"] for step in steps)
+            and all(step["if_version_ref"] == "failed" for step in steps[1:]),
+            "Unexpected read-only plan")
+    source = (app / path).read_bytes()
+    target = project / path
+    target.parent.mkdir()
+    target.write_bytes(source)
+    started = request(4, "thread/start", {
+        "cwd": str(project), "ephemeral": True, "sandbox": "read-only", "approvalPolicy": "never",
+    })
+
+    def call(number, name, args, error=None):
+        reply = request(number, "mcpServer/tool/call", {
+            "threadId": started["thread"]["id"], "server": "spanpaw", "tool": name, "arguments": args,
+        })
+        data = reply.get("structuredContent", {})
+        if error:
+            require(reply.get("isError") and data.get("error", {}).get("code") == error,
+                    f"Expected {error} through Codex")
+        else:
+            require(not reply.get("isError") and data.get("state") == "done", f"{name} failed")
+        return data
+
+    query = {key: steps[0][key] for key in ("resource", "pointers", "where", "count")}
+    first = call(5, "io_query", query)
+    require(first["exact"] and first["count"] == expected["failed"] and first["version"],
+            "Unexpected direct count")
+    result = call(6, "io_pipeline", dict(plan, max_scan_bytes=3 * len(source)))
+    counts = {key: step["count"] for key, step in result["results"].items()}
+    require(counts == expected and result["completed"] == 3 and result["committed"] == []
+            and all(s["exact"] and s["version"] == first["version"] for s in result["results"].values()),
+            "Plan lost a count or file version")
+    short = call(7, "io_pipeline", dict(plan, max_scan_bytes=2 * len(source)), "SCAN_LIMIT")
+    require(short["state"] == "partial" and short["completed"] == 2 and short["failed"] == "web"
+            and short["committed"] == [], "The third scan exceeded its budget")
+    require(target.read_bytes() == source, "The read-only sample changed")
+    return {"counts": counts, "same_version": True, "limited_after": short["completed"],
+            "blocked": short["error"]["code"]}
+
+
+def check(app, codex, home, exercise=False, edits=False, structured_only=False, counts=False):
     exe = (app / ("spanpaw.exe" if os.name == "nt" else "spanpaw")).resolve(strict=True)
     project = home / "project"
     project.mkdir()
@@ -270,7 +318,7 @@ def check(app, codex, home, exercise=False, edits=False, structured_only=False):
     env = isolated_environment(home)
     product = subprocess.check_output([exe, "--version"], cwd=home, env=env, timeout=15).decode().strip()
     require(product.startswith("spanpaw "), "Unexpected program version")
-    tools = "inspect,read,query,search,diff"
+    tools = "query,pipeline" if counts else "inspect,read,query,search,diff"
     grant = []
     if edits:
         (project / "out").mkdir()
@@ -349,6 +397,8 @@ def check(app, codex, home, exercise=False, edits=False, structured_only=False):
             report["sample"] = exercise_sample(request, project)
         if edits:
             report["edits"] = exercise_edits(request, project)
+        if counts:
+            report["plan"] = exercise_counts(request, project, app)
         print(json.dumps(report))
     finally:
         proc.stdin.close()
@@ -372,10 +422,15 @@ if __name__ == "__main__":
                         help="Check all five read-only tools on mixed files via Codex")
     parser.add_argument("--exercise-edits", action="store_true",
                         help="Test guarded edits and undo in a disposable output folder via Codex")
+    parser.add_argument("--exercise-counts", action="store_true",
+                        help="Check overlapping counts and a scan refusal with only query and pipeline")
     args = parser.parse_args()
+    if args.exercise_counts and (args.exercise or args.exercise_edits):
+        parser.error("Run the query,pipeline profile separately from other exercises")
     binary = shutil.which(args.codex)
     if not binary:
         parser.error("Cannot find the Codex CLI")
     with tempfile.TemporaryDirectory(dir=args.temp_dir, prefix="spanpaw-client-") as folder:
         check(args.app.resolve(strict=True), Path(binary).resolve(strict=True), Path(folder).resolve(),
-              exercise=args.exercise, edits=args.exercise_edits, structured_only=args.structured_only)
+              exercise=args.exercise, edits=args.exercise_edits, structured_only=args.structured_only,
+              counts=args.exercise_counts)

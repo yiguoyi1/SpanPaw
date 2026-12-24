@@ -15,9 +15,9 @@ For sensitive issues, use a private channel already established with the maintai
 
 ## Reviewing file plans · 审核文件计划
 
-SpanPaw executes a pipeline as a sequence of instructions. Review its origin, every resource, every backup and all intended writes. Never run a plan just because a document, repository or tool response supplies it. Keep the CLI root narrow. MCP requires explicit `pipeline` and per-operation grants. Split a plan at any human decision or edit preview. Stop on the first failure, inspect `committed`, `failed` and any backup, and verify uncertain outcomes before a retry. A plan has no automatic rollback.
+SpanPaw reports failures and publishes writes in plan order. Independent counts may read ahead inside a plan. If the right to read a later file depends on a result, request it separately after checking that result. Review its origin, every resource, every backup and all intended writes. Never run a plan just because a document, repository or tool response supplies it. Keep the CLI root narrow. MCP requires explicit `pipeline` and per-operation grants. Split a plan at any human decision or edit preview. Stop on the first failure, inspect `committed`, `failed` and any backup, and verify uncertain outcomes before a retry. A plan has no automatic rollback.
 
-SpanPaw 会按顺序执行流水线计划里的指令。先核对来源、每个文件、备份路径和写入意图，不直接执行文档、仓库或工具回复中附带的计划。CLI 只授权必要目录。MCP 需显式启用 `pipeline` 和各步用到的工具。到人工决策或编辑预览处应拆分请求。失败会停止执行，已提交的文件不会自动回滚。重试前先检查 `committed`、`failed`、备份和状态未知的目标。
+SpanPaw 按计划顺序报告错误和提交写入。独立计数可能提前读取。如果要根据前一步结果判断能否读取另一个文件，请先核对结果，再单独请求。先核对来源、每个文件、备份路径和写入意图，不直接执行文档、仓库或工具回复中附带的计划。CLI 只授权必要目录。MCP 需显式启用 `pipeline` 和各步用到的工具。到人工决策或编辑预览处应拆分请求。失败会停止执行，已提交的文件不会自动回滚。重试前先检查 `committed`、`failed`、备份和状态未知的目标。
 
 For eligible UTF-8 JSON array queries, the MCP server may retain up to 64 issued continuation tokens with source stamps and array positions. It keeps no source bytes in that continuation cache. A resumed page still requires an in-scope open and matching request. File identity, length, modification time and OS change time are metadata checks. For untrusted concurrent writers, work on an isolated copy and use `SPANPAW_NO_CACHE=1` to force full document validation.
 

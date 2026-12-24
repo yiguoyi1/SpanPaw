@@ -12,6 +12,10 @@ use serde_json::{json, Map, Value};
 
 pub const MAX_FILES: usize = 64;
 
+pub(crate) fn count_workers(files: usize) -> usize {
+    files.div_ceil(2).clamp(4, 8)
+}
+
 pub fn run(op: Op, mut args: Map<String, Value>, scope: &Scope, budget: Budget) -> Result<Payload> {
     budget.validate()?;
     let Some(Value::Array(files)) = args.remove("resource") else {
@@ -205,7 +209,7 @@ fn probe_many(
             .min(128 * 1024)
             .min(4 * 1024 * 1024 / files.len());
         let cap = if req.args.contains_key("count") {
-            files.len().div_ceil(2).clamp(4, 8)
+            count_workers(files.len())
         } else if req.args.contains_key("full") {
             files.len().div_ceil(4).clamp(4, 8)
         } else {

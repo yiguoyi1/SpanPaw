@@ -9,6 +9,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.7.1 旧预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 新增[流水线与原文核验](pipeline.zh-CN.md)和可选的只读并发 |
 | [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
+| v0.9.5-dev.1 · 本地开发版 | [多组计数共读](pipeline.zh-CN.md#shared-counts)、不同文件独立读取、扫描期间读取打包行，以及跳过部分无变化的暂存写入 |
 
 ## Agent 首次使用
 
@@ -499,7 +500,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - 预览最多列 8 处。`changes_omitted` 表示省略的数量。每侧最多 96 个字符或 96 个原始字节，二进制片段用 Base64 表示。`truncated` 标记片段截短。回执放不下时先减少展示，必要时返回 `BUDGET_TOO_SMALL`，不会只执行一部分修改。
 - 成功时检查 `committed`。原地结果相同会返回 `changed:false`、`committed:false`，不新建备份。`bytes_written` 指完整落盘文件大小，`--expect-bytes` 约束结果总长度。`--max-input-bytes` 约束本次传入的写入内容或编码后的替换量。`edit --max-scan-bytes` 可限制原文件大小。
 - 收到 `VERSION_CONFLICT`、`PLAN_CONFLICT`、`MATCH_COUNT` 或 `OVERLAP` 时重新读取并核对选择。`COMMIT_UNKNOWN` 或中断后必须检查目标和备份。备份一经创建就会保留，即使最后发布失败。
-- 只在可信本地目录操作。每次更改都要在目标目录暂存完整结果，追加也一样。另存备份还需要原文件大小的空间。更新会检查文件版本并协调并发的 SpanPaw 写入。其他进程仍可在最后检查与改名之间替换路径。不提供跨文件事务、断电持久性或整文件删除。多硬链接、只读或特殊属性文件可能拒绝原地更新，可选择写新副本。
+- 只在可信本地目录操作。内容有变化时仍需在目标目录暂存完整结果，非空追加也一样。另存备份还需要原文件大小的空间。更新会检查文件版本并协调并发的 SpanPaw 写入。其他进程仍可在最后检查与改名之间替换路径。不提供跨文件事务、断电持久性或整文件删除。多硬链接、只读或特殊属性文件可能拒绝原地更新，可选择写新副本。
+- 在 v0.9.5-dev.1 中，使用版本保护的 `write --mode replace` 可以直接比较已知长度的输入。两端不同就能确认有变化，两端相同仍会检查完整中段。完全一致时跳过暂存和备份。中段出现差异时可能重读前缀。追加零字节原始数据也可以跳过暂存，追加空文本仍要检查原文件编码。预览和 `--if-plan` 继续核验内容。`--expect-bytes` 指最终文件长度，追加时包含原有部分。
 - 结构化编辑的 JSON 原件和结果各限 32 MiB，单次替换内容合计也限 32 MiB，结构化记录最多 8 MiB。`--edits -` 输入最多 1 MiB。PDF、Office、图片和归档的提取位置不能用作原文件写入位置。
 - 随包提供 [端到端检查](../tools/check_edits.py)。执行 `python -B tools/check_edits.py .\spanpaw.exe --stress` 可在临时目录验证恢复、编码、跨块和二进制修改。
 
@@ -611,6 +613,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 在 v0.9.0 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
+**只读计数与预算。** 在 v0.9.5-dev.1 开发包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+
 `--tools inspect,query` 同时限制工具列表和允许的调用。指定工具名单时，`--write-root` 需配合 `write` 或 `edit`。启用 `edit` 还要指定 `--allow-edit`。仅当客户端已能直接读取 `structuredContent` 时启用 `--structured-only`，它会省去兼容文本，原图仍通过 `content` 的图像块交付。默认保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
 
 ```json
@@ -702,9 +706,9 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 命令会打印启动配置。去掉 `--print-config` 就会启动标准流服务。客户端可以先对 `build.log` 发出精确计数的 `io_search`，随即给 `io_read` 发送 `{"resource":"settings.json","full":true}`。两条回复谁先到都可以。有依赖关系的调用请先等到前一步结果。
 
-- 普通任务运行期间，可额外执行一个单路径的简单 `io_inspect` 或 `io_read`。读取使用 `full`、`lines` 或 `bytes`，回复上限不超过 64 KiB。小回复也可能需要长时间扫描，无法保证一定先返回。
+- 普通任务运行期间，可额外执行一个单路径的简单 `io_inspect` 或 `io_read`。读取使用 `full`、`lines` 或 `bytes`，回复上限不超过 64 KiB。小回复也可能需要长时间扫描，无法保证一定先返回。 v0.9.5-dev.1 也支持符合条件的打包行选择，例如 `{"resource":"build.log","lines":"2-4","packed":true,"compact":true}`。
 - 查询、搜索、多文件批次、文档解析、流水线仍由原来的工作线程依次执行。该线程处理一条请求时最多再排队一条，排满会暂停接收后续输入。回复按完整 JSON 行写出。输入正常结束时，会处理完已接收的请求。
-- 默认配置保留顺序。这个选项不能与 `--write-root` 或 `--allow-edit` 同用。每条流水线内部仍按步骤执行。没有额外的取消接口，也不提供多个请求共用的文件快照。[实测及原始结果](benchmarks.md#overlap)
+- 默认配置保留顺序。这个选项不能与 `--write-root` 或 `--allow-edit` 同用。[计划内的独立计数](pipeline.zh-CN.md#shared-counts)无需这个开关就可能同时读取。结果、错误和提交仍依照计划顺序确认。没有额外的取消接口，也不提供多个请求共用的文件快照。[实测及原始结果](benchmarks.md#overlap)
 
 ## 状态和恢复
 

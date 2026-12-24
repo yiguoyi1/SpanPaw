@@ -115,7 +115,12 @@ def replay(ws, skill, session, fixtures, out):
     assert updated["resource"] == "out/build.log" and updated["verified"]
     original_log = (ws.root / "build.log").read_bytes()
     assert (out / "build.log").read_bytes() == original_log.replace(b"ERROR", b"WARN").replace(b"telemetry", b"metrics")
-    flow = find("io_pipeline")
+    counted = find("io_pipeline", **{"return": ["failed", "recent", "web"]})
+    assert counted["completed"] == 3 and counted["committed"] == []
+    assert {k: v["count"] for k, v in counted["results"].items()} == {"failed": 6, "recent": 2, "web": 1}
+    assert all(v["exact"] and v["version"] for v in counted["results"].values())
+    assert len({v["version"] for v in counted["results"].values()}) == 1
+    flow = find("io_pipeline", **{"return": ["save", "check"]})
     assert flow["committed"] == ["save"] and flow["completed"] == 3
     saved = flow["results"]["save"]
     compared = flow["results"]["check"]

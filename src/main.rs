@@ -115,11 +115,18 @@ fn cli() -> Command {
                 .defer(operation),
         );
     }
-    app.subcommand(bookmark::command()).subcommand(pipeline::command()).subcommand(
-        Command::new("mcp")
-            .about("Serve local tools over stdio. Requires --root. Read-only by default")
-            .after_help(cli_help::MCP)
-            .arg(
+    app.subcommand(bookmark::command())
+        .subcommand(pipeline::command())
+        .subcommand(
+            Command::new("mcp")
+                .about("Serve local tools over stdio. Requires --root. Read-only by default")
+                .after_help(cli_help::MCP)
+                .defer(mcp_arguments),
+        )
+}
+
+fn mcp_arguments(cmd: Command) -> Command {
+    cmd.arg(
                 Arg::new("tools")
                     .long("tools")
                     .value_name("NAMES")
@@ -158,8 +165,7 @@ fn cli() -> Command {
                     .long("write-root")
                     .value_name("SUBDIR")
                     .help("Enable creation in an existing subdirectory of --root. Required for --allow-edit"),
-            ),
-    )
+            )
 }
 
 fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
@@ -299,11 +305,33 @@ fn output(value: Option<Payload>, exit: u8, raw: bool, receipt: bool) -> u8 {
 fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(run())
 }
+// Only an ambiguous --literal needs the full option vocabulary. Derive
+// it once from clap, including all deferred commands and global switches.
+fn known_flag(name: &str) -> bool {
+    static FLAGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    FLAGS
+        .get_or_init(|| {
+            let mut app = cli();
+            app.build();
+            let mut names = Vec::new();
+            for cmd in std::iter::once(&app).chain(app.get_subcommands()) {
+                names.extend(
+                    cmd.get_arguments()
+                        .filter_map(|a| a.get_long().map(str::to_owned)),
+                );
+            }
+            names.sort_unstable();
+            names.dedup();
+            names
+        })
+        .binary_search_by(|flag| flag.as_str().cmp(name))
+        .is_ok()
+}
+
 // Treat a leading dash in a free-form value like --option=-value, but
 // preserve real flags. Blindly allowing hyphens could turn a missing value
 // before --dry-run into an actual write. The equals form is always literal.
 fn literal_args(
-    app: &Command,
     argv: impl ExactSizeIterator<Item = std::ffi::OsString>,
 ) -> Vec<std::ffi::OsString> {
     let mut args = argv.peekable();
@@ -342,15 +370,7 @@ fn literal_args(
                 && !matches!(value, "--" | "-h" | "-V")
                 && !value.strip_prefix("--").is_some_and(|tail| {
                     let name = tail.split('=').next().unwrap_or(tail);
-                    // Deferred subcommands expose no clap arguments yet.
-                    // Consult their contracts only for ambiguous --values.
-                    matches!(name, "help" | "version")
-                        || OPS
-                            .iter()
-                            .any(|op| op.fields(false).iter().any(|field| field.long == name))
-                        || std::iter::once(app)
-                            .chain(app.get_subcommands())
-                            .any(|cmd| cmd.get_arguments().any(|arg| arg.get_long() == Some(name)))
+                    known_flag(name)
                 })
         }) {
             key.push("=");
@@ -361,8 +381,7 @@ fn literal_args(
     result
 }
 fn run() -> u8 {
-    let app = cli();
-    let args = literal_args(&app, std::env::args_os());
+    let args = literal_args(std::env::args_os());
     // Keep clap's built-in "help COMMAND" and reject extra arguments as usual.
     if matches!(args.as_slice(), [_, help, agent] if help == "help" && agent == "--agent") {
         return match io::stdout().write_all(include_bytes!("agent_help.txt")) {
@@ -370,7 +389,7 @@ fn run() -> u8 {
             Err(_) => 1,
         };
     }
-    let matches = match app.try_get_matches_from(args) {
+    let matches = match cli().try_get_matches_from(args) {
         Ok(m) => m,
         Err(e)
             if e.exit_code() == 0
@@ -511,19 +530,33 @@ mod command_tests {
     use super::*;
     #[test]
     fn literal_values_never_swallow_a_deferred_option() {
-        let app = cli();
         let flags = OPS
             .iter()
             .flat_map(|op| op.fields(false))
             .map(|field| field.long)
-            .chain(["help", "version", "root", "file", "write-root", "stdin"]);
+            .chain([
+                "help",
+                "version",
+                "root",
+                "file",
+                "write-root",
+                "stdin",
+                "tools",
+                "structured-only",
+                "parallel-reads",
+                "print-config",
+                "client",
+                "allow-edit",
+                "max-ranges",
+                "max-scan-bytes",
+            ]);
         for name in flags {
             for suffix in ["", "=10"] {
                 let switch = format!("--{name}{suffix}");
                 for flag in ["--text", "--old", "--new", "--from", "--where"] {
                     let input =
                         ["spanpaw", "write", "dest", flag, &switch].map(std::ffi::OsString::from);
-                    assert_eq!(literal_args(&app, input.clone().into_iter()), input);
+                    assert_eq!(literal_args(input.clone().into_iter()), input);
                 }
             }
         }
@@ -532,9 +565,8 @@ mod command_tests {
     #[test]
     fn unused_subcommands_build_no_argument_tables() {
         let app = cli();
-        for op in OPS {
-            let command = app.find_subcommand(op.name()).unwrap();
-            assert_eq!(command.get_arguments().count(), 0, "{}", op.name());
+        for command in app.get_subcommands() {
+            assert_eq!(command.get_arguments().count(), 0, "{}", command.get_name());
         }
         let args = app
             .try_get_matches_from(["spanpaw", "--root", ".", "read", "a.txt", "--full"])

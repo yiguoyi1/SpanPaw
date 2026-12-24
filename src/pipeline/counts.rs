@@ -1,0 +1,189 @@
+//! Independent files are opened and verified by their readers. Shared scans
+//! recheck the source at each reuse. Both deliver counts in plan order.
+mod parallel;
+
+use super::plan::{same_path, Step, Version};
+use crate::{
+    contract::Op,
+    error::{Fault, Result},
+    query::Records,
+    scope::{change_time, Scope},
+    source::{Input, Scan},
+};
+use std::collections::VecDeque;
+
+struct Ready {
+    version: String,
+    changed: Option<(i64, i64)>,
+    count: Result<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct Counts {
+    shared: VecDeque<Ready>,
+    verified: VecDeque<Result<parallel::Verified>>,
+}
+
+// A count within this group can supply a version but no inherited output
+// layout. Other links stay on the normal reopen path. The executor still
+// checks each guard before consuming its result.
+fn plain(step: &Step, base: usize, stamp: Option<&str>) -> bool {
+    matches!(step.req.op, Op::Query | Op::Search)
+        && !step.keep
+        && match &step.version {
+            None => true,
+            Some(Version::Step(i)) => *i >= base,
+            Some(Version::Literal(value)) => Some(value.as_str()) == stamp,
+            Some(Version::Backup(_)) => false,
+        }
+}
+
+impl Counts {
+    /// The worker already opened the path, checked the handle and verified
+    /// the name after EOF. This is the completed result, never a new input.
+    pub(super) fn independent(
+        &mut self,
+        rest: &[Step],
+        scope: &Scope,
+        scan: &Scan,
+    ) -> Result<Option<(String, u64)>> {
+        if !self.shared.is_empty() {
+            return Ok(None);
+        }
+        if self.verified.is_empty() && rest.len() > 1 {
+            parallel::prepare(rest, scope, scan, &mut self.verified);
+        }
+        let Some(ready) = self.verified.pop_front().transpose()? else {
+            return Ok(None);
+        };
+        scan.charge(ready.bytes)?;
+        Ok(Some((ready.version, ready.count)))
+    }
+
+    pub(super) fn shared(
+        &mut self,
+        base: usize,
+        rest: &[Step],
+        input: &mut Input,
+        scope: &Scope,
+        scan: &Scan,
+    ) -> Result<Option<u64>> {
+        if let Some(ready) = self.shared.pop_front() {
+            if input.version.as_ref() != Some(&ready.version)
+                || ready.changed != input.file().and_then(change_time)
+            {
+                return Err(Fault::conflict());
+            }
+            scan.charge(input.len.ok_or_else(Fault::denied)?)?;
+            input.verify(scope)?;
+            // Errors such as a missing field are also facts about this version.
+            return ready.count.map(Some);
+        }
+        let eligible = |s: &Step| plain(s, base, input.version.as_deref());
+        if rest.len() < 2 || !eligible(&rest[0]) || !eligible(&rest[1]) {
+            return Ok(None);
+        }
+        let first = &rest[0].req;
+        let size = input.len.ok_or_else(Fault::denied)?;
+        let mut filters = 0;
+        let mut requests = Vec::new();
+        for step in rest {
+            let req = &step.req;
+            if !eligible(step)
+                || req.op != first.op
+                || !same_path(first.resource(), req.resource())
+                || first.encoding != req.encoding
+                || ["as", "delimiter", "no_header", "pointers", "array"]
+                    .iter()
+                    .any(|k| first.args.get(*k) != req.args.get(*k))
+                || size.saturating_mul(requests.len() as u64 + 1) > scan.remaining()
+            {
+                break;
+            }
+            filters += req
+                .args
+                .get("where")
+                .and_then(|v| v.as_array())
+                .map_or(0, Vec::len);
+            if filters > u64::BITS as usize {
+                break;
+            }
+            requests.push(req);
+        }
+        if requests.len() < 2 {
+            return Ok(None);
+        }
+        let changed = input.file().and_then(change_time);
+        let counts = if first.op == Op::Search {
+            let terms: Vec<_> = requests
+                .iter()
+                .map(|r| r.s("contains").expect("validated search"))
+                .collect();
+            let Some(totals) = crate::line_scan::counts(input, &terms)? else {
+                return Ok(None);
+            };
+            totals.into_iter().map(Ok).collect()
+        } else {
+            let kind = input.format(first.resource(), first)?;
+            if !matches!(kind, "jsonl" | "json" | "csv" | "tsv") {
+                return Ok(None);
+            }
+            Records::counts(input, kind, &requests)?
+        };
+        let mut counts = counts.into_iter();
+        let first_count = counts.next().expect("nonempty count group")?;
+        input.verify(scope)?;
+        if changed != input.file().and_then(change_time) {
+            return Err(Fault::conflict());
+        }
+        let version = input.version.as_ref().ok_or_else(Fault::denied)?;
+        self.shared.extend(counts.map(|count| Ready {
+            version: version.clone(),
+            changed,
+            count,
+        }));
+        Ok(Some(first_count))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{contract::OPS, pipeline::plan::Plan};
+    use serde_json::json;
+
+    #[test]
+    fn recheck_the_file_before_reporting_a_deferred_field_error() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let file = tmp.path().join("rows.jsonl");
+        let args = json!({"steps":[
+            {"id":"all","op":"query","resource":"rows.jsonl","count":true},
+            {"id":"match","op":"query","resource":"rows.jsonl","count":true,"where":["b = 1"]}
+        ]});
+        for changed in [false, true] {
+            std::fs::write(&file, b"{\"a\":1}\n").unwrap();
+            let plan = Plan::parse(args.as_object().unwrap().clone(), &scope, &OPS).unwrap();
+            let mut counts = Counts::default();
+            let mut step = |i| {
+                let mut input = Input::open(&scope, "rows.jsonl", plan.scan.clone(), None)?;
+                counts.shared(i, &plan.steps[i..], &mut input, &scope, &plan.scan)
+            };
+            assert_eq!(step(0).unwrap(), Some(1));
+            if changed {
+                std::fs::write(&file, b"{\"a\":1,\"b\":1}\n").unwrap();
+            }
+            let expected = if changed {
+                "VERSION_CONFLICT"
+            } else {
+                "FIELD_NOT_FOUND"
+            };
+            assert_eq!(step(1).unwrap_err().code, expected);
+        }
+    }
+}

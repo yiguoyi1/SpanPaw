@@ -112,6 +112,11 @@ fn overlapping_requests_keep_ids_grants_and_handshake_at_arrival() {
         modern["params"]["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28",
                                        "io.modelcontextprotocol/clientCapabilities":{}});
         frames.push(modern);
+        frames.push(call(
+            json!(n * 10 + 8),
+            "io_read",
+            json!({"resource":"small.txt","lines":"1-2","packed":true,"compact":true}),
+        ));
     }
     let wire = frames.iter().map(|v| format!("{v}\n")).collect::<String>();
     for structured in [false, true] {
@@ -144,6 +149,9 @@ fn overlapping_requests_keep_ids_grants_and_handshake_at_arrival() {
         assert_eq!(after["7"]["result"]["resultType"], "complete");
         let id = json!("0\"\n读").to_string();
         assert_eq!(after[&id]["result"]["structuredContent"], expected);
+        let packed = &after["8"]["result"]["structuredContent"];
+        assert_eq!(packed["first_line"], 1);
+        assert_eq!(packed["items"], json!(["alpha-小", "beta"]));
         assert!(!root.join("new.txt").exists());
     }
 }

@@ -14,11 +14,12 @@ Use a trusted SpanPaw server or binary. Check tool grants and keep the root narr
 
 1. List with `io_read`, discover fields with `io_inspect`, locate with `io_search`, filter or count with `io_query`, compare with `io_diff`. Request just the needed columns or locations.
 2. Batch up to 64 independent paths with the same options in `resource` for inspect, read or search. Check each result. Resume separately.
-3. Keep explicit limits. For `more` pass `next` as `cursor` on the same selection. For `full` verify version and byte continuity. Cite the source position. Check `exact`, view and omissions before claiming absence. See [reading and evidence](references/reading.md).
+3. Group one field with `count_by`. For overlapping conditions put `count:true` steps on one file together in `io_pipeline` when listed. Pin a shared version with `if_version_ref`. Budget one scan per step.
+4. Keep explicit limits. For `more` pass `next` as `cursor` on the same selection. For `full` verify version and byte continuity. Cite the source position. Check `exact`, view and omissions before claiming absence. See [reading and evidence](references/reading.md).
 
 ## Save only when authorized
 
-Use `io_write` for one export. Filters copy entire records. Use a listed `io_pipeline` for dependent steps. Review paths and operations first. On failure check `failed` and `committed`. Earlier writes remain.
+Use `io_write` for one export. Filters copy entire records. Use `io_pipeline` for dependent steps when listed. Review paths and operations first. On failure check `failed` and `committed`. Earlier writes remain.
 
 Prefer a new output. Preview edits with `dry_run`. Check scope, count and values. **Stop for preview-only requests.** On approval repeat paths, selectors and guards, replacing `dry_run` and `show_changes` with `if_plan` from `plan`. Verify the result. Never retry an uncertain commit blindly. See [writing and recovery](references/writing.md).
 

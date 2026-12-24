@@ -67,7 +67,10 @@ def python_peer():
             else:
                 with open(msg["params"]["arguments"]["resource"], "rb") as file:
                     value = file.read().decode("utf8")
-                reply(msg, {"structuredContent": {"text": value}})
+                args = msg["params"]["arguments"]
+                data = ({"items": value.splitlines()[:3], "first_line": 1}
+                        if args.get("packed") else {"text": value})
+                reply(msg, {"structuredContent": data})
 
 
 class Peer(Server):
@@ -75,7 +78,7 @@ class Peer(Server):
         self.child = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.seq = 0
 
-    def pair(self, expected_count, config):
+    def pair(self, expected_count, config, packed=False):
         def call(index, name, args):
             return encode({"jsonrpc": "2.0", "id": index, "method": "tools/call",
                            "params": {"name": name, "arguments": args}}) + b"\n"
@@ -84,7 +87,8 @@ class Peer(Server):
         scan, read = self.seq - 1, self.seq
         raw = call(scan, "io_search", {"resource": "events.log", "contains": "ERROR",
                                        "count": True, "compact": True})
-        raw += call(read, "io_read", {"resource": "config.txt", "full": True, "compact": True})
+        view = {"lines": "1-3", "packed": True} if packed else {"full": True}
+        raw += call(read, "io_read", {"resource": "config.txt", "compact": True, **view})
         replies = {}
         start = time.perf_counter_ns()
         self.child.stdin.write(raw)
@@ -97,7 +101,11 @@ class Peer(Server):
         assert set(replies) == {read, scan}
         read_ms, data = replies[read]
         scan_ms, count = replies[scan]
-        assert data["text"].encode() == config and count["count"] == expected_count
+        if packed:
+            assert data["first_line"] == 1 and data["items"] == config.decode("utf8").splitlines()
+        else:
+            assert data["text"].encode() == config
+        assert count["count"] == expected_count
         if "state" in count:
             assert data["state"] == count["state"] == "done" and count["exact"] is True
             assert data["version"] and count["version"]
@@ -128,7 +136,7 @@ def run(opts, root):
         peers = {k: stack.enter_context(Peer(cmd, root)) for k, cmd in commands.items()}
         for rep in range(-opts.warm, opts.rounds):
             for key in rng.sample(list(peers), len(peers)):
-                measured = peers[key].pair(expected, config)
+                measured = peers[key].pair(expected, config, opts.packed_lines)
                 if rep >= 0:
                     samples[key].append(measured)
     groups = {k: {field: summary([s[field] for s in series]) for field in series[0]}
@@ -137,7 +145,7 @@ def run(opts, root):
         groups[key]["config_first"] = sum(s["config_ms"] < s["scan_ms"] for s in series)
     return {"log_mib": opts.mib, "lines": opts.mib * 4096, "matching_lines": expected,
             "config_bytes": len(config), "config_sha256": hashlib.sha256(config).hexdigest(),
-            "groups": groups}
+            "view": "packed_lines" if opts.packed_lines else "full", "groups": groups}
 
 
 def main():
@@ -148,6 +156,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=21)
     parser.add_argument("--warm", type=int, default=3)
     parser.add_argument("--rg")
+    parser.add_argument("--packed-lines", action="store_true", help="Read lines 1-3 with packed and compact")
     parser.add_argument("--output", type=Path)
     opts = parser.parse_args()
     if not __debug__ or not 1 <= opts.mib <= 1024 or opts.rounds < 1 or opts.warm < 0:

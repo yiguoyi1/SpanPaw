@@ -1,7 +1,9 @@
 //! Record readers, JSON selection and lossless decimal predicates.
+mod counts;
 pub mod document;
 mod json_filter;
 mod jsonl;
+pub(crate) use jsonl::WINDOW as JSONL_WINDOW;
 mod literal;
 mod pointer;
 mod predicate;
@@ -293,10 +295,25 @@ pub enum Record<T = Value> {
     Item(T),
 }
 
+fn filter_values(req: &Request) -> &[Value] {
+    req.args
+        .get("where")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+fn parse_filters(req: &Request, json: bool) -> Result<Vec<Condition>> {
+    let pointers = req.args.contains_key("pointers");
+    filter_values(req)
+        .iter()
+        .map(|v| Condition::parse(v, pointers, json))
+        .collect()
+}
+
 pub struct Records {
     columns: Option<Columns>,
     filters: Vec<Condition>,
-    compiled: Option<pointer::Compiled>,
+    compiled: Option<pointer::Matcher>,
     projection: Vec<Field>,
     pointers: bool,
     scanned: bool,
@@ -342,14 +359,7 @@ impl Records {
         if pointers && dialect.is_some() {
             return Err(Fault::arg("JSON Pointers require JSONL or JSON arrays."));
         }
-        let filters = req
-            .args
-            .get("where")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|v| Condition::parse(v, pointers, dialect.is_none()))
-            .collect::<Result<Vec<_>>>()?;
+        let filters = parse_filters(req, dialect.is_none())?;
         let projection_key = if req.filtered_write() {
             "report_fields"
         } else {
@@ -432,19 +442,11 @@ impl Records {
         } else {
             None
         };
-        let compiled = filters.first().and_then(|test| {
-            if req.metadata_only()
-                && req.op != crate::contract::Op::Edit
-                && test.field.pointer
-                && filters
-                    .iter()
-                    .all(|other| other.field.name == test.field.name)
-            {
-                pointer::Compiled::new(&test.field.name)
-            } else {
-                None
-            }
-        });
+        let compiled = if pointers && req.metadata_only() && req.op != crate::contract::Op::Edit {
+            pointer::Matcher::new(&filters)
+        } else {
+            None
+        };
         Ok(Self {
             columns,
             filters,

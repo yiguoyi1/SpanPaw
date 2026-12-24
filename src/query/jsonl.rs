@@ -1,12 +1,12 @@
 //! Scan whole UTF-8 JSONL windows for exact counts and exports. Readers stay
 //! on the calling thread. Workers only see immutable bytes and local predicates.
 //! Retry an uncertain window through Records::next with its original row numbers.
-use super::{json_filter, pointer::Compiled, Condition, Records};
+use super::{json_filter, pointer::Matcher, Condition, Records};
 use crate::{encoding::Encoding, error::Result, page::Histogram, source::Input};
 use memchr::{memchr, memchr_iter, memrchr};
 use std::thread;
 
-const WINDOW: usize = 4 << 20;
+pub(crate) const WINDOW: usize = 4 << 20;
 const MIN_WINDOW: usize = 2 << 20;
 
 // On wide rows the sequential visitor is already close to the cost of
@@ -32,14 +32,16 @@ struct Run {
 struct Block {
     rows: u32,
     matches: u32,
+    counts: Vec<u64>,
     hits: Vec<Run>,
     ranks: Histogram,
 }
 
 #[derive(Clone, Copy)]
 enum Mode<'a> {
-    Count(Option<&'a Compiled>),
-    Hits(Option<&'a Compiled>),
+    Count(Option<&'a Matcher>),
+    Counts(&'a [u64], Option<&'a Matcher>),
+    Hits(Option<&'a Matcher>),
     Ranks(&'a str),
 }
 
@@ -47,31 +49,18 @@ enum Mode<'a> {
 type Visit<'a> = dyn FnMut(u64, &[u8], u64, u64) -> Result<()> + 'a;
 enum Collect<'a> {
     Count(&'a mut u64),
+    Counts(&'a [u64], &'a mut [u64]),
     Ranges(&'a mut Visit<'a>),
     Ranks(&'a str, &'a mut Histogram),
 }
 
 pub(super) fn pointer_match(
-    path: &Compiled,
+    path: &Matcher,
     line: &[u8],
     filters: &mut [Condition],
 ) -> Option<bool> {
-    match_pointer_value(path.record(line)?, filters)
-}
-
-fn match_pointer_value(
-    value: Option<serde_json::Value>,
-    filters: &mut [Condition],
-) -> Option<bool> {
-    let Some(value) = value else {
-        return Some(false);
-    };
-    let mut passes = true;
-    for test in filters {
-        test.field.seen = true;
-        passes = passes && test.matches_json(&value);
-    }
-    Some(passes)
+    let bits = path.record(line, filters)?;
+    Some(bits.count_ones() as usize == filters.len())
 }
 
 fn scan(
@@ -82,6 +71,9 @@ fn scan(
     mode: Mode<'_>,
 ) -> Option<Block> {
     let mut block = Block::default();
+    if let Mode::Counts(masks, _) = mode {
+        block.counts.resize(masks.len(), 0);
+    }
     let text = json_filter::checked_chars(data)?;
     let mut start = 0;
     for lf in memchr_iter(b'\n', data) {
@@ -96,10 +88,15 @@ fn scan(
         let line = json_filter::within_depth(line)?;
         let hit = match mode {
             Mode::Hits(Some(path)) | Mode::Count(Some(path)) => {
-                match_pointer_value(path.checked_record(line)?, filters)?
+                path.checked(line, filters)?.count_ones() as usize == filters.len()
             }
             Mode::Hits(None) | Mode::Count(None) => {
                 json_filter::decide_checked(line, filters, false)?
+            }
+            Mode::Counts(masks, path) => {
+                let bits = super::counts::checked(line, filters, path)?;
+                super::counts::tally(bits, masks, &mut block.counts);
+                false
             }
             Mode::Ranks(field) => {
                 let (pass, value) = json_filter::group_checked(line, field, filters)?;
@@ -196,6 +193,15 @@ impl Records {
         self.windows(input, Collect::Count(matches))
     }
 
+    pub(super) fn jsonl_counts(
+        &mut self,
+        input: &mut Input,
+        masks: &[u64],
+        counts: &mut [u64],
+    ) -> Result<u64> {
+        self.windows(input, Collect::Counts(masks, counts))
+    }
+
     pub(crate) fn jsonl_groups(
         &mut self,
         input: &mut Input,
@@ -234,6 +240,7 @@ impl Records {
         }
         let mode = match collect {
             Collect::Count(_) => Mode::Count(self.compiled.as_ref()),
+            Collect::Counts(masks, _) => Mode::Counts(masks, self.compiled.as_ref()),
             Collect::Ranges(_) => Mode::Hits(self.compiled.as_ref()),
             Collect::Ranks(field, _) => Mode::Ranks(field),
         };
@@ -258,6 +265,11 @@ impl Records {
             for block in blocks {
                 match &mut collect {
                     Collect::Count(total) => **total += u64::from(block.matches),
+                    Collect::Counts(_, totals) => {
+                        for (total, hits) in totals.iter_mut().zip(block.counts) {
+                            *total += hits;
+                        }
+                    }
                     Collect::Ranks(_, totals) => {
                         self.matched |= block.ranks.has_matches();
                         self.projection[0].seen |= block.ranks.distinct() != 0;
@@ -408,9 +420,90 @@ mod tests {
     }
 
     #[test]
+    fn mixed_pointers_share_one_compiled_filter_across_rows() {
+        use crate::{
+            contract::{Op, Request},
+            scope::Scope,
+            source::{Input, Scan},
+        };
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("input.jsonl"), b"").unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let mut input = Input::open(&scope, "input.jsonl", Scan::new(None), None).unwrap();
+        let args = json!({"resource":"input.jsonl","count":true,"pointers":true,
+            "where":["/http/status >= 500","/http/ms < 800","/a~1b/1/~0v === null","service = web","/http/status !== 502"]});
+        let req = Request::parse(Op::Query, args.as_object().unwrap().clone(), false).unwrap();
+        let records = Records::new(&mut input, "jsonl", &req).unwrap();
+        let path = records
+            .compiled
+            .as_ref()
+            .expect("plan the requested branches");
+        let rows = [
+            r#"{"http":{"status":503,"ms":17},"a/b":[0,{"~v":null}],"service":"web"}"#,
+            r#"{"http":{"status":503},"http":{"ms":25},"service":"web"}"#,
+            r#"{"http":{"ms":12,"ms":1000,"status":502},"service":"api","a/b":[]}"#,
+            r#"{"http":{"ms":0.5,"status":9007199254740993},"a/b":{"1":{"~v":null}}}"#,
+            r#"{"http":{"status":503,"ms":-0},"http":{},"service":"web","service":null}"#,
+            r#"{"http":{"status":200,"ms":900},"extra":[{"x":"ok"}]}"#,
+            r#"{}"#,
+        ];
+        for row in rows {
+            let mut reference = records.filters.clone();
+            let obj = super::super::json_value(row.as_bytes(), "row").unwrap();
+            let mut want = 0;
+            for (i, test) in reference.iter_mut().enumerate() {
+                if test
+                    .field
+                    .lookup(&obj)
+                    .is_some_and(|v| test.matches_json(v))
+                {
+                    want |= 1 << i;
+                }
+            }
+            let mut tests = records.filters.clone();
+            let got = super::super::counts::checked(row, &mut tests, Some(path));
+            assert_eq!(got, Some(want), "{row}");
+            for (test, expected) in tests.iter().zip(reference) {
+                assert_eq!(test.field.seen, expected.field.seen, "{row}");
+            }
+        }
+        let data = (rows.join("\n") + "\n").repeat(200);
+        let mut workers = vec![records.filters.clone(); 4];
+        let parts = group(
+            data.as_bytes(),
+            true,
+            &mut workers,
+            Mode::Counts(&[1, 2, 4, 8, 31], Some(path)),
+        )
+        .unwrap();
+        let full: u64 = parts.iter().map(|p| p.counts[4]).sum();
+        assert_eq!(full, 200);
+        for bad in [
+            r#"{"http":{"ms":1},"bad":"\ud800"}"#,
+            r#"{"http":{}} more"#,
+            "null",
+            r#"{"ok":3,}"#,
+        ] {
+            let input = format!("{data}{bad}\n");
+            assert!(group(
+                input.as_bytes(),
+                true,
+                &mut workers,
+                Mode::Count(Some(path))
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
     fn uncertain_rows_fall_back_without_leaking_matches() {
         let mut rules = filters("/a/0>=500", true);
-        let path = Compiled::new("/a/0").unwrap();
+        let path = Matcher::new(&rules[0]).unwrap();
         let data = b"{\"a\":[500]}\n{\"b\":[]}\n".repeat(128);
         let groups = group(&data, false, &mut rules, Mode::Hits(Some(&path))).unwrap();
         assert_eq!(

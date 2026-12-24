@@ -9,6 +9,7 @@ Use the same selectors for local files, directories and standard streams. The CL
 | [v0.7.1 previous preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads |
 | [v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | Adds packed reads and queries, literal replacement pairs, MCP preview reuse and verified edits. The agent brief has 16 templates |
+| v0.9.5-dev.1 · local development | [Overlapping counts](pipeline.md#shared-counts), independent file reads, packed line requests during a scan and fewer temporary writes for unchanged content |
 
 ## First session with an agent
 
@@ -499,7 +500,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - Previews list up to 8 locations. `changes_omitted` counts omitted locations. Each side has up to 96 characters or 96 raw bytes encoded as Base64. `truncated` marks shortened snippets. A tight response budget may reduce this list. If the receipt still cannot fit, `BUDGET_TOO_SMALL` stops the operation before publication.
 - Check `committed`. An unchanged in-place result reports `changed:false` and `committed:false` and skips the backup. `bytes_written` covers the complete published file. `--expect-bytes` checks the final size. `--max-input-bytes` limits incoming write content or total encoded edit replacements. `edit --max-scan-bytes` caps the original file size.
 - For `VERSION_CONFLICT`, `PLAN_CONFLICT`, `MATCH_COUNT` or `OVERLAP` inspect the current file and selection. After `COMMIT_UNKNOWN` or an interruption, inspect the target and backup. A published backup is retained even if the last step fails.
-- Use trusted local directories. Every update stages the full result beside the destination, including appends. Allow additional space for any backup. Version checks and locking coordinate SpanPaw writers. Other programs can still rename paths between the final check and publication. There is no multi-file transaction, power-loss guarantee or file removal operation. For read-only, multiply linked or special files, use a new output path.
+- Use trusted local directories. A changed file still needs a full stage beside the destination, including a nonempty append. Allow additional space for any backup. Version checks and locking coordinate SpanPaw writers. Other programs can still rename paths between the final check and publication. There is no multi-file transaction, power-loss guarantee or file removal operation. For read-only, multiply linked or special files, use a new output path.
+- In v0.9.5-dev.1 a version-guarded `write --mode replace` can compare known-length input directly. Different ends can prove a change early. Matching ends still require checking the interior. A match skips staging and backup. A difference in the interior can require rereading the prefix. A zero-byte raw append can also skip the stage. Empty text still checks the original encoding. Preview and `--if-plan` keep content checks. `--expect-bytes` always means the final length, including the original prefix for an append.
 - Structured JSON edits require the source and result to fit within 32 MiB each. Encoded replacements also have a combined 32 MiB limit. Structured records have an 8 MiB limit. `--edits -` accepts up to 1 MiB. Extracted positions in PDFs, Office files, images and archives cannot address original file bytes.
 - Run `python -B tools/check_edits.py .\spanpaw.exe --stress` to [verify](../tools/check_edits.py) recovery, encodings, block boundaries and binary edits in a temporary directory.
 
@@ -611,6 +613,8 @@ Add `--exercise` to call all five read-only tools explicitly through Codex in an
 
 In the v0.9.0 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
+**Read-only counts and scan limits.** In the extracted v0.9.5-dev.1 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
+
 `--tools inspect,query` restricts both listing and dispatch. With an explicit list, pair `--write-root` with `write` or `edit`. The `edit` tool also requires `--allow-edit`. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
 ```json
@@ -702,9 +706,9 @@ For a read-only server running v0.8.0 or later with a client that matches replie
 
 The command prints a launch configuration. Omit `--print-config` to serve stdio. Submit independent calls without waiting between them. For example, request an exact `io_search` count on `build.log` and send `io_read` with `{"resource":"settings.json","full":true}` immediately. Either response may arrive first. Wait for a prerequisite before issuing a dependent call.
 
-- This profile adds one independent read to the ordinary session. It accepts shallow single-path `io_inspect` and plain single-path `io_read` with `full`, `lines` or `bytes` and a reply cap up to 64 KiB. A small reply can still require a long scan. The flag gives no latency guarantee.
+- This profile adds one independent read to the ordinary session. It accepts shallow single-path `io_inspect` and plain single-path `io_read` with `full`, `lines` or `bytes` and a reply cap up to 64 KiB. A small reply can still require a long scan. The flag gives no latency guarantee. In v0.9.5-dev.1 that includes an eligible line selection with `packed:true`, for example `{"resource":"build.log","lines":"2-4","packed":true,"compact":true}`.
 - The regular worker keeps queries, searches, multi-file batches, documents and plans in order. It can have one message waiting. Extra work can block input until a slot opens. Results are whole JSON lines. Normal EOF drains accepted work.
-- The default server remains ordered. This mode cannot be combined with `--write-root` or `--allow-edit`. A pipeline always runs its own steps in order. The server does not add a cancellation API or create a shared snapshot across requests. [Timing and raw results](benchmarks.md#overlap)
+- The default server remains ordered. This mode cannot be combined with `--write-root` or `--allow-edit`. [Independent counts inside a plan](pipeline.md#shared-counts) can overlap without this switch. Results, failures and commits follow plan order. The server does not add a cancellation API or create a shared snapshot across requests. [Timing and raw results](benchmarks.md#overlap)
 
 ## States and recovery
 

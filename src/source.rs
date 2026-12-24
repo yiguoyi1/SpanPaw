@@ -18,6 +18,12 @@ pub(crate) const SCAN_BLOCK: usize = 4 * BLOCK;
 pub const MAX_RECORD: usize = 8 * 1024 * 1024;
 pub const MAX_DOCUMENT: usize = 32 * 1024 * 1024;
 
+// Count bytes read by this test thread independently of logical scan charges.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LOADED: Cell<u64> = const { Cell::new(0) };
+}
+
 #[derive(Clone)]
 pub struct Scan(Rc<Cell<u64>>);
 impl Scan {
@@ -380,6 +386,8 @@ impl Input {
         self.start = 0;
         self.end = prefix + n;
         self.eof = n == 0;
+        #[cfg(test)]
+        LOADED.set(LOADED.get() + n as u64);
         self.scan.0.set(remaining - n as u64);
         Ok(())
     }

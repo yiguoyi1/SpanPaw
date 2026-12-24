@@ -207,6 +207,25 @@ def verify_short_calls(exe, root):
     check(table["columns"] == ["row", "value"] and table["value_fields"] == ["request", "/http/status", "service"]
           and table["items"] == [[i, [r["request"], r["http"]["status"], r["service"]]]
                                  for i, r in enumerate(rows, 1)], "Changed projected column order")
+    counts_file = "examples/overlapping-counts.json"
+    counts_raw = (ROOT / counts_file).read_bytes()
+    plan = json.loads(counts_raw)
+    check(all(s["op"] == "query" and s["resource"] == "examples/traffic.jsonl"
+              and s["count"] for s in plan["steps"]), "Expected a read-only counting plan")
+    (root / counts_file).write_bytes(counts_raw)
+    totals = cli(exe, root, "pipeline", "--file", counts_file)
+    reply, = rpc(exe, root, ["--tools", "query,pipeline", "--structured-only"],
+                 ("tools/call", {"name": "io_pipeline", "arguments": plan}))
+    failed = [r for r in rows if r["http"]["status"] >= 500]
+    counts = {"failed": len(failed), "recent": sum(r["request"] >= 16 for r in failed),
+              "web": sum(r["service"] == "web" for r in failed)}
+    results = totals["results"]
+    check(reply["structuredContent"] == totals and totals["state"] == "done"
+          and totals["completed"] == 3 and not totals["committed"]
+          and {k: v["count"] for k, v in results.items()} == counts == {"failed": 6, "recent": 2, "web": 1}
+          and all(v["version"] and v["exact"] for v in results.values())
+          and len({v["version"] for v in results.values()}) == 1,
+          "CLI and read-only MCP must agree on overlapping counts")
     direct = cli(exe, root, *PACKED["edit"].split())
     chain = json.loads(command(exe, root, "pipeline", "--stdin", stdin=compact(EDIT_PLAN)))
     fix = chain["results"]["fix"]
@@ -234,7 +253,7 @@ def verify_short_calls(exe, root):
         config = command(exe, root, "mcp", "--root", "examples", *flags, "--print-config", "--client", "codex")
         check(all(compact(flag) in config for flag in flags), f"Incomplete {profile} configuration")
     return {"lines": len(page["items"]), "projected_rows": len(rows), "preview_spans": len(fix["spans"]),
-            "verified_copy_bytes": len(expected)}
+            "verified_copy_bytes": len(expected), "overlapping_counts": counts}
 
 
 def check_payloads(snapshot, table):
@@ -309,9 +328,10 @@ def check_pages(snapshot):
         snippets = [json.loads(s) for lang, s in blocks if lang == "json"]
         check(MCP_QUERY in snippets, f"Missing MCP example in {page}")
         if snapshot:
-            for args in ("search README.md README.en.md --contains 'Requests!C22' --first --locations --compact",
+            for args in ("pipeline --file examples/overlapping-counts.json",
+                         "search README.md README.en.md --contains 'Requests!C22' --first --locations --compact",
                          f"read examples/agent-interface-v{snapshot['version']}.json --path /costs/agent/tokens --compact",
-                         "query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers "
+                         "query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers "
                          '--where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median '
                          '--offsets --compact'):
                 check(prefix + args in flat, f"Missing repository example in {page}: {args}")
@@ -348,7 +368,7 @@ def verify_repository(exe, snapshot):
 
     scalar(f"examples/agent-interface-v{snapshot['version']}.json", "/costs/agent/tokens",
            snapshot["costs"]["agent"]["tokens"])
-    report = "examples/edits-v0.8.0-dev.1.json"
+    report = "examples/edits-v0.9.5-dev.1.json"
     edits = json.loads((ROOT / report).read_bytes())["documents"]["results"]
     for key, stage in [("xlsx/sp_version", "including_inspect"), ("xlsx/py_stage", "total")]:
         expected = edits[key][stage]["p50"]
@@ -356,7 +376,7 @@ def verify_repository(exe, snapshot):
         for page in PAGES:
             check(f"\x60{expected}\x60" in (ROOT / page).read_text("utf8"), f"Stale p50 in {page}")
 
-    report = "examples/scaling-v0.8.0-dev.1.json"
+    report = "examples/scaling-v0.9.5-dev.1.json"
     fields = "/rows,/changes,/milliseconds/spanpaw_cli/median"
     page = cli(exe, ROOT, "query", report, "--array", "/cases", "--pointers",
                "--where", "/job = json_edit_64", "--select", fields, "--offsets", "--compact")
@@ -606,7 +626,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.8.0 or v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.0, v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -617,7 +637,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version in {"0.8.0", "0.7.1"}, "Use v0.8.0 or v0.7.1 for --published")
+            check(version in {"0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.0, v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -632,6 +652,7 @@ def main():
         if snapshot:
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
+        if snapshot or version == "0.9.0":
             report["short_calls"] = verify_short_calls(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 

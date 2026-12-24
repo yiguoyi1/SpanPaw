@@ -1,6 +1,8 @@
 //! Select a node without allocating the other branches of a large document.
 //! The decoder must reach the end, even after finding a matching member.
+mod filters;
 use super::json_filter;
+pub(super) use filters::Matcher;
 use serde::{
     de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,

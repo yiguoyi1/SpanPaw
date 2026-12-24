@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个计划在一个 Rust 进程内顺序执行，输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
@@ -11,7 +11,8 @@ CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直�
 | 任务 | 建议 |
 | --- | --- |
 | 读一段代码、找一个单词、只做一次计数 | 用现有的单条命令 |
-| 对多个独立文件做同一种检查 | 给 `inspect`、`read` 或 `search` 一次传入最多 64 个路径，逐项检查结果。计划中的步骤仍按顺序执行 |
+| 对多个独立文件做同一种检查 | 给 `inspect`、`read` 或 `search` 一次传入最多 64 个路径，逐项检查结果 |
+| 同一批记录可能同时符合几组条件 | 将 `count:true` 查询紧挨着写。按单个字段分组时优先用 `query --count-by` |
 | 按条件导出一次 | 用 `write --from ... --where ... --all-matches`，一次扫描即可完成 |
 | 导出后重新计数、逐字节复核，或让两份输出共用一次筛选 | 用 `pipeline`。模型只发一次计划，收到一份回执 |
 | 需要先理解文本、决定如何修改，或向用户确认 | 先读到决策点，再单独发下一次请求 |
@@ -21,6 +22,25 @@ CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直�
 ```console
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
+
+<a id="shared-counts"></a>
+## 同一批请求，回答三个问题
+
+[只读计划](../examples/overlapping-counts.json)分别统计 HTTP 失败总数、请求编号不小于 16 的失败数和来自 Web 服务的失败数。在仓库或开发包根目录运行。
+
+```console
+spanpaw pipeline --file examples/overlapping-counts.json
+```
+
+应得到 `completed=3`、`committed=[]`，三个结果的 `exact` 都为真，文件版本相同，计数依次是 **6、2、1**。请求 20 同时属于这三组。后两步用 `if_version_ref` 指定第一步的源版本。MCP 使用同一根目录并启用 `--tools query,pipeline`，把计划本身传给 `io_pipeline` 即可。
+
+### v0.9.5-dev.1 怎样读取一份计划
+
+- 相邻的 `query` 计数可以共读同一份 CSV、TSV、JSONL、NDJSON 或同一个 JSON 数组。每组合计最多 64 个筛选条件。格式、编码、表格选项、指针模式和数组路径需要一致。每步独立检查条件和缺失字段。相邻 UTF-8 `search` 计数也可以共读，同一行内某个字面字符串重复出现只算一行。
+- 每次复用前都重新核对文件，尚未报告的字段错误也要核对。源文件改变可能产生 `VERSION_CONFLICT`。保留引用、写入或改用其他选区会使分组结束。按 `from_ref` 独立核验仍会回读原件。
+- 每次计数都要预留一份完整输入的扫描额度。对 8 MiB 的文件做三次计数需要 24 MiB 逻辑预算。只给 16 MiB，第三步会报 `SCAN_LIMIT`。共读不会放宽预算。
+- 不同文件的独立计数可同时读取，单个并行窗口的输入合计不超过 64 MiB 和剩余预算。是否并行取决于文件大小、可用线程、引用和断言。两个较小的文件、有版本或数量约束的步骤、已有内部并行的较大 JSONL 查询会留在窗口之外。写入始终按计划顺序提交。
+- 发现错误前，后续独立读取可能已经开始。回执按计划顺序指出最先失败的步骤，不交付后续结果。先前的提交会保留。如果**读取权限**取决于前一步结论，请在这里拆成两次请求。多份文件没有共享快照。
 
 ## 可直接运行的例子
 
@@ -127,7 +147,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 这里的检查只要求目标文件能按记录读完，且条数与 `hits` 相同。要证明字节内容一致，用第一个例子的 `diff`。服务仅允许名单内的操作，写入和备份限于写根目录。MCPB 仍按默认只读配置启动。对 MCP 客户端，预算针对 `structuredContent` 对应的 JSON 和结尾换行。RPC 包装、工具定义和兼容用的文本副本另计。支持结构化结果的客户端可用 `--structured-only` 去重。
 
-只读服务启用 `--parallel-reads` 后，其他独立的小型 `io_read` 或 `io_inspect` 有机会先于大计划完成。按 JSON-RPC 的 `id` 匹配各自回复。每个计划内部始终顺序执行。此选项与写入授权互斥。[配置和边界](guide.zh-CN.md#大日志还在扫先读一份配置)
+只读服务启用 `--parallel-reads` 后，其他独立的小型 `io_read` 或 `io_inspect` 有机会先于大计划完成。按 JSON-RPC 的 `id` 匹配各自回复。此选项用于不同请求。计划内部的独立计数可以自动并行，无需此选项。此选项与写入授权互斥。[配置和边界](guide.zh-CN.md#大日志还在扫先读一份配置)
 
 ## 步骤和引用
 
@@ -191,6 +211,6 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 - 计划最多 16 步，CLI 输入最多 1 MiB，MCP 整个请求帧最多 1 MiB。拒绝重复键、未知操作、嵌套计划和未来引用。没有任意命令、循环、脚本、网络资源或跨文件事务。
 - `max_bytes` 默认 8,192，最高 16 MiB。可选 `max_tokens` 按 `o200k_base` 计算整份回执及换行。写入前会为后续结果和失败回执留空间，未知长度按保守上界估算。过小预算可能在写入前被拒绝。CLI 同名选项只能收紧限制。
-- `max_scan_bytes` 默认 1 GiB，最高 16 GiB。选择、复制和比较共享上限，包括预读。编辑预留一遍完整原件用于计算暂存结果，提交时再读一遍校验原件，备份在同一遍写出。文本、记录或 JSON 定位另算一遍，文本再算最多 3 字节的编码探测。已给字节范围时不计定位扫描，仅 `show_changes` 计入前 8 处各最多 96 字节的原文。这个预算衡量逻辑读取量。
+- `max_scan_bytes` 默认 1 GiB，最高 16 GiB。选择、复制和比较共享上限，包括预读。编辑预留一遍完整原件用于计算暂存结果，提交时再读一遍校验原件，备份在同一遍写出。文本、记录或 JSON 定位另算一遍，文本再算最多 3 字节的编码探测。已给字节范围时不计定位扫描，仅 `show_changes` 计入前 8 处各最多 96 字节的原文。这个预算衡量逻辑读取量。[共读计数](#shared-counts)也按步骤分别扣除。
 - `max_ranges` 默认累计 262,144 个合并后的区间，最高 1,048,576。每个区间是两个 64 位偏移量，向量容量、解析缓冲和暂存文件另计。行和逻辑记录沿用 8 MiB 解析上限。超限停止，避免把不完整的选择当成全部命中。
 - [性能复验](benchmarks.md#pipeline)同时计算请求和回复开销。对只有一次筛选的任务，先考虑直接命令。需要模型判断的中间步骤应保留给模型。

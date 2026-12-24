@@ -660,6 +660,7 @@ fn agent_help_is_a_short_executable_reference() {
         "incident.zip",
         "settings.json",
         "traffic.jsonl",
+        "overlapping-counts.json",
         "verified-export.json",
         "brand/spanpaw-cover.png",
     ] {
@@ -671,7 +672,21 @@ fn agent_help_is_a_short_executable_reference() {
         let parts: Vec<_> = args.split_ascii_whitespace().collect();
         let body = run(root, &parts);
         assert_ne!(body["state"], "error", "{args}");
-        if parts[0] == "pipeline" {
+        if parts.contains(&"--count-by") {
+            assert_eq!(body["count"], 3);
+            assert_eq!(body["distinct"], 3);
+            assert_eq!(body["exact"], true);
+        }
+        if parts.contains(&"examples/overlapping-counts.json") {
+            assert_eq!(body["completed"], 3);
+            assert_eq!(body["committed"], json!([]));
+            let counts = &body["results"];
+            for (id, n) in [("failed", 6), ("recent", 2), ("web", 1)] {
+                assert_eq!(counts[id]["count"], n);
+                assert_eq!(counts[id]["exact"], true);
+                assert_eq!(counts[id]["version"], counts["failed"]["version"]);
+            }
+        } else if parts[0] == "pipeline" {
             assert_eq!(body["results"]["verify"]["equal"], true);
             assert_eq!(body["results"]["export"]["matches"], 6);
             assert_eq!(fs::metadata(root.join("failed.jsonl")).unwrap().len(), 321);
@@ -683,7 +698,7 @@ fn agent_help_is_a_short_executable_reference() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 16);
+    assert_eq!(checked, 18);
     assert!(help
         .lines()
         .any(|l| l.starts_with("spanpaw search ") && l.matches("examples/").count() >= 2));

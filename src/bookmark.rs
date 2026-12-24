@@ -24,11 +24,11 @@ const OVERRIDES: [&str; 5] = [
 pub fn command() -> Command {
     Command::new("next")
         .about("Continue from a trusted --save-next file under the same root")
-        .arg(Arg::new("bookmark").required(true).value_name("BOOKMARK"))
         .after_help(crate::cli_help::NEXT)
         .defer(overrides)
 }
-fn overrides(mut cmd: Command) -> Command {
+fn overrides(cmd: Command) -> Command {
+    let mut cmd = cmd.arg(Arg::new("bookmark").required(true).value_name("BOOKMARK"));
     for field in Op::Read.fields(false) {
         if OVERRIDES.contains(&field.key) {
             cmd = cmd.arg(Arg::new(field.key).long(field.long).help(field.help));

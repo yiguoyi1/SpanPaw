@@ -16,6 +16,16 @@ pub(super) enum Scalar<'a> {
     Other(Value),
 }
 
+impl Scalar<'_> {
+    pub(super) fn matches(&self, test: &Condition) -> bool {
+        match self {
+            Self::Text(text) => test.matches_string(text),
+            Self::Integer(n) => test.matches_integer(*n),
+            Self::Other(v) => test.matches_json(v),
+        }
+    }
+}
+
 struct FieldValue;
 impl<'de> serde::Deserialize<'de> for Scalar<'de> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -63,11 +73,11 @@ struct Matches<'a, 'de> {
 }
 
 impl<'de> Visitor<'de> for Matches<'_, 'de> {
-    type Value = bool;
+    type Value = u64;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an object")
     }
-    fn visit_map<A: MapAccess<'de>>(mut self, mut row: A) -> Result<bool, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(mut self, mut row: A) -> Result<u64, A::Error> {
         let mut passed = 0u64;
         let mut seen = 0u64;
         while let Some(key) = row.next_key::<&str>()? {
@@ -92,11 +102,7 @@ impl<'de> Visitor<'de> for Matches<'_, 'de> {
                     if test.field.name == key {
                         let bit = 1u64 << i;
                         test.field.seen = true;
-                        let ok = match &value {
-                            Scalar::Text(text) => test.matches_string(text),
-                            Scalar::Integer(n) => test.matches_integer(*n),
-                            Scalar::Other(v) => test.matches_json(v),
-                        };
+                        let ok = value.matches(test);
                         if ok {
                             passed |= bit;
                         } else {
@@ -111,7 +117,7 @@ impl<'de> Visitor<'de> for Matches<'_, 'de> {
                 }
             }
         }
-        Ok(passed.count_ones() as usize == self.tests.len())
+        Ok(passed)
     }
 }
 
@@ -155,7 +161,7 @@ fn group_one<'a>(
             capture: Some((field, &mut value)),
         })
         .ok()?;
-    Some((pass, value))
+    Some((pass.count_ones() as usize == tests.len(), value))
 }
 
 pub(super) fn group_checked<'a>(
@@ -312,7 +318,15 @@ pub(super) fn array_decision(
     tests: &mut [Condition],
     editing: bool,
 ) -> Option<(bool, usize)> {
-    let tail = tail.as_ref();
+    let (passed, len) = array_mask(tail.as_ref(), tests, editing)?;
+    Some((passed.count_ones() as usize == tests.len(), len))
+}
+
+pub(super) fn array_mask(
+    tail: &[u8],
+    tests: &mut [Condition],
+    editing: bool,
+) -> Option<(u64, usize)> {
     if tests.is_empty() || tests.len() > u64::BITS as usize || !tail.starts_with(b"{") {
         return None;
     }
@@ -358,6 +372,14 @@ pub(super) fn decide_checked(text: &str, tests: &mut [Condition], editing: bool)
         }
         return serde_json::from_str::<IgnoredAny>(text).ok().map(|_| true);
     }
+    let pass = mask_checked(text, tests, editing)?;
+    Some(pass.count_ones() as usize == tests.len())
+}
+
+/// One bit per predicate. The last occurrence of a duplicate key wins.
+/// Call after the same character and depth checks as decide_checked.
+pub(super) fn mask_checked(text: &str, tests: &mut [Condition], editing: bool) -> Option<u64> {
+    debug_assert!(tests.len() <= u64::BITS as usize);
     let mut reader = serde_json::Deserializer::from_str(text);
     let pass = reader
         .deserialize_map(Matches {

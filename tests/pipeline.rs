@@ -508,6 +508,202 @@ fn edit_scan_cap_includes_a_shared_recheck_and_backup_pass() {
 }
 
 #[test]
+fn count_groups_match_independent_requests_for_sparse_typed_and_nested_values() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let raw = concat!(
+        "\u{feff}{\"x\":0,\"x\":1,\"m\":{\"v\":2},\"s\":\"中\"}\r\n",
+        "{\"x\":\"1\",\"m\":{\"v\":null},\"s\":\"a\"}\n",
+        "{\"x\":1.0,\"m\":{\"v\":3}}\r\n",
+        "{\"x\":9007199254740993,\"m\":{\"v\":4}}\n",
+        "{\"\\u0078\":null,\"s\":\"\\ud83d\\ude00\"}\n",
+        "{}"
+    );
+    let flat = json!({"steps":[
+        {"id":"all","op":"query","resource":"rows.ndjson","count":true},
+        {"id":"number","op":"query","resource":"./rows.ndjson","where":["x === 1"],"count":true},
+        {"id":"both","op":"query","resource":"rows.ndjson","where":["x = 1","s = 中"],"count":true},
+        {"id":"null","op":"query","resource":"rows.ndjson","where":["x === null"],"count":true},
+        {"id":"integer","op":"query","resource":"rows.ndjson","where":["x > 9007199254740992"],"count":true},
+        {"id":"emoji","op":"query","resource":"rows.ndjson","where":["s = 😀"],"count":true},
+        {"id":"last","op":"query","resource":"rows.ndjson","where":["x = 0"],"count":true}
+    ],"return":["all","number","both","null","integer","emoji","last"]});
+    let pointers = json!({"steps":[
+        {"id":"first","op":"query","resource":"rows.ndjson","where":["/m/v >= 3"],"pointers":true,"count":true},
+        {"id":"second","op":"query","resource":"rows.ndjson","where":["/m/v === null"],"pointers":true,"count":true}
+    ],"return":["first","second"]});
+    let mut mixed = pointers.clone();
+    mixed["steps"][1]["where"] = json!(["/s = 中", "/m/v >= 2"]);
+    for bytes in [
+        raw.as_bytes().to_vec(),
+        raw.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+    ] {
+        fs::write(root.join("rows.ndjson"), bytes).unwrap();
+        for (body, counts) in [
+            (&flat, &[6, 2, 1, 1, 1, 1, 0][..]),
+            (&pointers, &[2, 1]),
+            (&mixed, &[2, 1]),
+        ] {
+            let result = plan(root, body, 0);
+            let rpc = session(
+                root,
+                &["--tools", "query,pipeline", "--structured-only"],
+                body,
+            );
+            assert_eq!(rpc[2]["result"]["structuredContent"], result);
+            for (step, &n) in body["steps"].as_array().unwrap().iter().zip(counts) {
+                let id = step["id"].as_str().unwrap();
+                let solo = plan(root, &json!({"steps":[step]}), 0);
+                assert_eq!(result["results"][id], solo["results"][id]);
+                assert_eq!(result["results"][id]["count"], n, "{id}");
+            }
+        }
+    }
+}
+
+#[test]
+fn count_groups_stop_at_the_first_error_and_respect_the_scan_and_output_caps() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    let len = fs::metadata(root.join("traffic.jsonl")).unwrap().len();
+    let body = json!({"steps":[
+        {"id":"one","op":"query","resource":"traffic.jsonl","where":["status >= 500"],"count":true},
+        {"id":"two","op":"query","resource":"traffic.jsonl","count":true},
+        {"id":"three","op":"query","resource":"traffic.jsonl","where":["status < 300"],"count":true}
+    ],"return":["one","two","three"]});
+    let all = plan(root, &body, 0);
+    let mut tight = body.clone();
+    tight["max_scan_bytes"] = json!(len * 3);
+    assert_eq!(plan(root, &tight, 0), all);
+    for (cap, failed) in [(len, "two"), (len * 3 - 1, "three")] {
+        tight["max_scan_bytes"] = cap.into();
+        let result = plan(root, &tight, 5);
+        assert_eq!(result["failed"], failed);
+        assert_eq!(result["error"]["code"], "SCAN_LIMIT");
+    }
+    let mut small = body.clone();
+    small["max_bytes"] = all.to_string().len().into();
+    let result = plan(root, &small, 2);
+    assert_eq!(result["failed"], "three");
+    assert_eq!(result["completed"], 2);
+
+    let mut missing = body.clone();
+    missing["steps"][1]["where"] = json!(["unknown = value"]);
+    let out = plan(root, &missing, 2);
+    assert_eq!(out["failed"], "two");
+    assert_eq!(out["completed"], 1);
+    assert_eq!(out["error"]["code"], "FIELD_NOT_FOUND");
+    missing["steps"][0]["expect_count"] = json!(0);
+    assert_eq!(plan(root, &missing, 4)["failed"], "one");
+    fs::write(root.join("traffic.jsonl"), b"{\"status\":503}\n{INVALID}").unwrap();
+    let out = plan(root, &missing, 3);
+    assert_eq!(out["failed"], "one");
+    assert_eq!(out["error"]["code"], "INVALID_DATA");
+
+    let csv = json!({"steps":[
+        {"id":"ok","op":"query","resource":"x.csv","where":["id > 0"],"count":true},
+        {"id":"bad","op":"query","resource":"x.csv","where":["absent = x"],"count":true}
+    ]});
+    fs::write(root.join("x.csv"), "id\n1\n2\n").unwrap();
+    assert_eq!(plan(root, &csv, 2)["failed"], "bad");
+    fs::write(root.join("x.csv"), "id\n1,2\n").unwrap();
+    assert_eq!(plan(root, &csv, 3)["failed"], "ok");
+}
+
+#[test]
+fn independent_counts_preserve_errors_budget_guards_and_earlier_commits() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let log = format!("{}\r\n", "x".repeat(254)).repeat(4096);
+    let table = format!(
+        "v,note\n{}",
+        format!("1,{}\n", "a".repeat(253)).repeat(2048)
+    );
+    let data = format!("{{\"n\":2,\"s\":\"{}\"}}\n", "b".repeat(240)).repeat(2048);
+    fs::write(root.join("a.log"), &log).unwrap();
+    fs::write(root.join("b.csv"), &table).unwrap();
+    fs::write(root.join("c.jsonl"), &data).unwrap();
+    fs::write(root.join("d.log"), &log).unwrap();
+    let total = 2 * log.len() + table.len() + data.len();
+    let steps = json!([
+        {"id":"a","op":"search","resource":"a.log","contains":"xx","count":true},
+        {"id":"b","op":"query","resource":"b.csv","where":["v = 1"],"count":true},
+        {"id":"c","op":"query","resource":"c.jsonl","where":["n > 1"],"count":true},
+        {"id":"d","op":"search","resource":"d.log","contains":"missing","count":true}
+    ]);
+    let mut body = json!({"steps":steps,"return":["d","c","b","a"],"max_scan_bytes":total});
+    let out = plan(root, &body, 0);
+    for (id, n) in [("a", 4096), ("b", 2048), ("c", 2048), ("d", 0)] {
+        assert_eq!(out["results"][id]["count"], n);
+        assert_eq!(out["results"][id]["exact"], true);
+    }
+    let rpc = session(
+        root,
+        &["--tools", "pipeline,search,query", "--structured-only"],
+        &body,
+    );
+    assert_eq!(rpc[2]["result"]["structuredContent"], out);
+    body["max_scan_bytes"] = (total - 1).into();
+    let tight = plan(root, &body, 5);
+    assert_eq!(tight["failed"], "d");
+    assert_eq!(tight["error"]["code"], "SCAN_LIMIT");
+    body["max_scan_bytes"] = total.into();
+    body["steps"][2]["if_version"] = "stale".into();
+    assert_eq!(plan(root, &body, 4)["error"]["code"], "VERSION_CONFLICT");
+    body["steps"][0]["expect_count"] = json!(0);
+    assert_eq!(plan(root, &body, 4)["failed"], "a");
+
+    // The late error in b has priority over a quicker failure in c.
+    fs::write(root.join("b.csv"), format!("{table}wrong\n")).unwrap();
+    fs::write(root.join("c.jsonl"), format!("broken\n{data}")).unwrap();
+    let failed = plan(root, &json!({"steps":steps}), 3);
+    assert_eq!(failed["failed"], "b");
+    assert_eq!(failed["completed"], 1);
+    let mut mixed = vec![
+        json!({"id":"original","op":"read","resource":"a.log","bytes":"0:4","return":"ref"}),
+        json!({"id":"keep","op":"write","from_ref":"original","resource":"saved"}),
+    ];
+    mixed.extend(steps.as_array().unwrap().iter().cloned());
+    mixed.push(json!({"id":"later","op":"write","from_ref":"original","resource":"never"}));
+    let partial = plan(root, &json!({"steps":mixed}), 5);
+    assert_eq!(partial["failed"], "b");
+    assert_eq!(partial["committed"], json!(["keep"]));
+    assert_eq!(partial["completed"], 3);
+    assert_eq!(fs::read(root.join("saved")).unwrap(), b"xxxx");
+    assert!(!root.join("never").exists());
+}
+
+#[test]
+fn count_groups_cross_worker_windows_and_split_at_sixty_four_predicates() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let raw = format!("{{\"x\":1,\"f\":\"{}\"}}\r\n{{\"x\":2}}\n", "x".repeat(120));
+    let n = 33000;
+    let data = format!("\u{feff}{}{{\"x\":1}}", raw.repeat(n));
+    assert!(data.len() > 4 << 20);
+    fs::write(root.join("x.jsonl"), data).unwrap();
+    let body = json!({"steps":[
+        {"id":"a","op":"query","resource":"x.jsonl","count":true,"where":["x === 1"]},
+        {"id":"b","op":"query","resource":"x.jsonl","count":true,"where":["x = 2"]},
+        {"id":"all","op":"query","resource":"x.jsonl","count":true}
+    ],"return":["a","b","all"]});
+    let result = plan(root, &body, 0);
+    assert_eq!(result["results"]["a"]["count"], n + 1);
+    assert_eq!(result["results"]["b"]["count"], n);
+    assert_eq!(result["results"]["all"]["count"], 2 * n + 1);
+    fs::write(root.join("x.jsonl"), "{\"x\":1}\n{\"x\":2}\n").unwrap();
+    let mut body = body;
+    body["steps"][0]["where"] = json!(vec!["x > 0"; 63]);
+    let result = plan(root, &body, 0);
+    assert_eq!(result["results"]["a"]["count"], 2);
+    assert_eq!(result["results"]["b"]["count"], 1);
+    assert_eq!(result["results"]["all"]["count"], 2);
+    body["steps"][1]["where"] = json!(["x > 1", "x < 3"]);
+    assert_eq!(plan(root, &body, 0), result);
+}
+
+#[test]
 fn unfiltered_count_still_requires_well_formed_json_objects() {
     let tmp = workspace();
     let root = tmp.path();
@@ -1096,6 +1292,50 @@ fn document_spans_export_an_array_then_one_object_without_reencoding() {
     );
     assert_eq!(fs::read(root.join("one.json")).unwrap(), wide(hit));
     assert_eq!(fs::read(root.join("price.txt")).unwrap(), wide("1.2300"));
+}
+
+#[test]
+fn counts_keep_array_paths_distinct_and_validate_every_element() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let path = root.join("mixed.dat");
+    let data =
+        r#"{"a/b":[{"x":1,"k":{"v":"中"}},{"\u0078":3,"k":{"v":null}},{}],"other":[{"x":3}]}"#;
+    let body = json!({"steps":[
+        {"id":"all","op":"query","resource":"mixed.dat","array":"/a~1b","count":true},
+        {"id":"some","op":"query","resource":"mixed.dat","array":"/a~1b","where":["x > 0"],"count":true,"if_version_ref":"all"},
+        {"id":"one","op":"query","resource":"mixed.dat","array":"/a~1b","pointers":true,"where":["/k/v = 中"],"count":true},
+        {"id":"two","op":"query","resource":"mixed.dat","array":"/a~1b","pointers":true,"where":["/k/v === null","/x >= 3"],"count":true},
+        {"id":"diff","op":"query","resource":"mixed.dat","array":"/other","pointers":true,"count":true}
+    ],"return":["all","some","one","two","diff"]});
+    for bytes in [
+        data.as_bytes().to_vec(),
+        format!("\u{feff}{data}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect(),
+    ] {
+        fs::write(&path, bytes).unwrap();
+        let result = plan(root, &body, 0);
+        let rpc = session(
+            root,
+            &["--tools", "query,pipeline", "--structured-only"],
+            &body,
+        );
+        assert_eq!(rpc[2]["result"]["structuredContent"], result);
+        for (id, n) in [("all", 3), ("some", 2), ("one", 1), ("two", 1), ("diff", 1)] {
+            assert_eq!(result["results"][id]["count"], n, "{id}");
+        }
+        let mut missing = body.clone();
+        missing["steps"][1]["where"] = json!(["absent = 1"]);
+        assert_eq!(plan(root, &missing, 2)["failed"], "some");
+    }
+    for bad in [r#"{"a/b":[{"x":1},2]}"#, r#"{"a/b":[{"x":1},{}]} trailing"#] {
+        fs::write(&path, bad).unwrap();
+        let error = plan(root, &body, 3);
+        assert_eq!(error["failed"], "all");
+        assert_eq!(error["error"]["code"], "INVALID_DATA");
+    }
 }
 
 #[test]

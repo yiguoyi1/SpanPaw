@@ -1,7 +1,7 @@
 """Check whether advertising io_pipeline changes ordinary read-only MCP calls.
 
 Use both server start orders. Compare one count, repeated independent counts,
-a batch, a sequential plan and optional ripgrep. No model is involved.
+a batch, an ordered plan and optional ripgrep. No model is involved.
 """
 from __future__ import annotations
 

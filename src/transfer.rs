@@ -18,7 +18,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 const PIPE_DEFAULT: u64 = 64 * 1024 * 1024;
 const INLINE_MAX: usize = 64 * 1024;
@@ -59,6 +59,16 @@ fn input_error(err: Fault) -> Fault {
 fn short() -> Fault {
     Fault::arg("A transfer range must be nonempty and fully available.")
 }
+/// A byte selection need never fetch an unrelated tail. Grow the buffer
+/// only for long contiguous file transfers, retaining the stream defaults.
+fn transfer_block(input: &mut Input, remain: u64) -> Result<&[u8]> {
+    if !input.is_pipe() && remain >= crate::source::SCAN_BLOCK as u64 {
+        input.scan_block()
+    } else {
+        input.fill_up_to(remain)
+    }
+}
+
 enum Source {
     Inline(Vec<u8>),
     Stream(Box<Input>),
@@ -117,6 +127,94 @@ impl Source {
         }
         Ok(Self::Inline(data))
     }
+    /// Only sizes known without consuming the source. Pipes, filtered
+    /// copies and line windows retain their streaming validation.
+    fn transfer_len(&self, req: &Request) -> Result<Option<u64>> {
+        let size = match self {
+            Self::Inline(bytes) => bytes.len() as u64,
+            Self::Stream(input) => {
+                let Some(len) = input.len.filter(|_| !req.selected_copy()) else {
+                    return Ok(None);
+                };
+                match req.selection()? {
+                    None => len,
+                    Some(("bytes", span)) => {
+                        if span.start == span.end || span.end > len {
+                            return Err(short());
+                        }
+                        span.end - span.start
+                    }
+                    _ => return Ok(None),
+                }
+            }
+        };
+        if req.num("max_input_bytes").is_some_and(|cap| size > cap) {
+            return Err(too_large());
+        }
+        Ok(Some(size))
+    }
+
+    /// Only for a version-guarded equal-size replacement. Stop at the first
+    /// different block. Delivery can reuse that block or seek back to the
+    /// start of the file selection. Neither pipes nor filters enter here.
+    fn equals<R: Read + Seek>(
+        &mut self,
+        req: &Request,
+        original: &mut R,
+        len: u64,
+    ) -> Result<bool> {
+        if len == 0 {
+            return Ok(true);
+        }
+        let mut scratch = vec![0; len.min(crate::source::SCAN_BLOCK as u64) as usize];
+        let mut matches = |data: &[u8], original: &mut R| -> Result<bool> {
+            for part in data.chunks(scratch.len()) {
+                let before = &mut scratch[..part.len()];
+                original
+                    .read_exact(before)
+                    .map_err(|err| match err.kind() {
+                        io::ErrorKind::UnexpectedEof => Fault::conflict(),
+                        _ => err.into(),
+                    })?;
+                if before != part {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        let input = match self {
+            Self::Inline(bytes) => return matches(bytes, original),
+            Self::Stream(input) => input,
+        };
+        let start = req.selection()?.map_or(0, |(_, span)| span.start);
+        let mut segment = |offset: u64, mut left: u64| -> Result<bool> {
+            input.seek(start + offset)?;
+            if offset != 0 {
+                original.seek(SeekFrom::Start(offset))?;
+            }
+            while left > 0 {
+                let part = transfer_block(input, left)?;
+                if part.is_empty() {
+                    return Err(Fault::conflict());
+                }
+                let n = left.min(part.len() as u64) as usize;
+                if !matches(&part[..n], original)? {
+                    return Ok(false);
+                }
+                input.advance(n);
+                left -= n as u64;
+            }
+            Ok(true)
+        };
+        // A different prefix or suffix proves a change. If both match,
+        // compare the entire interior too, without rereading either end.
+        let edge = crate::source::BLOCK as u64;
+        if len < 4 * edge {
+            return segment(0, len);
+        }
+        Ok(segment(0, edge)? && segment(len - edge, edge)? && segment(edge, len - 2 * edge)?)
+    }
+
     fn describe(&self, req: &Request) -> Value {
         match self {
             Self::Inline(_) => json!({"kind":"inline"}),
@@ -231,7 +329,7 @@ impl Source {
             input.seek(span.start)?;
             while input.position() < end {
                 let remain = end - input.position();
-                let block = input.fill()?;
+                let block = transfer_block(input, remain)?;
                 if block.is_empty() {
                     break;
                 }
@@ -431,11 +529,27 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     receipt["bytes_written"] = 0.into();
     receipt["version"] = Value::Null;
     ensure_budget(budget, &receipt)?;
-    let mut out = dst.result(None)?;
-    if mode == "append" {
-        dst.append_prefix(&mut out, req.s("text").map(|_| settings.0))?;
-    }
-    let written = {
+    let input_size = source.transfer_len(req)?;
+    let mut unchanged = None;
+    let mut out = if mode == "append" {
+        dst.append_stage(input_size, req.s("text").map(|_| settings.0))?
+    } else if let (Some(size), "replace", false) = (input_size, mode, dst.plan()) {
+        // Reject an impossible contract before comparing two large files.
+        dst.check_size(size)?;
+        let (old, len) = dst.original()?;
+        if size == len {
+            let same = source.equals(req, old, len)?;
+            unchanged = same.then_some(len);
+            dst.compared(len, !same)?
+        } else {
+            dst.result(input_size)?
+        }
+    } else {
+        dst.result(input_size)?
+    };
+    let written = if let Some(n) = unchanged {
+        n
+    } else {
         let mut sink = Sink {
             writer: &mut out,
             written: 0,
@@ -596,6 +710,125 @@ mod text_copy_tests {
             let n = self.1.min(out.len());
             self.0.read(&mut out[..n])
         }
+    }
+
+    #[test]
+    fn byte_copies_stop_at_the_requested_end_and_equal_replacements_skip_staging() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let do_write = |args: Value| {
+            let opts = args.as_object().unwrap().clone();
+            let budget = Budget::new(&opts);
+            let req = Request::parse(crate::contract::Op::Write, opts, false).unwrap();
+            publish::STAGES.set(0);
+            crate::source::LOADED.set(0);
+            write(&req, &scope, budget).unwrap()
+        };
+        let file = tmp.path().join("source.bin");
+        let mut raw = vec![b'x'; 3 * crate::source::SCAN_BLOCK + 17];
+        raw[16] = b'y';
+        std::fs::write(&file, &raw).unwrap();
+        let copied = do_write(json!({"resource":"chunk","from":"source.bin","bytes":"2:17"}));
+        assert_eq!(copied["bytes_written"], 15);
+        assert_eq!(std::fs::read(tmp.path().join("chunk")).unwrap(), raw[2..17]);
+        assert_eq!(crate::source::LOADED.get(), 15);
+        let target = tmp.path().join("target.bin");
+        std::fs::write(&target, &raw).unwrap();
+        let version = crate::scope::version(&std::fs::File::open(&target).unwrap()).unwrap();
+        let args = json!({"resource":"target.bin","from":"source.bin","mode":"replace","if_version":version,"backup":"orig"});
+        let same = do_write(args.clone());
+        assert_eq!(same["committed"], false);
+        assert_eq!(same["version"], version);
+        assert_eq!(same["input_bytes"], raw.len());
+        assert_eq!(crate::source::LOADED.get(), raw.len() as u64);
+        assert_eq!(publish::STAGES.get(), 0);
+        let old = raw.clone();
+        *raw.last_mut().unwrap() = b'z';
+        std::fs::write(&file, &raw).unwrap();
+        let changed = do_write(args);
+        assert_eq!(changed["committed"], true);
+        assert_eq!(changed["bytes_written"], raw.len());
+        // A changed suffix need not read two full files before writing.
+        assert!(crate::source::LOADED.get() <= (raw.len() + 2 * crate::source::BLOCK) as u64);
+        assert_eq!(std::fs::read(target).unwrap(), raw);
+        assert_eq!(std::fs::read(tmp.path().join("orig")).unwrap(), old);
+        // Equal ends still require a full interior comparison. The tail is
+        // relative to the selected range, not the end of the source file.
+        let target = tmp.path().join("target.bin");
+        let version = crate::scope::version(&std::fs::File::open(&target).unwrap()).unwrap();
+        let mut wrapped = vec![b'a'; 33];
+        wrapped.extend_from_slice(&raw);
+        wrapped.extend_from_slice(b"not selected");
+        std::fs::write(&file, &wrapped).unwrap();
+        let select = json!({"resource":"target.bin","from":"source.bin","mode":"replace",
+            "bytes":format!("33:{}", 33 + raw.len()),"if_version":version});
+        assert_eq!(do_write(select.clone())["committed"], false);
+        assert_eq!(crate::source::LOADED.get(), raw.len() as u64);
+        wrapped[33 + raw.len() / 2] = b'm';
+        std::fs::write(&file, &wrapped).unwrap();
+        assert_eq!(do_write(select)["committed"], true);
+        assert_eq!(std::fs::read(target).unwrap(), wrapped[33..33 + raw.len()]);
+    }
+
+    #[test]
+    fn known_transfer_sizes_reject_before_staging_or_reading_a_large_source() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let path = tmp.path().join("target.log");
+        std::fs::write(&path, vec![b'x'; 1 << 20]).unwrap();
+        std::fs::write(tmp.path().join("source"), vec![b'a'; 2 << 20]).unwrap();
+        let version = crate::scope::version(&std::fs::File::open(&path).unwrap()).unwrap();
+        let request = |mut args: Value| {
+            args["if_version"] = json!(version);
+            if args.get("mode").is_none() {
+                args["mode"] = json!("append");
+            }
+            args["resource"] = json!("target.log");
+            let opts = args.as_object().unwrap().clone();
+            let budget = Budget::new(&opts);
+            let req = Request::parse(crate::contract::Op::Write, opts, false).unwrap();
+            publish::STAGES.set(0);
+            crate::source::LOADED.set(0);
+            write(&req, &scope, budget)
+        };
+        for (args, code) in [
+            (json!({"from":"source","expect_bytes":0}), "INVALID_DATA"),
+            (
+                json!({"from":"source","bytes":"0:1048576","mode":"replace","expect_bytes":10}),
+                "INVALID_DATA",
+            ),
+            (
+                json!({"from":"source","bytes":"4:19","expect_bytes":15}),
+                "INVALID_DATA",
+            ),
+            (
+                json!({"from":"source","bytes":"0:9999999"}),
+                "INVALID_ARGUMENT",
+            ),
+            (json!({"from":"source","max_input_bytes":1}), "INPUT_LIMIT"),
+            (json!({"text":"㊣","expect_bytes":1}), "INVALID_DATA"),
+            (json!({"base64":"YWI=","max_input_bytes":1}), "INPUT_LIMIT"),
+        ] {
+            assert_eq!(request(args).unwrap_err().code, code);
+            assert_eq!(publish::STAGES.get(), 0);
+            assert_eq!(crate::source::LOADED.get(), 0);
+        }
+        let noop = request(json!({"base64":"","backup":"none"})).unwrap();
+        assert_eq!(noop["committed"], false);
+        assert_eq!(noop["version"], version);
+        assert_eq!(publish::STAGES.get(), 0);
+        assert!(!tmp.path().join("none").exists());
+        assert_eq!(std::fs::read(&path).unwrap(), vec![b'x'; 1 << 20]);
     }
 
     #[test]

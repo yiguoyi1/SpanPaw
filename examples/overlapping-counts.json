@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "id": "failed", "op": "query", "resource": "examples/traffic.jsonl",
+      "pointers": true, "where": ["/http/status >= 500"], "count": true
+    },
+    {
+      "id": "recent", "op": "query", "resource": "examples/traffic.jsonl",
+      "pointers": true, "where": ["/http/status >= 500", "/request >= 16"],
+      "count": true, "if_version_ref": "failed"
+    },
+    {
+      "id": "web", "op": "query", "resource": "examples/traffic.jsonl",
+      "pointers": true, "where": ["/http/status >= 500", "/service = web"],
+      "count": true, "if_version_ref": "failed"
+    }
+  ],
+  "return": ["failed", "recent", "web"]
+}

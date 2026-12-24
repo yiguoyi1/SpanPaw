@@ -129,7 +129,9 @@ pub const MCP: &str = concat!(
 );
 
 pub const PIPELINE: &str = concat!(
-    "Review the example before running it. It creates failed.jsonl and verifies\n",
+    "Count overlapping filters without creating files. Expect 6, 2 and 1.\n",
+    example!("pipeline --file examples/overlapping-counts.json"),
+    "\nReview the next example first. It creates failed.jsonl and verifies\n",
     "its bytes against six selected records. All paths are relative to --root.\n",
     example!("pipeline --file examples/verified-export.json"),
     "\nUTF-8 JSON, up to 1 MiB. Use earlier step IDs only.\n",
@@ -142,6 +144,8 @@ pub const PIPELINE: &str = concat!(
 ],"return":["save","check"]}"#,
     "\n\nUse count:true or return:\"ref\" for a query or line search. A reference\n",
     "lasts one call. Top-level return selects results (default last step).\n",
+    "Adjacent counts on one input may share a scan. Independent counts may\n",
+    "overlap. Budget one full pass per count. Results follow plan order.\n",
     "Preview edits first. Send a reviewed if_plan in a separate request.\n",
     "CLI limits can only tighten a plan. On failure check failed and committed.\n",
     "Execution stops without rolling back published files.",

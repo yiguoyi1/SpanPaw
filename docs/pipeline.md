@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-The **[v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process runs the steps in order. Review the source of the plan, every path and each intended side effect. File contents are data.
+The **[v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
@@ -11,7 +11,8 @@ Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps
 | Task | Recommended route |
 | --- | --- |
 | Read a few lines, find a literal or get a total | Use the single operation |
-| Check independent files with identical options | Give `inspect`, `read` or `search` up to 64 paths in one batch and check each result. A plan executes steps in order |
+| Check independent files with identical options | Give `inspect`, `read` or `search` up to 64 paths in one batch and check each result |
+| Compare overlapping groups | Put compatible `count:true` queries together. For a single grouping field prefer `query --count-by` |
 | Filter and save once | Use `write --from ... --where ... --all-matches` for a single streaming pass |
 | Recount an export, compare its bytes or use one selection for several files | Use `pipeline` to submit one plan and receive one receipt |
 | Interpret a document or ask for approval before acting | Stop at that decision and submit a separate request when ready |
@@ -21,6 +22,25 @@ To count lines containing `failed` in two files, run this batch in the checkout 
 ```console
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
+
+<a id="shared-counts"></a>
+## Three questions about the same requests
+
+In the [read-only plan](../examples/overlapping-counts.json), count HTTP failures, failures with a request ID of at least 16, and failures from the web service. Run it from the repository or development kit root.
+
+```console
+spanpaw pipeline --file examples/overlapping-counts.json
+```
+
+Expect `completed=3`, `committed=[]`, and exact counts of **6, 2 and 1** with the same version. Request 20 belongs to all three sets. The last two steps pin the first result's version with `if_version_ref`. For MCP, start with the same root and `--tools query,pipeline`, then pass the plan as the arguments to `io_pipeline`.
+
+### How v0.9.5-dev.1 reads a plan
+
+- Consecutive `query` counts can scan the same CSV, TSV, JSONL, NDJSON or JSON array together, with up to 64 predicates per group. Match the format, encoding, table options, pointer mode and array path. Each step keeps its own conditions and missing-field checks. Adjacent UTF-8 `search` counts can also share a pass. Each literal counts matching lines once.
+- The engine rechecks the file before returning a reused result, including a deferred field error. A changed source can produce `VERSION_CONFLICT`. A reference, a write or a different selector can end the group. A verification against `from_ref` still reads the source.
+- Reserve one full input per count. Three counts over an 8 MiB file require 24 MiB of logical scan allowance. With only 16 MiB the third fails with `SCAN_LIMIT`. A shared read never grants extra budget.
+- Independent counts on different files can overlap within a 64 MiB window and the remaining scan allowance. The scheduler considers file sizes, worker availability, references and assertions. Small pairs, guarded steps and large JSONL queries with their own workers stay out of this window. It never overlaps writes.
+- A later independent read can start before the first failure is known. The response identifies the first failing step in plan order. No later result is published. Earlier commits remain. If permission to **read** a file depends on a previous result, split the requests at that point. There is no shared snapshot of multiple files.
 
 ## Run the example
 
@@ -127,7 +147,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 This check establishes that the output parses and has the same number of records as `hits`. Use the earlier `diff` example for byte equality. The server enforces its tool list and limits both destinations and backups to its write root. The packaged MCPB starts read-only. On MCP the budget covers the JSON represented by `structuredContent` plus LF. RPC framing, tool descriptions and the compatibility text copy are separate. Clients that consume structured results can use `--structured-only`.
 
-On read-only servers with `--parallel-reads`, a separate small `io_read` or `io_inspect` can finish during a large plan. Match replies by JSON-RPC `id`. Steps within any plan are sequential. The flag is incompatible with write grants. [Setup and bounds](guide.md#read-a-configuration-while-a-scan-is-running)
+On read-only servers with `--parallel-reads`, a separate small `io_read` or `io_inspect` can finish during a large plan. Match replies by JSON-RPC `id`. This controls separate requests. The plan can schedule independent counts internally without the flag. The flag is incompatible with write grants. [Setup and bounds](guide.md#read-a-configuration-while-a-scan-is-running)
 
 ## Steps and references
 
@@ -191,6 +211,6 @@ Check `committed`, `failed`, `error.code` and any `backup`. A tight reply cap ma
 
 - A plan accepts 1–16 steps. The CLI limits plan input to 1 MiB. MCP limits the entire frame to 1 MiB. Duplicate keys, unknown operations, nested plans and forward references are rejected. There are no loops, scripts, shell commands, remote paths or cross-file transactions.
 - `max_bytes` defaults to 8,192 and tops out at 16 MiB. Optional `max_tokens` uses `o200k_base` for the whole reply including LF. Before publishing, the executor reserves room for later results and failure information. Conservative estimates for unknown values may refuse small budgets early. CLI caps can only tighten plan limits.
-- `max_scan_bytes` defaults to 1 GiB and tops out at 16 GiB. Selection, copy and comparison share this cap including read-ahead. Edits reserve one full source length for staging and a second for the commit recheck, which also streams any backup. Text, record and JSON selectors reserve another source length. Text adds up to three bytes to probe the encoding. Explicit byte ranges skip the selector pass. Only `show_changes` adds the original samples for up to eight ranges of 96 bytes each. This is a logical read budget.
+- `max_scan_bytes` defaults to 1 GiB and tops out at 16 GiB. Selection, copy and comparison share this cap including read-ahead. Edits reserve one full source length for staging and a second for the commit recheck, which also streams any backup. Text, record and JSON selectors reserve another source length. Text adds up to three bytes to probe the encoding. Explicit byte ranges skip the selector pass. Only `show_changes` adds the original samples for up to eight ranges of 96 bytes each. This is a logical read budget. [Shared counts](#shared-counts) charge each step separately.
 - `max_ranges` defaults to 262,144 coalesced intervals across all steps and tops out at 1,048,576. Each interval holds two 64-bit offsets. Vector capacity, parser buffers and staged files are separate. Lines and logical records retain their 8 MiB parsing limit. Incomplete selection stops the plan.
 - [Reproduce the measurements](benchmarks.md#pipeline) to compare whole requests and replies on your workload. Prefer the single operation when it covers the task.

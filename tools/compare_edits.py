@@ -4,7 +4,8 @@ The default uses a small disposable log. --documents adds 1,000 independent
 edits plus JSON, Word, Excel and ZIP fixtures and requires python-docx,
 openpyxl and XlsxWriter. --mib 1024 writes tens of GiB across multiple runs.
 --pipeline includes the two reviewed-backup cases and a grouped edit with
-a post-commit check. Use a drive with sufficient space. Windows I/O counters
+a post-commit check. --transfers adds file replacement, rejected lengths,
+empty appends and 15-byte slices. Use sufficient space. Windows I/O counters
 include pipes, metadata and cache traffic. They do not measure SSD traffic.
 """
 
@@ -506,6 +507,111 @@ def io_suite(mib, num):
         }
 
 
+def transfer_suite(mib, num):
+    """Compare equal-length files before replacing. Check both files after each round."""
+    with folder("replace-") as root, Server() as server:
+        src, dst, stage = (root / name for name in ("src.bin", "dst.bin", "stage.bin"))
+        _, _, original, _ = prepare(src, mib)
+        size = src.stat().st_size
+        shutil.copyfile(src, dst)
+        offsets = {"first": 0, "middle": size // 2, "last": size - 1}
+        cases = {
+            op + "/" + method: (op, method)
+            for op in ("same", *offsets) for method in ("sp_version", "py_compare_stage")
+        }
+        for op in ("reject", "empty_append", "slice"):
+            cases[op + "/sp_version"] = (op, "sp_version")
+        cases["slice/py_sync"] = ("slice", "py_sync")
+        if options.cmp:
+            cases["same/cmp_cli"] = ("same", "cmp_cli")
+        cases["same/sp_cli"] = ("same", "sp_cli")
+        server.call("ping")
+
+        def compared_copy():
+            with src.open("rb") as a, dst.open("rb") as b:
+                while block := a.read(MiB):
+                    if block != b.read(MiB):
+                        a.seek(0)
+                        sync_copy(stage, lambda dest: shutil.copyfileobj(a, dest, MiB))
+                        break
+                else:
+                    assert b.read(1) == b""
+                    return False
+            os.replace(stage, dst)
+            return True
+
+        def copy15():
+            with src.open("rb") as f:
+                f.seek(2)
+                sync_copy(stage, lambda dest: dest.write(f.read(15)))
+
+        with src.open("rb") as f:
+            f.seek(2)
+            selected = f.read(15)
+
+        def run(key, case, i):
+            op, method = case
+            change = op in offsets
+            if change:
+                with dst.open("r+b") as f:
+                    f.seek(offsets[op])
+                    assert f.write(b"!") == 1
+                    f.flush()
+                    os.fsync(f.fileno())
+                assert digest(dst) != original
+            before = dst.stat()
+            if method == "cmp_cli":
+                _, m = command([options.cmp, "-s", src.name, dst.name], root)
+            elif method == "py_compare_stage":
+                changed, m = measure(compared_copy)
+                assert changed == change
+            elif method == "py_sync":
+                _, m = measure(copy15)
+            elif op == "slice":
+                args = {"resource": rel(stage), "from": rel(src), "bytes": "2:17"}
+                done, m = request(server, "write", args)
+                assert done["committed"] and done["bytes_written"] == 15
+            else:
+                info, inspect = request(server, "inspect", {"resource": rel(dst)})
+                args = {"resource": rel(dst), "if_version": info["version"]}
+                if op == "empty_append":
+                    args.update(mode="append", base64="")
+                else:
+                    args.update({"mode": "replace", "from": rel(src)})
+                if op == "reject":
+                    args["expect_bytes"] = size + 1
+                    (error, _), m = measure(
+                        lambda: server.call("write", args, err=True), getattr(server.p, "_handle", None)
+                    )
+                    assert error["structuredContent"]["error"]["code"] == "INVALID_DATA"
+                else:
+                    if method == "sp_cli":
+                        out, m = command(
+                            [E, "write", rel(dst), "--from", rel(src), "--mode", "replace",
+                             "--if-version", info["version"]], D
+                        )
+                        done = json.loads(out)
+                    else:
+                        done, m = request(server, "write", args)
+                    assert done["committed"] == done["changed"] == change, key
+                    assert done["bytes_written"] == (size if change else 0)
+                    m["receipt_B"] = done["bytes_written"]
+                m.update(inspect_ms=inspect["total"], including_inspect=inspect["total"] + m["total"])
+            if op == "slice":
+                assert stage.read_bytes() == selected
+                stage.unlink()
+            if not change:
+                after = dst.stat()
+                assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+            assert set(root.iterdir()) == {src, dst}
+            assert digest(dst) == digest(src) == original
+            return m
+
+        return {"size_mib": mib, "source": original, "results": rounds(
+            cases, num, 0 if mib >= 1024 else 1, 193, run
+        )}
+
+
 N_JSON = 125000
 N_XLSX = 10000
 N_DOCX = 2000
@@ -858,6 +964,8 @@ def parse():
     p.add_argument("--mib", type=int, default=8, help="size of generated log, 0 skips this test")
     p.add_argument("--runs", type=int, default=3, help="paired rounds for the log")
     p.add_argument("--documents", action="store_true")
+    p.add_argument("--transfers", action="store_true", help="Check replace, short transfers and rejected lengths")
+    p.add_argument("--cmp", help="optional GNU cmp path for --transfers")
     p.add_argument("--pipeline", action="store_true", help="also time reviewed backups and, with --documents, a grouped pipeline edit")
     p.add_argument("--rounds", type=int, default=5, help="paired rounds for the document suite")
     p.add_argument("--jq", help="optional jq path")
@@ -870,7 +978,11 @@ def parse():
         p.error("Use 1..4096 MiB or 0 with --documents")
     if min(args.runs, args.rounds) < 1:
         p.error("At least one run required")
-    for key in ("jq", "dd", "sed"):
+    if args.transfers and not args.mib:
+        p.error("--transfers needs a positive --mib")
+    if args.cmp and not args.transfers:
+        p.error("--cmp needs --transfers")
+    for key in ("jq", "dd", "sed", "cmp"):
         name = getattr(args, key)
         if name:
             tool = shutil.which(name)
@@ -910,6 +1022,8 @@ if __name__ == "__main__":
             if options.mib >= 1024:
                 io_suite(2, 1)
             report["log"] = io_suite(options.mib, options.runs)
+            if options.transfers:
+                report["transfers"] = transfer_suite(options.mib, options.runs)
         if options.documents:
             report["documents"] = suite(options.rounds)
     print(json.dumps(report, ensure_ascii=False, indent=2))

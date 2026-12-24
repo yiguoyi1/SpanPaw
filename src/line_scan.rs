@@ -10,7 +10,39 @@ use memchr::{memchr_iter, memmem::Finder, memrchr};
 type Visit<'a> = dyn FnMut(u64, &[u8], u64, u64) -> Result<()> + 'a;
 enum Collect<'a> {
     Count(&'a mut u64),
+    Counts(&'a [Finder<'a>], &'a mut [u64]),
     Ranges(&'a mut Visit<'a>),
+}
+
+/// Share validation and physical reads across independent line counts.
+/// Repeated literals share a finder too. Preserve normal decoder handling
+/// for legacy encodings and literals which can cross a physical terminator.
+pub(crate) fn counts(input: &mut Input, terms: &[&str]) -> Result<Option<Vec<u64>>> {
+    if terms.is_empty()
+        || terms
+            .iter()
+            .any(|s| s.is_empty() || s.contains(['\r', '\n']))
+        || input.encoding()? != Encoding::Utf8
+    {
+        return Ok(None);
+    }
+    let mut unique: Vec<Finder<'_>> = Vec::new();
+    let mut order = Vec::with_capacity(terms.len());
+    for term in terms {
+        let raw = term.as_bytes();
+        let index = unique
+            .iter()
+            .position(|f| f.needle() == raw)
+            .unwrap_or_else(|| {
+                unique.push(Finder::new(raw));
+                unique.len() - 1
+            });
+        order.push(index);
+    }
+    let mut totals = vec![0; unique.len()];
+    let mut reader = LineScan::new(Encoding::Utf8, Some(terms[0]), None);
+    reader.collect(input, None, Collect::Counts(&unique, &mut totals))?;
+    Ok(Some(order.into_iter().map(|i| totals[i]).collect()))
 }
 
 pub struct LineScan<'a> {
@@ -115,6 +147,12 @@ impl<'a> LineScan<'a> {
                         **total += n;
                         n
                     }
+                    Collect::Counts(terms, totals) => {
+                        for (finder, n) in terms.iter().zip(totals.iter_mut()) {
+                            *n += matched_lines(&data[..used], base, finder);
+                        }
+                        0
+                    }
                     Collect::Ranges(emit) => {
                         matching_runs(&data[..used], base, index, needle, emit)?
                     }
@@ -140,11 +178,17 @@ impl<'a> LineScan<'a> {
                 };
                 let line = crate::source::strip_eol(&split[marker..]);
                 crate::source::text(line, index)?;
-                if needle.find(line).is_some() {
-                    match &mut output {
-                        Collect::Count(total) => **total += 1,
-                        Collect::Ranges(emit) => emit(base, &split, index, 1)?,
+                match &mut output {
+                    Collect::Counts(terms, totals) => {
+                        for (finder, n) in terms.iter().zip(totals.iter_mut()) {
+                            *n += u64::from(finder.find(line).is_some());
+                        }
                     }
+                    Collect::Count(total) if needle.find(line).is_some() => **total += 1,
+                    Collect::Ranges(emit) if needle.find(line).is_some() => {
+                        emit(base, &split, index, 1)?
+                    }
+                    _ => {}
                 }
             }
             if let Some(hints) = points.as_deref_mut() {

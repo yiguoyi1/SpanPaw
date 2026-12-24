@@ -342,6 +342,35 @@ impl<'a> Rows<'a> {
         Ok(None)
     }
 
+    /// Reuse the validated document and element boundaries across compatible counts.
+    pub(super) fn counts(mut self, requests: &[&Request]) -> Result<Vec<Result<u64>>> {
+        let masks = self.records.masks(requests);
+        let mut totals = vec![0; masks.len()];
+        let probe = |bytes: &'a [u8], rows: &mut Records| {
+            let bytes = &bytes[..bytes.len().min(MAX_RECORD)];
+            if rows.pointers {
+                return rows.compiled.as_ref()?.array(bytes, &mut rows.filters);
+            }
+            json_filter::array_mask(bytes, &mut rows.filters, false)
+        };
+        while let Some(element) = self.element(Span::ALL, probe)? {
+            if !element.text.starts_with('{') {
+                return Err(Fault::data("Query requires an array of JSON objects."));
+            }
+            self.records.scanned = true;
+            let bits = match element.decoded {
+                Some(bits) => bits,
+                None if self.records.filters.is_empty() => 0,
+                None => {
+                    let obj = json_value(element.text.as_bytes(), "array element")?;
+                    self.records.object_bits(&obj)
+                }
+            };
+            super::counts::tally(bits, &masks, &mut totals);
+        }
+        Ok(self.records.finish_counts(totals, masks))
+    }
+
     fn tally(
         &mut self,
         span: Span,
@@ -402,10 +431,17 @@ enum Decision {
 
 /// Bound speculative decoding even if the next element is oversized.
 fn probe(bytes: &[u8], records: &mut Records) -> Option<(Decision, usize)> {
-    if records.pointers {
-        return None;
-    }
     let bytes = &bytes[..bytes.len().min(MAX_RECORD)];
+    if records.pointers {
+        let (bits, len) = records
+            .compiled
+            .as_ref()?
+            .array(bytes, &mut records.filters)?;
+        return Some((
+            Decision::Filter(bits.count_ones() as usize == records.filters.len()),
+            len,
+        ));
+    }
     if records.can_project() {
         return json_filter::project(bytes, &records.projection, true)
             .map(|(value, len)| (Decision::Projection(value), len));

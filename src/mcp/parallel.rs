@@ -53,7 +53,7 @@ fn foreground(message: &Value) -> bool {
                             | "compact"
                             | "encoding"
                             | "as"
-                    )
+                    ) || (k == "packed" && args.contains_key("lines"))
                 })
         }
         _ => false,
@@ -137,4 +137,33 @@ fn run(
             .join()
             .map_err(|_| io::Error::other("MCP worker interrupted"))?
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::foreground;
+    use serde_json::json;
+
+    #[test]
+    fn packed_explicit_lines_keep_foreground_eligibility() {
+        let mut call = json!({"method":"tools/call", "params":{"name":"io_read",
+            "arguments":{"resource":"config.txt", "lines":"1-3", "compact":true}}});
+        assert!(foreground(&call));
+        call["params"]["arguments"]["packed"] = json!(true);
+        assert!(foreground(&call));
+        call["params"]["arguments"]["max_bytes"] = json!(65536);
+        assert!(foreground(&call));
+        call["params"]["arguments"]["max_bytes"] = json!(65537);
+        assert!(!foreground(&call));
+
+        for args in [
+            json!({"resource":["a.txt","b.txt"], "lines":"1-3", "packed":true}),
+            json!({"resource":"config.txt", "full":true, "packed":true}),
+            json!({"resource":"config.txt", "bytes":"0:12", "packed":true}),
+            json!({"resource":"config.txt", "records":"1-3", "packed":true}),
+        ] {
+            call["params"]["arguments"] = args;
+            assert!(!foreground(&call));
+        }
+    }
 }

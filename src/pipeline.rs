@@ -1,5 +1,6 @@
 //! Bounded file operations with local, versioned references. The CLI and MCP
 //! share exactly the same plan parser, grants and in-process executor.
+mod counts;
 mod plan;
 mod run;
 
@@ -41,8 +42,13 @@ const LIMITS: [(&str, &str, &str); 4] = [
 ];
 
 pub(crate) fn command() -> Command {
-    let mut cmd = Command::new("pipeline")
+    Command::new("pipeline")
         .about("Reuse selected bytes across up to 16 ordered steps. Stops on error")
+        .defer(arguments)
+}
+
+fn arguments(cmd: Command) -> Command {
+    let mut cmd = cmd
         .arg(
             Arg::new("file")
                 .long("file")
@@ -174,34 +180,36 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
     properties["max_bytes"]["maximum"] = crate::budget::MAX_BYTES.into();
     let edit = tools.contains(&Op::Edit);
     let writes = edit || tools.contains(&Op::Write);
-    let mut help=String::from("Ordered local steps. Reference earlier ids only. Top-level return lists result ids (default last).");
+    let mut help = String::from(
+        "Ordered steps. Reference earlier IDs only. Top-level return selects IDs (default last).",
+    );
     if tools.contains(&Op::Inspect) {
         help.push_str(" inspect returns size and version.");
     }
     if tools.contains(&Op::Read) {
-        help.push_str(" read: bytes, lines, rows or JSON path with return:'ref'.");
+        help.push_str(" read selects bytes, lines, rows or JSON path with return:'ref'.");
     }
     if tools.contains(&Op::Query) || tools.contains(&Op::Search) {
         help.push_str(" Use count:true or return:'ref' for");
         if tools.contains(&Op::Query) {
-            help.push_str(" query (CSV/TSV/JSONL, JSON array pointer: count or one object ref)");
+            help.push_str(" query (CSV/TSV/JSONL or JSON array, one object per array ref)");
         }
         if tools.contains(&Op::Search) {
             help.push_str(" search (lines)");
         }
-        help.push_str(". expect_count takes a number or selection id.");
+        help.push_str(". expect_count checks a number or prior ID. Adjacent counts can share reads. Budget each pass.");
     }
     if tools.contains(&Op::Diff) {
-        help.push_str(" diff compares bytes against other or from_ref.");
+        help.push_str(" diff checks bytes against other or from_ref.");
     }
     if tools.contains(&Op::Write) {
-        help.push_str(" write from_ref creates a new file, retaining a CSV/TSV header by default.");
+        help.push_str(" write from_ref creates files with table headers by default.");
     }
     if edit {
-        help.push_str(" For edit use replace pairs [old,new], edits or a record selector. Preview with dry_run. Apply with if_plan in a separate call.");
+        help.push_str(" edit takes replace pairs [old,new], edits or record filters. Preview with dry_run. Apply separately with if_plan.");
     }
     if writes {
-        help.push_str(" Reopening an output checks its version. Stops on failure without rollback. Check committed before retrying.");
+        help.push_str(" Reopened outputs are version-checked. Stops without rollback. Check committed before retrying.");
     }
     json!({"name":"io_pipeline","description":help,"inputSchema":{"type":"object","properties":properties,"required":["steps"],"additionalProperties":false},
       "annotations":{"readOnlyHint":!writes,"destructiveHint":edit,"openWorldHint":false}})

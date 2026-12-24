@@ -24,6 +24,7 @@ pub(super) struct Plan {
 pub(super) struct Step {
     pub id: String,
     pub req: Request,
+    pub size_hint: Option<u64>,
     pub keep: bool,
     pub for_copy: bool,
     pub explicit_header: bool,
@@ -88,7 +89,7 @@ fn limit(args: &mut Args, key: &str, default: u64, max: u64) -> Result<u64> {
 }
 // Match the lexical paths used by Scope. A leading ./ must not break
 // version pinning. Keep case and leave all authorization to Scope.
-fn same_path(a: &str, b: &str) -> bool {
+pub(super) fn same_path(a: &str, b: &str) -> bool {
     fn parts(s: &str) -> impl Iterator<Item = Component<'_>> {
         Path::new(s)
             .components()
@@ -116,7 +117,7 @@ fn output_step(steps: &[Step], name: &str) -> Option<Version> {
         .find_map(|(index, step)| version_for(index, step, name))
 }
 
-fn path(paths: &Preflight<'_>, name: &str, write: bool, steps: &[Step]) -> Result<()> {
+fn path(paths: &Preflight<'_>, name: &str, write: bool, steps: &[Step]) -> Result<Option<u64>> {
     if name == "-"
         || Path::new(name)
             .components()
@@ -127,7 +128,7 @@ fn path(paths: &Preflight<'_>, name: &str, write: bool, steps: &[Step]) -> Resul
     if !write && output_step(steps, name).is_some() {
         // A previous create may not exist yet. The executor still checks
         // the actual name and open handle for each use.
-        return Ok(());
+        return Ok(None);
     }
     paths.check(name, write)
 }
@@ -457,7 +458,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     } else {
         None
     };
-    path(
+    let size_hint = path(
         paths,
         req.resource(),
         matches!(op, Op::Write | Op::Edit),
@@ -469,6 +470,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     Ok(Step {
         id,
         req,
+        size_hint,
         keep,
         for_copy: false,
         explicit_header,

@@ -28,17 +28,22 @@ pub(crate) struct Preflight<'a> {
     _root: File,
 }
 impl Preflight<'_> {
-    pub(crate) fn check(&self, name: &str, write: bool) -> Result<()> {
+    /// A size hint from the existing metadata lookup can guide read scheduling.
+    /// The executor always checks the opened file again.
+    pub(crate) fn check(&self, name: &str, write: bool) -> Result<Option<u64>> {
         #[cfg(not(windows))]
         let _root = self.scope.anchor()?;
-        self.scope.resolve_checked(name, write).map(drop)
+        Ok(match self.scope.resolve_checked(name, write)?.1 {
+            Entry::File(bytes) => Some(bytes),
+            _ => None,
+        })
     }
 }
 
 #[derive(PartialEq, Eq)]
 enum Entry {
     Directory,
-    File,
+    File(u64),
     Absent,
 }
 
@@ -416,10 +421,10 @@ impl Scope {
     /// Only a destination's final path component may be missing.
     pub fn resolve(&self, name: &str, write: bool) -> Result<PathBuf> {
         let _root = self.anchor()?;
-        self.resolve_checked(name, write)
+        self.resolve_checked(name, write).map(|(path, _)| path)
     }
-    fn resolve_checked(&self, name: &str, write: bool) -> Result<PathBuf> {
-        let (path, _) = self.walk(name, write)?;
+    fn resolve_checked(&self, name: &str, write: bool) -> Result<(PathBuf, Entry)> {
+        let (path, entry) = self.walk(name, write)?;
         if write {
             let parent = path.parent().ok_or_else(Fault::denied)?;
             let resolved = fs::canonicalize(parent)?;
@@ -429,7 +434,7 @@ impl Scope {
         } else {
             self.check(&path)?;
         }
-        Ok(path)
+        Ok((path, entry))
     }
     /// Keep the parent that proved containment. Its live canonical path must
     /// be within the (possibly narrower) canonical write grant. The presence
@@ -492,7 +497,7 @@ impl Scope {
                     entry = if m.is_dir() {
                         Entry::Directory
                     } else if m.is_file() && last {
-                        Entry::File
+                        Entry::File(m.len())
                     } else {
                         return Err(Fault::denied());
                     };

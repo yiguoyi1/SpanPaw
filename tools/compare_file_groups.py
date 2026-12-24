@@ -80,7 +80,14 @@ def fixtures(root, small, mib):
 
 
 def verify(value, key, expected, small):
-    if key.startswith("spanpaw"):
+    if key.startswith("pipeline"):
+        assert value["state"] == "done" and value["committed"] == []
+        assert value["completed"] == len(expected)
+        rows = value["results"]
+        assert len(rows) == len(expected)
+        assert all(row["exact"] and row["version"] for row in rows.values())
+        value = {name: rows[f"n{i}"]["count"] for i, name in enumerate(expected)}
+    elif key.startswith("spanpaw"):
         assert value["state"] == "done" and len(value["items"]) == len(expected)
         rows = value["items"]
         assert [row["resource"] for row in rows] == list(expected)
@@ -116,10 +123,19 @@ def measure(opts, root, small):
         commands["rg_cli"] = [opts.rg, "--no-config", "--color", "never", "--no-heading",
                               "--text", "--include-zero", "--with-filename", "-F", "-c",
                               "ERROR", *files]
-    mcp = [opts.exe, "mcp", "--root", ".", "--tools", op, "--structured-only"]
+    plan = None
+    if not small and opts.pipeline:
+        steps = [dict(id=f"n{i}", op=op, resource=name, **extra) for i, name in enumerate(files)]
+        plan = {"steps": steps, "return": [s["id"] for s in steps]}
+        commands["pipeline_cli"] = [opts.exe, "pipeline", "--stdin"]
+    tools = op + ",pipeline" if plan else op
+    mcp = [opts.exe, "mcp", "--root", ".", "--tools", tools, "--structured-only"]
     seed = random.Random(147 + len(files))
     with Peer(mcp, root) as sp, Peer(python, root) as py:
         servers = {"spanpaw_mcp": sp, "python_stdio": py}
+        if plan:
+            servers["pipeline_mcp"] = sp
+        packet = encode(plan) if plan else None
         samples = {k: [] for k in [*commands, *servers]}
         for rep in range(-opts.warm, opts.rounds):
             for key in seed.sample(list(samples), len(samples)):
@@ -128,10 +144,12 @@ def measure(opts, root, small):
                 t0 = time.perf_counter_ns()
                 if peer:
                     child = peer.child
-                    _, data = peer.call(op, args)
+                    _, data = peer.call("pipeline", plan) if key == "pipeline_mcp" else peer.call(op, args)
                 else:
-                    child = subprocess.Popen(commands[key], cwd=root, stdout=subprocess.PIPE)
-                    output, _ = child.communicate()
+                    raw = packet if key == "pipeline_cli" else None
+                    child = subprocess.Popen(commands[key], cwd=root, stdout=subprocess.PIPE,
+                                             stdin=subprocess.PIPE if raw else None)
+                    output, _ = child.communicate(raw)
                     assert child.returncode == 0
                     data = count_table(output) if key == "rg_cli" else json.loads(output)
                 elapsed = (time.perf_counter_ns() - t0) / 1e6
@@ -158,6 +176,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=21)
     parser.add_argument("--warm", type=int, default=3)
     parser.add_argument("--rg", help="Optional ripgrep executable")
+    parser.add_argument("--pipeline", action="store_true", help="Include one ordered count per log")
     parser.add_argument("--output", type=Path)
     opts = parser.parse_args()
     if not __debug__ or not 1 <= opts.mib <= 32 or opts.rounds < 1 or opts.warm < 0:

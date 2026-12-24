@@ -68,6 +68,21 @@ impl Outcome {
         }
     }
 
+    fn count(step: &Step, version: String, count: u64) -> Self {
+        Self {
+            summary: if step.selected {
+                json!({"count":count,"exact":true,"version":version})
+            } else {
+                Value::Null
+            },
+            facts: Completed {
+                version: Some(version),
+                count: Some(count),
+                ..Default::default()
+            },
+        }
+    }
+
     fn file(step: &Step, input: &Input, summary: impl FnOnce(&str) -> Value) -> Result<Self> {
         let stamp = version(input)?;
         Ok(Self {
@@ -167,13 +182,31 @@ fn compare(
     )
 }
 
+fn check_count(step: &Step, done: &[Completed], count: u64) -> Result<()> {
+    if let Some(expected) = step.expected {
+        let n = match expected {
+            Count::Literal(n) => n,
+            Count::Step(i) => done[i].count.expect("validated count"),
+        };
+        if count != n {
+            return Err(Fault::new(
+                "MATCH_COUNT",
+                format!("Expected {n} matches, found {}.", count),
+                4,
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn execute(
-    step: &Step,
+    rest: &[Step],
     plan: &mut PlanState<'_>,
     scope: &Scope,
     budget: Budget,
     accept: &dyn Fn(&Value) -> Result<()>,
 ) -> Result<Outcome> {
+    let step = &rest[0];
     // A hidden receipt is not a transport message. Only the enclosing
     // envelope must fit the caller's caps. Keep preview trimming enabled.
     let budget = if step.publishes() {
@@ -221,6 +254,9 @@ fn execute(
         return transfer::edit::run_checked(req, scope, budget, Some(stamp.len), accept)
             .map(|receipt| Outcome::publication(receipt, None));
     }
+    if let Some((stamp, count)) = plan.counts.independent(rest, scope, &plan.scan)? {
+        return Ok(Outcome::count(step, stamp, count));
+    }
     // Pipeline queries always run to EOF. Ranged reads and early-exit
     // comparisons keep the smaller block to avoid speculative I/O.
     let capacity = if req.op == Op::Query {
@@ -255,6 +291,14 @@ fn execute(
             .transpose()?;
         return compare(step, &mut input, source, expected, scope, plan.scan.clone());
     }
+    if let Some(count) = plan
+        .counts
+        .shared(plan.done.len(), rest, &mut input, scope, &plan.scan)?
+    {
+        check_count(step, &plan.done, count)?;
+        return Ok(Outcome::count(step, version(&input)?.to_owned(), count));
+    }
+
     // Do not spool more data than the remaining scan allowance can pay
     // for after the selection. If necessary, return to ordinary range reads.
     let mut spare = plan.scan.remaining().saturating_sub(input.len.unwrap_or(0));
@@ -286,19 +330,7 @@ fn execute(
         adjacent.then_some(&mut forward),
     )?;
     set.verify(&input, scope)?;
-    if let Some(expected) = step.expected {
-        let n = match expected {
-            Count::Literal(n) => n,
-            Count::Step(i) => plan.done[i].count.expect("validated count"),
-        };
-        if set.count != n {
-            return Err(Fault::new(
-                "MATCH_COUNT",
-                format!("Expected {n} matches, found {}.", set.count),
-                4,
-            ));
-        }
-    }
+    check_count(step, &plan.done, set.count)?;
     Ok(Outcome {
         summary: if step.selected {
             set.summary(step.keep)
@@ -316,6 +348,7 @@ fn execute(
 }
 
 struct PlanState<'a> {
+    counts: super::counts::Counts,
     pending: VecDeque<transfer::SpanWrite<'a>>,
     scan: Scan,
     slots: usize,
@@ -547,6 +580,7 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
         v: 1,
     };
     let mut state = PlanState {
+        counts: Default::default(),
         scan: plan.scan,
         slots: plan.slots,
         copy_left: 1024 * 1024,
@@ -580,7 +614,7 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
             if step.publishes() {
                 reserve(budget, &report.committed, &plan.steps[i..=i])?;
             }
-            execute(step, &mut state, scope, budget, &accept)
+            execute(&plan.steps[i..], &mut state, scope, budget, &accept)
         })();
         match attempt {
             Ok(outcome) => {
@@ -614,4 +648,119 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
         }
     }
     unreachable!("validated nonempty plan")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{contract::OPS, source::LOADED};
+
+    #[test]
+    fn adjacent_counts_share_input_but_keep_each_logical_charge() {
+        let dir = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(dir.path(), false, None).unwrap();
+        for (path, data) in [
+            ("rows.jsonl", "{\"a\":1,\"b\":2}\r\n{\"a\":3,\"b\":4}"),
+            ("rows.json", r#"[{"a":1,"b":2},{"a":3,"b":4}]"#),
+            ("rows.csv", "a,b,c\r\n1,2,\"one\r\ntwo\"\r\n3,4,last"),
+            ("rows.tsv", "a\tb\n1\t2\n3\t4\n"),
+        ] {
+            std::fs::write(dir.path().join(path), data).unwrap();
+            let len = data.len() as u64;
+            let args = json!({"steps":[
+                {"id":"a","op":"query","resource":path,"count":true,"where":["a >= 1"]},
+                {"id":"b","op":"query","resource":path,"count":true,"if_version_ref":"a","where":["a >= 1","b < 4","a = 1"]},
+                {"id":"all","op":"query","resource":path,"count":true,"if_version_ref":"b","expect_count":"a"}
+            ],"return":["a","b","all"],"max_scan_bytes":len * 3});
+            let args = args.as_object().unwrap();
+            let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
+            let scan = plan.scan.clone();
+            LOADED.set(0);
+            let (out, exit) = run(plan, &scope, Budget::new(args));
+            assert_eq!(exit, 0);
+            let out: Value = serde_json::from_str(&out.unwrap().into_json()).unwrap();
+            for (key, n) in [("a", 2), ("b", 1), ("all", 2)] {
+                assert_eq!(out["results"][key]["count"], n);
+            }
+            assert_eq!(scan.remaining(), 0, "{path} logical allowance");
+            assert_eq!(LOADED.get(), len, "{path} bytes read");
+        }
+    }
+
+    #[test]
+    fn repeated_searches_count_physical_lines_in_one_pass() {
+        let dir = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(dir.path(), false, None).unwrap();
+        let data = format!(
+            "\u{feff}ERROR ERROR\r\n{}WARN ERROR\nWARN\nERR",
+            "x".repeat(BLOCK + 37)
+        );
+        std::fs::write(dir.path().join("app.log"), &data).unwrap();
+        let terms = ["ERR", "WARN", "ERROR", "WARN", "x", "none", "\u{feff}"];
+        let steps: Vec<_> = terms.iter().enumerate().map(|(i,term)| {
+            json!({"id":format!("k{i}"),"op":"search","resource":"app.log","contains":term,"count":true})
+        }).collect();
+        let ids: Vec<_> = steps.iter().map(|v| &v["id"]).collect();
+        let bytes = data.len() as u64;
+        let args = json!({"steps":steps,"return":ids,"max_scan_bytes":bytes * steps.len() as u64});
+        let args = args.as_object().unwrap();
+        let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
+        let scan = plan.scan.clone();
+        LOADED.set(0);
+        let (out, exit) = run(plan, &scope, Budget::new(args));
+        assert_eq!(exit, 0);
+        let out: Value = serde_json::from_str(&out.unwrap().into_json()).unwrap();
+        for (i, n) in [3, 2, 2, 2, 1, 0, 0].into_iter().enumerate() {
+            assert_eq!(out["results"][format!("k{i}")]["count"], n);
+        }
+        assert_eq!(scan.remaining(), 0);
+        assert_eq!(LOADED.get(), bytes);
+    }
+
+    #[test]
+    fn independent_large_counts_use_workers_without_stealing_scan_allowance() {
+        if std::thread::available_parallelism().map_or(true, |n| n.get() < 2) {
+            return;
+        }
+        let dir = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(dir.path(), false, None).unwrap();
+        let data = b"ERR ERR\nOK     \n".repeat(131072);
+        let steps: Vec<_> = (0..4).map(|i| {
+            let name = format!("s{i}.log");
+            std::fs::write(dir.path().join(&name), &data).unwrap();
+            json!({"id":format!("n{i}"),"op":"search","resource":name,"contains":"ERR","count":true})
+        }).collect();
+        let limit = data.len() as u64 * steps.len() as u64;
+        let body = json!({"steps":steps,"max_scan_bytes":limit,"return":["n0","n1","n2","n3"]});
+        let args = body.as_object().unwrap();
+        let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
+        let scan = plan.scan.clone();
+        LOADED.set(0);
+        let (out, exit) = run(plan, &scope, Budget::new(args));
+        assert_eq!(exit, 0);
+        let out: Value = serde_json::from_str(&out.unwrap().into_json()).unwrap();
+        for step in steps {
+            assert_eq!(
+                out["results"][step["id"].as_str().unwrap()]["count"],
+                131072
+            );
+        }
+        assert_eq!(scan.remaining(), 0);
+        assert!(LOADED.get() < limit, "all bytes read on the calling thread");
+    }
 }
