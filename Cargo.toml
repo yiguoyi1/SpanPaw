@@ -1,6 +1,6 @@
 [package]
 name = "spanpaw"
-version = "0.9.5-dev.2"
+version = "0.9.5"
 license-file = "LICENSE"
 edition = "2021"
 rust-version = "1.85"

@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
@@ -26,7 +26,7 @@ spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count 
 <a id="shared-counts"></a>
 ## 同一批请求，回答三个问题
 
-[只读计划](../examples/overlapping-counts.json)分别统计 HTTP 失败总数、请求编号不小于 16 的失败数和来自 Web 服务的失败数。在仓库或开发包根目录运行。
+[只读计划](../examples/overlapping-counts.json)分别统计 HTTP 失败总数、请求编号不小于 16 的失败数和来自 Web 服务的失败数。在仓库或便携包根目录运行。
 
 ```console
 spanpaw pipeline --file examples/overlapping-counts.json
@@ -34,7 +34,7 @@ spanpaw pipeline --file examples/overlapping-counts.json
 
 应得到 `completed=3`、`committed=[]`，三个结果的 `exact` 都为真，文件版本相同，计数依次是 **6、2、1**。请求 20 同时属于这三组。后两步用 `if_version_ref` 指定第一步的源版本。MCP 使用同一根目录并启用 `--tools query,pipeline`，把计划本身传给 `io_pipeline` 即可。
 
-### v0.9.5-dev.1 怎样读取一份计划
+### v0.9.5 怎样读取一份计划
 
 - 相邻的 `query` 计数可以共读同一份 CSV、TSV、JSONL、NDJSON 或同一个 JSON 数组。每组合计最多 64 个筛选条件。格式、编码、表格选项、指针模式和数组路径需要一致。每步独立检查条件和缺失字段。相邻 UTF-8 `search` 计数也可以共读，同一行内某个字面字符串重复出现只算一行。
 - 每次复用前都重新核对文件，尚未报告的字段错误也要核对。源文件改变可能产生 `VERSION_CONFLICT`。保留引用、写入或改用其他选区会使分组结束。按 `from_ref` 独立核验仍会回读原件。

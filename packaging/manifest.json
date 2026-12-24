@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "spanpaw",
   "display_name": "SpanPaw · Read local files",
-  "description": "Read-only access to one folder. Cite PDF pages, Word paragraphs, slides, Excel cells and log lines. Query CSV/JSON, look inside ZIP and preview images with bounded replies. 本地只读，跨文档核对出处、查表、读压缩包、预览图片，支持按预算续读。",
+  "description": "Read-only access to one folder. Cite PDF pages, Word paragraphs, slides, Excel cells and log lines. Poll growing logs, query CSV/JSON, look inside ZIP and preview images with bounded replies. 本地只读，跨文档核对出处、增量读取日志、查表、读压缩包、预览图片，支持按预算续读。",
   "author": {
     "name": "yiguoyi1",
     "url": "https://github.com/yiguoyi1"

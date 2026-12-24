@@ -4,15 +4,15 @@
 
 ## 当前接入开销 / Current interface costs
 
-[v0.9.5-dev.2 快照](../examples/agent-interface-v0.9.5-dev.2.json)记录这次开发构建的帮助、Skill 和运行中的 MCP 清单。可另查 [v0.9.0](../examples/agent-interface-v0.9.0.json) 及 [v0.8.0](../examples/agent-interface-v0.8.0.json) 两份发行版快照。后文各组历史测试保留原始版本和程序摘要。
+[v0.9.5 快照](../examples/agent-interface-v0.9.5.json)记录正式版的帮助、Skill 和运行中的 MCP 清单。可另查 [v0.9.0](../examples/agent-interface-v0.9.0.json) 及 [v0.8.0](../examples/agent-interface-v0.8.0.json) 两份发行版快照。后文各组历史测试保留原始版本和程序摘要。
 
-The [v0.9.5-dev.2 snapshot](../examples/agent-interface-v0.9.5-dev.2.json) covers the brief, skill and live MCP schemas of this development build. See [v0.9.0](../examples/agent-interface-v0.9.0.json) and [v0.8.0](../examples/agent-interface-v0.8.0.json) for the release snapshots. Historical reports retain their build identifiers.
+The [v0.9.5 snapshot](../examples/agent-interface-v0.9.5.json) covers the brief, skill and live MCP schemas of this release. See [v0.9.0](../examples/agent-interface-v0.9.0.json) and [v0.8.0](../examples/agent-interface-v0.8.0.json) for the release snapshots. Historical reports retain their build identifiers.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
 | `help --agent` | 480 | — |
-| `skills/query-local-files/SKILL.md` | 674 | — |
-| `llms.txt` | 746 | — |
+| `skills/query-local-files/SKILL.md` | 685 | — |
+| `llms.txt` | 775 | — |
 | `--tools read` | 630 | 97 |
 | `--tools query` | 564 | 73 |
 | `--tools read,search --structured-only` | 1147 | 97 |
@@ -45,9 +45,9 @@ By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to
 
 <a id="agent-cost"></a>
 
-## v0.9.5-dev.2 · 完成一次任务要传多少文字？ / Tokens per task
+## v0.9.5 · 完成一次任务要传多少文字？ / Tokens per task
 
-[原始结果 / Raw measurements](../examples/agent-cost-v0.9.5-dev.2.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
+[原始结果 / Raw measurements](../examples/agent-cost-v0.9.5.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
 
 ### 带行号的源码与带记录号的查询 / Numbered lines and records
 
@@ -57,18 +57,18 @@ The replay checks line numbers, blank lines, text and projected values before co
 
 | 样本 / Input | 条目 / Items | 对象 / Objects | 打包 / Packed | 标准工具 / Baseline |
 | --- | ---: | ---: | ---: | ---: |
-| `tools/check_examples.py` | 50 | 1040 | 623 | `rg` 616 |
-| `src/read.rs` | 50 | 954 | 554 | `rg` 551 |
-| `examples/traffic.jsonl` | 24 | 632 | 294 | `jq` 262 |
+| `tools/check_examples.py` | 50 | 1037 | 620 | `rg` 616 |
+| `src/read.rs` | 50 | 957 | 557 | `rg` 551 |
+| `examples/traffic.jsonl` | 24 | 631 | 293 | `jq` 262 |
 
-将单页上限设为 350 token，下面每格按 **调用次数 / 任务总 token** 记录。续读时重发的命令和游标也计入。以 `src/read.rs` 为例，打包后不限页时只需 554，限制每页反而累计到 660。
+将单页上限设为 350 token，下面每格按 **调用次数 / 任务总 token** 记录。续读时重发的命令和游标也计入。以 `src/read.rs` 为例，打包后不限页时只需 557，限制每页反而累计到 664。
 
-With a 350-token reply cap, each cell shows **calls / total tokens** including follow-up commands and cursors. A cap limits a single reply. The packed Rust example costs 554 without the cap and 660 with it.
+With a 350-token reply cap, each cell shows **calls / total tokens** including follow-up commands and cursors. A cap limits a single reply. The packed Rust example costs 557 without the cap and 664 with it.
 
 | 样本 / Input | 对象 / Objects | 打包 / Packed |
 | --- | ---: | ---: |
-| `tools/check_examples.py` | 4 / 1335 | 2 / 730 |
-| `src/read.rs` | 4 / 1240 | 2 / 660 |
+| `tools/check_examples.py` | 4 / 1325 | 2 / 728 |
+| `src/read.rs` | 4 / 1262 | 2 / 664 |
 
 ### 同一查询在 MCP 中的两份内容 / One query over MCP
 
@@ -78,10 +78,10 @@ The same query returns request, status and service for 24 rows. Input counts the
 
 | 模式 / Mode | 输入 / Input | 结构化 / Structured | 完整回包字节 / Reply bytes | 完整回包 token / Reply tokens |
 | --- | ---: | ---: | ---: | ---: |
-| `objects` | 36 | 611 | 4301 | 1310 |
-| `objects_structured` | 36 | 611 | 2018 | 641 |
-| `packed` | 40 | 271 | 1495 | 588 |
-| `packed_structured` | 40 | 271 | 752 | 301 |
+| `objects` | 36 | 610 | 4301 | 1308 |
+| `objects_structured` | 36 | 610 | 2018 | 640 |
+| `packed` | 40 | 270 | 1495 | 586 |
+| `packed_structured` | 40 | 270 | 752 | 300 |
 
 ### 预览、批准、回读 / Preview, approve and verify
 
@@ -91,13 +91,13 @@ A synthetic guide uses the first N English descriptions and their existing Chine
 
 | 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 278 | 331 | 318 | 299 | 279 | 40 |
-| 8 | 553 | 887 | 834 | 603 | 532 | 40 |
-| 24 | 1017 | 1919 | 1773 | 1075 | 1007 | 40 |
-| 64 | 2175 | 4476 | 4089 | 2233 | 2164 | 39 |
+| 1 | 278 | 331 | 321 | 300 | 279 | 40 |
+| 8 | 553 | 888 | 836 | 599 | 535 | 40 |
+| 24 | 1017 | 1922 | 1771 | 1079 | 1004 | 40 |
+| 64 | 2175 | 4476 | 4087 | 2235 | 2165 | 40 |
 
-- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者相差 11 个 token。已有可复用脚本时，Python 的输入成本还能更低。
-- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by 11 tokens at 64 pairs. A preinstalled Python script can reduce input further.
+- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者相差 10 个 token。已有可复用脚本时，Python 的输入成本还能更低。
+- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by 10 tokens at 64 pairs. A preinstalled Python script can reduce input further.
 - `reuse` 只在同一 MCP 会话显式启用。节约来自无需重发修改内容。计划标识与文件版本会影响计数。真实工具发现、客户端封装、模型推理、重试、计费和磁盘耗时另计。
 - `reuse` is opt-in within one MCP session. It removes the repeated edit text. Plan IDs and versions affect counts. Discovery, client framing, inference, retries, billing and disk time are outside the task totals.
 
@@ -111,20 +111,20 @@ Use a checkout for all samples. The kit omits `src/read.rs` and skips that case.
 
 <a id="large-io"></a>
 
-## v0.9.5-dev.2 · 日志追加和增量读取 / Growing logs
+## v0.9.5 · 日志追加和增量读取 / Growing logs
 
-[原始记录 / Samples](../examples/large-io-v0.9.5-dev.2.json) · [脚本 / Script](../tools/compare_large_io.py) · [限制 / Limits](guide.md#log-polling) · [使用指南](guide.zh-CN.md#log-polling)
+[原始记录 / Samples](../examples/large-io-v0.9.5.json) · [脚本 / Script](../tools/compare_large_io.py) · [限制 / Limits](guide.md#log-polling) · [使用指南](guide.zh-CN.md#log-polling)
 
 Windows x64 · Python 3.12.14 · 本地热缓存 / warm local cache · 毫秒 / ms · **P50 / P95**
 
 | 操作 / Task | 32 MiB | 1 GiB |
 | --- | ---: | ---: |
-| 记录末尾和版本 / Establish checkpoint (MCP) | 3.778 / 4.516 | 3.476 / 3.975 |
-| 已知版本追加 / Guarded append (MCP) | 4.093 / 4.766 | 4.189 / 5.422 |
-| 已知版本追加 / Guarded append (CLI) | 14.137 / 20.923 | 13.845 / 15.390 |
-| Python append + fsync | 3.536 / 3.801 | 3.442 / 3.948 |
-| 读取新增内容 / Poll (MCP) | 0.328 / 0.406 | 0.283 / 0.380 |
-| Python seek + read | 0.050 / 0.090 | 0.049 / 0.083 |
+| 记录末尾和版本 / Establish checkpoint (MCP) | 4.235 / 8.096 | 4.381 / 7.653 |
+| 已知版本追加 / Guarded append (MCP) | 5.880 / 6.696 | 6.235 / 8.328 |
+| 已知版本追加 / Guarded append (CLI) | 22.126 / 29.348 | 23.448 / 30.096 |
+| Python append + fsync | 4.247 / 5.024 | 4.262 / 4.714 |
+| 读取新增内容 / Poll (MCP) | 1.173 / 1.574 | 1.240 / 1.512 |
+| Python seek + read | 0.193 / 0.279 | 0.224 / 0.330 |
 
 - 每次追加前用同一条 `io_read` 记录当前末尾与版本。第一行单计这次调用。已有版本的追加耗时不含该步骤。每种方式先预热两轮，再随机交换顺序测 21 轮。首行每个文件有 63 次观测。
 - 每次都打开、追加 100 字节、同步、关闭。Python 用无缓冲 `ab` 和 `os.fsync`。SpanPaw 另核对版本和文件身份，回读追加范围。两者都可能留下部分写入。需要预览、备份或整份替换时请用默认暂存策略。
@@ -139,14 +139,29 @@ The poll test repeatedly reads the same new 12 KiB from a checkpoint under a 16 
 
 | 操作 / Task | 32 MiB · P50 (ms) | 1 GiB · P50 (ms) |
 | --- | ---: | ---: |
-| SpanPaw MCP + staged | 33.106 | 1245.158 |
-| Python + staged | 37.392 | 1271.179 |
-| SpanPaw MCP, already equal | 0.469 | 0.546 |
-| Python, already equal | 0.101 | 0.096 |
+| SpanPaw MCP + staged | 53.015 | 1356.397 |
+| Python + staged | 55.656 | 1517.245 |
+| SpanPaw MCP, already equal | 0.861 | 1.035 |
+| Python, already equal | 0.133 | 0.168 |
 
-同一台 Windows 机器上的 NTFS 临时目录。单独预热一轮，随机顺序测五轮，表中仅报中位数。每次都先读取当前版本，计时不含这一步。前两行都在同目录暂存、同步、替换，Python 每次复制 1 MiB。后两行测试目标位置已有相同内容，Python 只读取该区间，SpanPaw 另检查版本和返回回执。每次实际替换后都在计时外整文件校验、还原并复验。未测备份、预览或支持块克隆的卷。
+同一台 Windows 机器上的 NTFS 临时目录。单独预热一轮，随机顺序测五轮，表中仅报中位数。每次都先读取当前版本，计时不含这一步。前两行都在同目录暂存、同步、替换，Python 每次复制 1 MiB。后两行测试目标位置已有相同内容，Python 只读取该区间，SpanPaw 另检查版本和返回回执。每次实际替换后都在计时外整文件校验、还原并复验。这组数据不含备份、预览或块克隆。
 
 The edit test used a local NTFS directory on the same Windows machine. One warmup and five shuffled rounds, medians only. Version lookup is outside each timed call. The first two rows stage a sibling, sync it and replace the original. Python copies 1 MiB at a time. The last two rows request bytes already present. Python only reads that range. SpanPaw also guards the version and returns a receipt. Every replacement is checked by a full file digest, then reset and checked again outside the timer. These results exclude backups, reviewed plans and native block cloning.
+
+**Linux XFS 块克隆验证 / Linux XFS copy-on-write check**
+
+在[三平台验证](https://github.com/yiguoyi1/SpanPaw/actions/runs/51570278835/job/159387032673)中，[检查脚本](../tools/check_reflink.py)用 `strace` 确认 `FICLONE` 成功。对含非对齐尾部的 16,777,233 字节文件，替换中间 10 字节后逐字节核对新文件和仍打开的原件。要在已启用 reflink 的 Linux 文件系统上复验，请将下方的 `.` 替换为该卷上的可写目录。这个用例验证克隆与内容隔离。实际延迟和物理写入量取决于文件系统。
+
+The [Linux check](https://github.com/yiguoyi1/SpanPaw/actions/runs/51570278835/job/159387032673) traces a successful `FICLONE` on XFS. It compares every byte of the published file and the still-open original after changing 10 bytes in a 16,777,233-byte file with an unaligned tail. Run the check with `strace` on Linux and point `--temp-dir` at a writable reflink-capable volume. The test verifies cloning and isolation. Filesystem behavior determines latency and physical writes.
+
+复验时加 `--reflink`，让 Python 也通过 [fcntl.FICLONE](https://docs.python.org/3.13/library/fcntl.html) 克隆暂存文件，再定位、覆盖 10 字节、同步并替换。与逐块复制共用相同样本，每次改动后用完整摘要验收。请单独比较两种 Python 基线，避免把文件系统收益全算给工具。
+
+Pass `--reflink` on Linux with Python 3.12+ to add a native clone baseline. The same run tests Python copying in 1 MiB blocks, Python calling `FICLONE` and SpanPaw over resident MCP. Each stages a sibling, changes 10 bytes, syncs and replaces the original. Full-file verification is outside the timer. Failure to clone in the Python baseline stops the run.
+
+```sh
+python -B tools/check_reflink.py ./target/release/spanpaw --temp-dir .
+python -B tools/compare_large_io.py ./target/release/spanpaw --temp-dir . --mib 32 --rounds 3 --edit-rounds 7 --reflink
+```
 
 ```sh
 python -B tools/check_large_io.py ./target/release/spanpaw

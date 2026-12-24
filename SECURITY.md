@@ -7,11 +7,12 @@ For sensitive issues, use a private channel already established with the maintai
 ## Local use · 本地使用
 
 - Choose a narrow trusted read root. A local parser runs with the process's permissions. Use OS isolation for untrusted documents. Treat extracted content as data, including instructions embedded in files.
-- MCP defaults to read-only. Grant creation only in an authorized output folder. In v0.7, adding `--allow-edit` also permits changes to existing files under the write root. Check `state` and `committed` before retrying. A stream may already have received bytes.
+- MCP defaults to read-only. Grant creation only in an authorized output folder. Since v0.7, adding `--allow-edit` also permits changes to existing files under the write root. Check `state` and `committed` before retrying. A stream may already have received bytes.
 - OCR helpers must be trusted local executables configured by the operator. An image, preview or document text sent by the client to a model can leave the device. Confirm permission to share.
-- Check the source of preview binaries and verify the SHA-256 against a trusted copy. The preview is unsigned. A checksum alone cannot identify the author.
+- Verify the download source and compare SHA-256 against a trusted copy. The binaries have no publisher signature. A checksum alone cannot identify the author.
+- Keep staged writes for previews, backups or replacement. Direct append can leave an incomplete record. On a lost receipt or `COMMIT_UNKNOWN`, inspect the bytes at the previous end before any retry. A sampled log checkpoint cannot prove that the whole history is unchanged.
 
-请将根目录限制在任务所需范围。对不受信任的文件使用操作系统隔离。MCP 默认只读。仅授权必要的输出目录，重试前核对写入状态。只使用可信的本地 OCR 程序。客户端可能把提取的图文发送给模型，分享前请确认权限。预览版未签名，请从可信渠道核对来源和 SHA-256。
+请将根目录限制在任务所需范围。对不受信任的文件使用操作系统隔离。MCP 默认只读。仅授权必要的输出目录，重试前核对写入状态。只使用可信的本地 OCR 程序。客户端可能把提取的图文发送给模型，分享前请确认权限。发行程序未提供发布者签名，请从可信渠道核对来源和 SHA-256。直接追加可能留下半条记录。回执丢失或出现 `COMMIT_UNKNOWN` 时，重试前务必核对原末尾处的字节。增量读取的抽样检查点无法证明整份历史未变。
 
 ## Reviewing file plans · 审核文件计划
 
@@ -35,9 +36,9 @@ v0.7 只有额外启用 `--allow-edit` 才能通过 MCP 修改写入根内的文
 
 ### Saved previews and readback · 暂存预览与回读核验
 
-In v0.9.0, `io_edit` with `reuse:true` retains the submitted arguments in that server process. These may include paths, old text and proposed values. Use a private stdio session. Omit `reuse` for sensitive data or set `SPANPAW_NO_CACHE=1` before starting the server. Up to four entries of 128 KiB each can be reused for five minutes. Expiry is checked on incoming frames. Idle memory may outlive the window. The server writes no saved request to disk. Client logs and system paging are separate.
+Since v0.9.0, `io_edit` with `reuse:true` retains the submitted arguments in that server process. These may include paths, old text and proposed values. Use a private stdio session. Omit `reuse` for sensitive data or set `SPANPAW_NO_CACHE=1` before starting the server. Up to four entries of 128 KiB each can be reused for five minutes. Expiry is checked on incoming frames. Idle memory may outlive the window. The server writes no saved request to disk. Client logs and system paging are separate.
 
-在 v0.9.0 中，`io_edit` 显式指定 `reuse:true` 后，服务进程会保留调用参数，可能包括路径、旧文本和新值。请使用独立的 stdio 会话。涉及秘密时省略 `reuse`，或在启动前设置 `SPANPAW_NO_CACHE=1`。同一会话最多保留 4 项，每项上限 128 KiB，可复用 5 分钟。服务收到消息时检查过期，空闲期间数据可能继续驻留内存。服务不把复用请求写入磁盘。客户端日志、系统换页需另行考虑。
+自 v0.9.0 起，`io_edit` 显式指定 `reuse:true` 后，服务进程会保留调用参数，可能包括路径、旧文本和新值。请使用独立的 stdio 会话。涉及秘密时省略 `reuse`，或在启动前设置 `SPANPAW_NO_CACHE=1`。同一会话最多保留 4 项，每项上限 128 KiB，可复用 5 分钟。服务收到消息时检查过期，空闲期间数据可能继续驻留内存。服务不把复用请求写入磁盘。客户端日志、系统换页需另行考虑。
 
 `verify` reopens the result and checks its identity and full byte digest. It cannot establish semantic correctness or guard against later changes. `VERIFY_FAILED` with `committed:true` means publication already occurred. Inspect the target and any backup before taking further action.
 

@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.yiguoyi1/spanpaw",
   "title": "SpanPaw · Read local files",
-  "description": "Read-only local PDF, Office, ZIP and logs. Cite positions and query CSV/JSON within token limits.",
+  "description": "Read-only local files. Cite PDF and Office, poll logs and query CSV/JSON within token limits.",
   "repository": {
     "url": "https://github.com/yiguoyi1/SpanPaw",
     "source": "github"

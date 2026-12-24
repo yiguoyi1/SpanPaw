@@ -8,9 +8,9 @@
 >
 > Identify the failed web request in the sample PDF, spreadsheet and log. Return the ID, status and locations. Do not write files.
 
-在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1、v0.8.0 和 v0.9.0 都支持下列只读调用。
+在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1、v0.8.0、v0.9.0 和 v0.9.5 都支持下列只读调用。
 
-Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with v0.7.1, v0.8.0 and v0.9.0.
+Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with v0.7.1, v0.8.0, v0.9.0 and v0.9.5.
 
 ```powershell
 .\spanpaw.exe --version
@@ -56,9 +56,9 @@ This prints local settings. Merge the entry into your configuration and restart 
 
 ## 先减少重复输入 · Avoid repeating arguments
 
-**v0.9.0 预览版**。先检查程序版本与工具字段。用 v0.8.0 时可保留原来的按项读取和 `edits`。按任务启用需要的 MCP 工具。
+**v0.9.5 正式版**。先检查程序版本与工具字段。用 v0.8.0 时可保留原来的按项读取和 `edits`。按任务启用需要的 MCP 工具。
 
-**v0.9.0 preview**. Check the version and listed fields. On v0.8.0 use per-item results and `edits`. Enable only the MCP tools needed for the task.
+**v0.9.5**. Check the version and listed fields. On v0.8.0 use per-item results and `edits`. Enable only the MCP tools needed for the task.
 
 | 需求 / Goal | 调用 / Call | 如何检查 / Check |
 | --- | --- | --- |
@@ -71,23 +71,31 @@ This prints local settings. Merge the entry into your configuration and restart 
 
 Stop after preview if that is all the user requested. `reuse` retains arguments in server memory. For sensitive requests omit it and repeat the edit after approval. Preview again on expiry or conflict. Verification costs a full read. On `VERIFY_FAILED` with `committed:true`, inspect the published file before acting. See [reading](../skills/query-local-files/references/reading.md), [editing](../skills/query-local-files/references/writing.md) and [measurements](benchmarks.md#agent-cost).
 
+## 跟进新增日志 · Poll an append-only log
+
+在 v0.9.5 中，第一次用 `io_read` 传 `{"resource":"run.log","since":"end"}`，从当时的末尾开始。处理成功后保存 `checkpoint`，下次用它替换 `end`。核对前后 `end` 与 `start` 连续。返回 `more` 时继续用新检查点，`done` 时可以稍后再轮询。遇到 `STALE_CHECKPOINT`，先检查日志是否轮转或被截断。历史抽样最多 4 KiB。
+
+In v0.9.5 send `{"resource":"run.log","since":"end"}` to `io_read` to start at the current end. Store `checkpoint` after processing the reply. Use it in place of `end` next time. Match each `start` to the last `end`. Keep going on `more`, poll later on `done`. Investigate rotation or truncation on `STALE_CHECKPOINT`. History checks sample up to 4 KiB.
+
+**写入决策 / Write decision** · [默认暂存](guide.zh-CN.md#log-polling)适合预览和备份。直接追加要求版本与明确授权，中断时可能只写入一部分。回执不明时先核对原末尾处的字节。Use [staging](guide.md#log-polling) for previews or backups. Direct append needs explicit permission and a version. It may leave a partial write. Inspect bytes at the old end if the receipt is missing or uncertain.
+
 ## 在本项目里查证 · Verify this project’s own claims
 
-在当前源码或 v0.9.5-dev.2 开发包中，第一条命令在两份 README 中定位同一个单元格，第二条读取速查用量，第三条只取本次性能报告中的三个字段。用 v0.9.0 或 v0.8.0 便携包时，将第二条的文件名换成对应的 `agent-interface-v0.9.0.json` 或 `agent-interface-v0.8.0.json`，第三条改用 `scaling-v0.8.0-dev.1.json`。
+在当前源码或 v0.9.5 便携包中，第一条命令在两份 README 中定位同一个单元格，第二条读取速查用量，第三条只取随包的 v0.9.5-dev.1 报告中的三个字段。用 v0.9.0 或 v0.8.0 便携包时，将第二条的文件名换成对应的 `agent-interface-v0.9.0.json` 或 `agent-interface-v0.8.0.json`，第三条改用 `scaling-v0.8.0-dev.1.json`。
 
-In this checkout or the v0.9.5-dev.2 kit, locate a workbook reference across both homepages, read the brief’s token count and select three fields from the current scaling test. In the v0.9.0 or v0.8.0 kit use `agent-interface-v0.9.0.json` or `agent-interface-v0.8.0.json` respectively in the second command, then `scaling-v0.8.0-dev.1.json` in the third.
+In this checkout or the v0.9.5 kit, locate a workbook reference across both homepages, read the brief’s token count and select three fields from the bundled v0.9.5-dev.1 scaling test. In the v0.9.0 or v0.8.0 kit use `agent-interface-v0.9.0.json` or `agent-interface-v0.8.0.json` respectively in the second command, then `scaling-v0.8.0-dev.1.json` in the third.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.5-dev.2.json --path /costs/agent/tokens --compact
+.\spanpaw.exe read examples/agent-interface-v0.9.5.json --path /costs/agent/tokens --compact
 .\spanpaw.exe query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-v0.9.5-dev.2 速查共 18 个模板、480 token，含末尾换行。本次性能报告第 9 条记录了在 125,000 行中修改 64 处的结果，CLI 中位数为 68.0225 ms。
+v0.9.5 速查共 18 个模板、480 token，含末尾换行。随包的 v0.9.5-dev.1 报告第 9 条记录了在 125,000 行中修改 64 处的结果，CLI 中位数为 68.0225 ms。
 
-The v0.9.5-dev.2 brief has 18 templates in 480 tokens including the final newline. Case 9 in the current report records 64 changes in 125,000 rows with a CLI median of 68.0225 ms.
+The v0.9.5 brief has 18 templates in 480 tokens including the final newline. Case 9 in the v0.9.5-dev.1 report records 64 changes in 125,000 rows with a CLI median of 68.0225 ms.
 
 ## 从 v0.8.0 起可复用原文并核验 / Verify an exact export since v0.8.0
 
@@ -109,9 +117,9 @@ For two recipients, put the writes immediately after the selection and verify bo
 
 For a nested configuration, review the two output names in the [extraction plan](../examples/verified-json.json). After an authorized run, use the [preview](../examples/preview-edits.json) to check two JSON Pointers in `targets.json` and zero bytes written. An ordinary JSON array query must match exactly one object to produce a reference. For the whole array use `read` with `path`. Group edits to one original in an `edits` list, then review before a separate commit.
 
-同一字段分组用 `count_by`。条件有交集时，试试[三组计数](../examples/overlapping-counts.json)。v0.9.5-dev.1 可合并相邻且兼容的同源计数，用 `if_version_ref` 绑定首步版本。MCP 启用 `--tools query,pipeline` 即可。核对 `exact`、版本及 6、2、1 三个结果。每步仍需预留完整扫描额度。
+同一字段分组用 `count_by`。条件有交集时，试试[三组计数](../examples/overlapping-counts.json)。v0.9.5 可合并相邻且兼容的同源计数，用 `if_version_ref` 绑定首步版本。MCP 启用 `--tools query,pipeline` 即可。核对 `exact`、版本及 6、2、1 三个结果。每步仍需预留完整扫描额度。
 
-For groups on one field, use `count_by`. For overlapping conditions, try the [three counts](../examples/overlapping-counts.json). v0.9.5-dev.1 can combine adjacent compatible counts over one file. Pin the first version with `if_version_ref`. For MCP, `--tools query,pipeline` suffices. Check `exact`, the versions and the counts of 6, 2 and 1. Budget a full scan per step.
+For groups on one field, use `count_by`. For overlapping conditions, try the [three counts](../examples/overlapping-counts.json). v0.9.5 can combine adjacent compatible counts over one file. Pin the first version with `if_version_ref`. For MCP, `--tools query,pipeline` suffices. Check `exact`, the versions and the counts of 6, 2 and 1. Budget a full scan per step.
 
 计划可自动并行读取独立计数的输入，按顺序确认结果和提交写入。要在长任务期间另发一个独立的小读取，可在只读服务上启用 `--parallel-reads`。按请求 ID 对应回复，前后有依赖时等待上一步完成。[测量方法](benchmarks.md#v095)
 
@@ -123,9 +131,9 @@ Plans can read independent counts concurrently and confirm results and writes in
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-v0.9.5-dev.2 的 Skill 有 50 个示例，覆盖全部 8 个工具，包含打包读取、查询、重叠计数、日志增量读取、直接追加和分开预览与批准的局部修改。v0.9.0 便携包有 43 个示例，v0.8.0 有 39 个。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+v0.9.5 的 Skill 有 50 个示例，覆盖全部 8 个工具，包含打包读取、查询、重叠计数、日志增量读取、直接追加和分开预览与批准的局部修改。v0.9.0 便携包有 43 个示例，v0.8.0 有 39 个。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
 
-The v0.9.5-dev.2 skill has 50 examples across all eight tools, including packed reads and queries, overlapping counts, log checkpoints, direct appends and reviewed byte edits. The v0.9.0 kit has 43 examples and v0.8.0 has 39. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+The v0.9.5 skill has 50 examples across all eight tools, including packed reads and queries, overlapping counts, log checkpoints, direct appends and reviewed byte edits. The v0.9.0 kit has 43 examples and v0.8.0 has 39. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
 
 <details>
 <summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>

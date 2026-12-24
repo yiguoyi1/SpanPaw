@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-The **[v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
+**[v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
@@ -26,7 +26,7 @@ spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count 
 <a id="shared-counts"></a>
 ## Three questions about the same requests
 
-In the [read-only plan](../examples/overlapping-counts.json), count HTTP failures, failures with a request ID of at least 16, and failures from the web service. Run it from the repository or development kit root.
+In the [read-only plan](../examples/overlapping-counts.json), count HTTP failures, failures with a request ID of at least 16, and failures from the web service. Run it from the repository or portable kit root.
 
 ```console
 spanpaw pipeline --file examples/overlapping-counts.json
@@ -34,7 +34,7 @@ spanpaw pipeline --file examples/overlapping-counts.json
 
 Expect `completed=3`, `committed=[]`, and exact counts of **6, 2 and 1** with the same version. Request 20 belongs to all three sets. The last two steps pin the first result's version with `if_version_ref`. For MCP, start with the same root and `--tools query,pipeline`, then pass the plan as the arguments to `io_pipeline`.
 
-### How v0.9.5-dev.1 reads a plan
+### How v0.9.5 reads a plan
 
 - Consecutive `query` counts can scan the same CSV, TSV, JSONL, NDJSON or JSON array together, with up to 64 predicates per group. Match the format, encoding, table options, pointer mode and array path. Each step keeps its own conditions and missing-field checks. Adjacent UTF-8 `search` counts can also share a pass. Each literal counts matching lines once.
 - The engine rechecks the file before returning a reused result, including a deferred field error. A changed source can produce `VERSION_CONFLICT`. A reference, a write or a different selector can end the group. A verification against `from_ref` still reads the source.

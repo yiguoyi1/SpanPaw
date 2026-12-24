@@ -9,8 +9,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.7.1 旧预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 新增[流水线与原文核验](pipeline.zh-CN.md)和可选的只读并发 |
 | [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
-| v0.9.5-dev.1 · 本地开发版 | [多组计数共读](pipeline.zh-CN.md#shared-counts)、不同文件独立读取、扫描期间读取打包行，以及跳过部分无变化的暂存写入 |
-| v0.9.5-dev.2 · 本地开发版 | [增长日志检查点与直接追加](#log-polling)。已有写入方式默认仍暂存完整结果 |
+| [v0.9.5 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [日志增量读取与可选的直接追加](#log-polling)、支持时用块克隆暂存等长修改、[多组计数共读](pipeline.zh-CN.md#shared-counts)。Agent 速查有 18 个模板 |
 
 ## Agent 首次使用
 
@@ -130,7 +129,7 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 **按页或段落读取。** `read`、`sample` 和 `search` 对 `.pdf` 默认用 `pages`，对 `.docx` 默认用 `paragraphs`。读取时可以显式选 `--view pages` 或 `--view paragraphs`，也可用上表的范围。编号从 1 开始，两端都包含。`search --count` 统计命中的页数或段落数，同一页内的多次出现计一次。文档位置不对应容器内的字节区间，不能用 `--offsets` 定位。读取全部可提取文字时省略范围并续读到 `done`。对 PDF 或 DOCX 使用 `--full` 得到原始二进制文件。
 
 - `text_only:true` 标明提取范围。PDF 的 `page_count` 是文件页数。`no_text:true` 表示本页未提取到文字。计数或无匹配结果中的 `pages_without_text` 会提示有多少页没有文字可供检索。扫描件、字体映射和多栏排版都会影响结果。没有命中时仍可能需要 OCR 或人工看图。
-- **PDF 上下标**（v0.9.0 之后）。如果原文用普通数字 `3` 抬高排在 `m` 右侧，可以连续读取和搜索 `m3/h`。原字符为 `³` 时仍用 `m³/h` 搜索。跨栏或回到行首时仍按较严格的规则判断换行。重要单位和公式请对照原页。
+- **PDF 上下标**（v0.9.5）。如果原文用普通数字 `3` 抬高排在 `m` 右侧，可以连续读取和搜索 `m3/h`。原字符为 `³` 时仍用 `m³/h` 搜索。跨栏或回到行首时仍按较严格的规则判断换行。重要单位和公式请对照原页。
 - Word 读取 `word/document.xml` 中的主文档，包含按顺序出现的表格单元格段落和空段落。`story:"main"` 和 `paragraph_count` 说明范围。页眉页脚、批注、文本框和删除内容不在其中。不会打开 Word 或执行宏。
 - 单个 PDF、DOCX 及解压后的主 XML 上限各为 32 MiB，单页或单段文字上限 8 MiB，最多 10,000 页或 200,000 段。加密文档、旧版 `.doc` 和精确排版请用专用工具。选一页也需要解析容器。处理来历不明的文档时使用操作系统隔离。
 
@@ -232,7 +231,7 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 ```
 
 - **XLSX** 默认读取第一张可见的数据工作表。即使状态为 `done`，也要检查 `sheet` 和 `sheets_not_scanned`。要查整本工作簿，先列工作表，用 `--sheet` 对需要的表分别发起检索。示例里的 `error_rate` 只在 `Services` 第 1 行，`Requests` 表中没有该列。带 `--sheet` 的调用请单独发给工作簿。`--cells` 使用 A1 坐标，省略空白单元格，保留列字母。使用字段名查询时，第 1 行需要唯一的非空文本表头。`at.row` 和 `--rows` 按实际工作表行号计数，含表头占用的行。`--first` 只表示找到第一条，不能证明后面没有其他匹配。公式只取文件缓存的结果，不计算，可能缺失或过期。日期可表示为序列号。单张表上限 500,000 个单元格、32 MiB 值和每格 8 MiB。
-- **Excel 共享公式**（v0.9.0 之后）。填充区域里可以夹有独立公式或文字。相对引用从实际存放共享公式的单元格开始平移，即使它位于目标格右侧或下方。例如 `F1:G10` 的主公式在 `G1`，内容是 `D1+$E1`，单独读取同组的 `F2` 可得到 `C2+$E2`。若先遇到引用它的单元格，读取器会额外扫描一次公式定义。数值仍取自工作簿保存的缓存。
+- **Excel 共享公式**（v0.9.5）。填充区域里可以夹有独立公式或文字。相对引用从实际存放共享公式的单元格开始平移，即使它位于目标格右侧或下方。例如 `F1:G10` 的主公式在 `G1`，内容是 `D1+$E1`，单独读取同组的 `F2` 可得到 `C2+$E2`。若先遇到引用它的单元格，读取器会额外扫描一次公式定义。数值仍取自工作簿保存的缓存。
 - **PPTX** 使用演示文稿中的顺序，页码包含隐藏页。`--slides` 选择一页或连续区间。只取幻灯片文字及表格，不复原视觉布局、图表和备注。逻辑位置不提供原始字节范围。XLSX 和 PPTX 源文件及单个 XML 部件各限 32 MiB，累计 XML 最多 64 MiB。
 - **ZIP** 先列出成员，查看 `readable`。搜索归档本身时匹配名称，指定 `--member` 后只解析该项。支持未加密、非链接的普通存储或 Deflate 成员。JAR、WHL、EPUB 只作为 ZIP 容器。只展开一层，不将路径写到磁盘。`.gz` 的 `inspect` 返回成员名，`query` 或 `search` 自动选择内容。查询成员内部的格式、读取展开后的原始字节时，请显式带上该名称。
 - **坐标和限额** 指定成员后，位置以该成员的解压字节为准。不能用作外层文件偏移。无 `--member` 的 `--full` 或 `--bytes` 读取原压缩文件。ZIP 最多 32,768 项。压缩文件和单个展开成员各限 32 MiB。扫描限额计入外层读取和成员展开。直接复制整个归档请用 `write --from`。
@@ -297,7 +296,7 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 
 ### 增量读取和直接追加
 
-适用于 **v0.9.5-dev.2** 的本地普通文件。CLI 和 MCP 共享参数，MCP 使用下划线。单次调用处理一个文件。无需常驻监控进程。
+适用于 **v0.9.5** 的本地普通文件。CLI 和 MCP 共享参数，MCP 使用下划线。单次调用处理一个文件。无需常驻监控进程。
 
 **读取**　用 `read run.log --since end` 从当前末尾开始，或用 `--since start` 从第一个字节开始。只有内容处理成功后才保存 `checkpoint`。之后用同一路径和模式传给 `--since`。每次都检查上次 `end` 与本次 `start` 是否相等。这个位置以原始字节为单位。普通的 `--cursor` 仍要求文件版本完全相同。
 
@@ -529,7 +528,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - 成功时检查 `committed`。原地结果相同会返回 `changed:false`、`committed:false`，不新建备份。`bytes_written` 指完整落盘文件大小，`--expect-bytes` 约束结果总长度。`--max-input-bytes` 约束本次传入的写入内容或编码后的替换量。`edit --max-scan-bytes` 可限制原文件大小。
 - 收到 `VERSION_CONFLICT`、`PLAN_CONFLICT`、`MATCH_COUNT` 或 `OVERLAP` 时重新读取并核对选择。`COMMIT_UNKNOWN` 或中断后必须检查目标和备份。备份一经创建就会保留，即使最后发布失败。
 - 只在可信本地目录操作。使用默认策略修改时需在目标目录暂存完整结果，非空追加也一样。另存备份还需要原文件大小的空间。更新会检查文件版本并协调并发的 SpanPaw 写入。其他进程仍可在最后检查与改名之间替换路径。不提供跨文件事务、断电持久性或整文件删除。多硬链接、只读或特殊属性文件可能拒绝原地更新，可选择写新副本。
-- 在 v0.9.5-dev.1 中，使用版本保护的 `write --mode replace` 可以直接比较已知长度的输入。两端不同就能确认有变化，两端相同仍会检查完整中段。完全一致时跳过暂存和备份。中段出现差异时可能重读前缀。追加零字节原始数据也可以跳过暂存，追加空文本仍要检查原文件编码。预览和 `--if-plan` 继续核验内容。`--expect-bytes` 指最终文件长度，追加时包含原有部分。
+- 在 v0.9.5 中，使用版本保护的 `write --mode replace` 可以直接比较已知长度的输入。两端不同就能确认有变化，两端相同仍会检查完整中段。完全一致时跳过暂存和备份。中段出现差异时可能重读前缀。追加零字节原始数据也可以跳过暂存，追加空文本仍要检查原文件编码。预览和 `--if-plan` 继续核验内容。`--expect-bytes` 指最终文件长度，追加时包含原有部分。
 - 结构化编辑的 JSON 原件和结果各限 32 MiB，单次替换内容合计也限 32 MiB，结构化记录最多 8 MiB。`--edits -` 输入最多 1 MiB。PDF、Office、图片和归档的提取位置不能用作原文件写入位置。
 - 随包提供 [端到端检查](../tools/check_edits.py)。执行 `python -B tools/check_edits.py .\spanpaw.exe --stress` 可在临时目录验证恢复、编码、跨块和二进制修改。
 
@@ -639,9 +638,9 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
-在 v0.9.0 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+在 v0.9.5 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
-**只读计数与预算。** 在 v0.9.5-dev.1 开发包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+**只读计数与预算。** 在 v0.9.5 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
 
 `--tools inspect,query` 同时限制工具列表和允许的调用。指定工具名单时，`--write-root` 需配合 `write` 或 `edit`。启用 `edit` 还要指定 `--allow-edit`。仅当客户端已能直接读取 `structuredContent` 时启用 `--structured-only`，它会省去兼容文本，原图仍通过 `content` 的图像块交付。默认保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
 
@@ -734,7 +733,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 命令会打印启动配置。去掉 `--print-config` 就会启动标准流服务。客户端可以先对 `build.log` 发出精确计数的 `io_search`，随即给 `io_read` 发送 `{"resource":"settings.json","full":true}`。两条回复谁先到都可以。有依赖关系的调用请先等到前一步结果。
 
-- 普通任务运行期间，可额外执行一个单路径的简单 `io_inspect` 或 `io_read`。读取使用 `full`、`lines` 或 `bytes`，回复上限不超过 64 KiB。小回复也可能需要长时间扫描，无法保证一定先返回。 v0.9.5-dev.1 也支持符合条件的打包行选择，例如 `{"resource":"build.log","lines":"2-4","packed":true,"compact":true}`。
+- 普通任务运行期间，可额外执行一个单路径的简单 `io_inspect` 或 `io_read`。读取使用 `full`、`lines` 或 `bytes`，回复上限不超过 64 KiB。小回复也可能需要长时间扫描，无法保证一定先返回。 v0.9.5 也支持符合条件的打包行选择，例如 `{"resource":"build.log","lines":"2-4","packed":true,"compact":true}`。
 - 查询、搜索、多文件批次、文档解析、流水线仍由原来的工作线程依次执行。该线程处理一条请求时最多再排队一条，排满会暂停接收后续输入。回复按完整 JSON 行写出。输入正常结束时，会处理完已接收的请求。
 - 默认配置保留顺序。这个选项不能与 `--write-root` 或 `--allow-edit` 同用。[计划内的独立计数](pipeline.zh-CN.md#shared-counts)无需这个开关就可能同时读取。结果、错误和提交仍依照计划顺序确认。没有额外的取消接口，也不提供多个请求共用的文件快照。[实测及原始结果](benchmarks.md#overlap)
 
@@ -941,7 +940,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 ## 核对文档里的单位、编号和公式
 
-v0.9.0 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
+v0.9.5 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
 
 - **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
 - **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。

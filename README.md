@@ -4,27 +4,37 @@
 <p align="center"><sub>Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。</sub></p>
 
 <p align="center">
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0">v0.9.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.mcpb">MCPB</a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5">v0.9.5</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-source.zip">源码</a>
 </p>
 
 # SpanPaw 使用说明
 
-在本地读取、搜索和修改文件。可以直接用命令行，也能接入 AI 助手。
+在 PDF 里找到失败的请求，追到 Excel 的具体单元格，再把对应的原始日志完整导出。SpanPaw 在本地运行，可以直接用命令行，也能接入 AI 助手。
 
-> 上方下载为 **v0.9.0**。当前源码是 **v0.9.5-dev.2 开发版**。试试[只读日志的新增内容](#log-polling)，或[一次扫描统计多组重叠条件](#shared-counts)。
+> **v0.9.5 新功能** · [日志只读新增内容](#log-polling) · [多个重叠条件只扫一遍](#shared-counts) · [在大文件中只改 10 字节](#range-edit)
 
-**Windows x64**　下载并校验上方 ZIP，解压后在 `spanpaw.exe` 所在目录打开 PowerShell。预览版未签名。<br>
-**macOS / Linux**　目前需用 Rust 从源码编译。下文示例使用 PowerShell。
+| 系统 | 命令行、MCP 服务和样例 | 只读桌面扩展 |
+| --- | --- | --- |
+| Windows x64 | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) |
+| Linux x86-64 | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-linux-x86_64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-linux-x86_64.mcpb) |
+| macOS · Apple silicon | [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-macos-aarch64.zip) | [MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-macos-aarch64.mcpb) |
+
+下载后请先核对来源和[校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS)。发行程序没有发布者签名。将 ZIP 解压到新目录，在其中的 `SpanPaw` 文件夹打开终端。Windows 用 PowerShell 运行 `.\spanpaw.exe --version`，Linux 和 macOS 运行 `./spanpaw --version`。
 
 <details>
 <summary><strong>下载、校验和源码编译步骤</strong></summary>
 
-<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SHA256SUMS">SHA-256</a></p>
+**Linux 和 macOS** · 将 ZIP 和对应的 `.zip.sha256` 校验文件放在一起。把 `NAME` 换成实际文件名的前缀，Linux 运行 `sha256sum -c NAME.zip.sha256`，macOS 运行 `shasum -a 256 -c NAME.zip.sha256`。校验通过后解压，进入便携目录试读随包样例。
 
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+```sh
+./spanpaw read examples/build.log --lines 1-3
+./spanpaw search examples/build.log --contains ERROR --first
+```
+
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell
-$zip = 'SpanPaw-v0.9.0-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.5-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -46,7 +56,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 确认显示 `spanpaw 0.9.0`。
+macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 确认显示 `spanpaw 0.9.5`。
 
 </details>
 
@@ -308,7 +318,7 @@ Word 第 14 段提到服务，PDF 第 2 页和幻灯片第 3 页给出请求号�
 
 ### 日志每分钟长一点，怎样只拿新增的内容？
 
-**v0.9.5-dev.2 开发版** · 新建一个独立的演示文件，在末尾记下位置，追加一条记录，再从该位置读取。最后一次只返回 `step=42` 和换行，范围是 `[6,14)`。演示文件保留在当前目录。
+**v0.9.5** · 新建一个独立的演示文件，在末尾记下位置，追加一条记录，再从该位置读取。最后一次只返回 `step=42` 和换行，范围是 `[6,14)`。演示文件保留在当前目录。
 
 ```powershell
 $log = 'demo-' + [guid]::NewGuid().ToString('N') + '.log'
@@ -321,12 +331,25 @@ if (-not ($saved.committed -and $saved.range_verified)) { throw 'Inspect the fil
 .\spanpaw.exe read $log --since $mark.checkpoint --compact
 ```
 
-- **只读日志**用 `read --since end` 保存检查点。下次把 `checkpoint` 交给 `--since`，结果是 UTF-8 片段或 `--as binary` 的原始字节。遇到 `more` 继续传最新检查点。文件轮转、截断或抽样不符时停下检查。
-- **写日志**默认 `staged` 暂存整份结果，需要预览或备份时用它。只有接受中断可能留下半条记录时，才选 `direct`。它需要已核对的版本，同步后只回读新增范围。默认暂存替换会使旧检查点失效。
+- **只读日志**用 `read --since end` 保存检查点。下次把 `checkpoint` 交给 `--since`，结果是 UTF-8 片段或 `--as binary` 的原始字节。遇到 `more` 继续传最新检查点。文件轮转、截断或抽样不符时停下检查。检查点最多抽样 4 KiB 历史内容，只适用于持续追加的文件。
+- **写日志**默认 `staged` 暂存整份结果，需要预览或备份时用它。只有接受中断可能留下半条记录时，才选 `direct`。它需要已核对的版本，同步后只回读新增范围。默认暂存替换会使旧检查点失效。遇到 `COMMIT_UNKNOWN` 或回执丢失时，先核对原末尾处的字节，避免重复追加。
 
-在 1 GiB 日志上，常驻 MCP 用已有版本追加并同步 100 字节的中位数为 **4.19 ms**。Python 直接追加并同步为 3.44 ms。另测新增 12 KiB 时，检查点读取为 **0.28 ms**。Windows 本机热缓存，21 轮，首次取得版本另计。
+在 1 GiB 日志上，常驻 MCP 用已有版本追加并同步 100 字节的中位数为 **6.24 ms**。Python 直接追加并同步为 4.26 ms。另测新增 12 KiB 时，检查点读取为 **1.24 ms**。Windows 本机热缓存，21 轮，首次取得版本另计。
 
 [检查点覆盖范围和失败处理](docs/guide.zh-CN.md#log-polling) · [与 Python 同步追加对照](docs/benchmarks.md#large-io)
+
+<a id="range-edit"></a>
+
+### 大文件只改 10 字节，能保留整份替换的保护吗？
+
+先用上面刚建的样例试一下。把 `step=42` 中的两位数字换成 `43`，字节区间是左闭右开的 `[11,13)`。这一步只预览。
+
+```powershell
+.\spanpaw.exe edit $log --bytes 11:13 --text 43 `
+  --if-version $saved.version --dry-run --show-changes
+```
+
+预期得到 `change_count:1`、`committed:false`、`bytes_written:0`。若要从 1 MiB 处替换 10 字节，区间写成 `--bytes 1048576:1048586`。文件至少 8 MiB、写回原路径、带 `--if-version` 且每处等长时，支持块克隆的文件系统可以让暂存文件共享原数据。修改和校验都在副本上进行，最后再替换原件。无法克隆时会完整暂存，请为此预留空间。预览、按计划提交和备份仍可能遍历全文件。[条件及恢复方式](docs/guide.zh-CN.md#log-polling) · [实测成本](docs/benchmarks.md#large-io)
 
 ### 如果批准保存时，原文件已经变了呢？
 
@@ -576,24 +599,24 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 打开[这份只读计划](examples/overlapping-counts.json)，后两步用 `if_version_ref` 指向第一步。检查三个 `exact:true`、相同的文件版本和 `committed:[]`。预期依次为 **6、2、1**。三组有交集，不能直接相加。
 
-按一列分组用 `query --count-by`。遇到相互重叠的条件，把同一文件上兼容的计数放在一起。v0.9.5-dev.1 可一次扫描完成，每步仍按完整输入预留预算。[何时可以共读，何时会停下](docs/pipeline.zh-CN.md#shared-counts)
+按一列分组用 `query --count-by`。遇到相互重叠的条件，把同一文件上兼容的计数放在一起。v0.9.5 可一次扫描完成，每步仍按完整输入预留预算。[何时可以共读，何时会停下](docs/pipeline.zh-CN.md#shared-counts)
 
 ### 这个仓库也用 SpanPaw 维护
 
-整理两份 README 时，我们用 `search` 查找旧数据，用 `edit --dry-run` 预览每处修改，再按 `--if-plan` 提交并核对落盘字节。在源码或开发包根目录运行。用 v0.9.0 便携包时，第二条命令改读 `agent-interface-v0.9.0.json`。
+用 SpanPaw 检查它自己的仓库。先定位两份 README 中第一次提到这个单元格的地方，再从随附报告中读取速查的 token 数。在源码或便携包根目录运行。用 v0.9.0 便携包时，第二条命令改读 `agent-interface-v0.9.0.json`。
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.5-dev.2.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.5.json `
   --path /costs/agent/tokens --compact
 ```
 
-第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.9.5-dev.2 是 480 token，v0.9.0 是 429 token。
+第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.9.5 是 480 token，v0.9.0 是 429 token。
 
 ### 让 Agent 少抄一遍原文
 
-**v0.9.0 新功能** · 多行读取只记一次起始行号。多处修改可以一次预览，批准时复用已核对的参数。下面的命令都可在便携包内试用，不改动样例。
+**批量读取和审批** · 多行读取只记一次起始行号。多处修改可以一次预览，批准时复用已核对的参数。下面的命令都可在便携包内试用，不改动样例。
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
@@ -605,7 +628,7 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 - **读 3 行，只记 1 个起点。** `first_line=2`，`items[2]` 的错误就在第 4 行。读取本项目 `src/read.rs` 前 50 行，每次上限 350 token，按行返回对象需要 4 次，打包后需要 2 次。行号和空行都能还原。
 - **搜索和查表也能打包。** 按 `columns` 解读搜索结果，`[4,74,140,…]` 表示第 4 行的原始字节区间 `[74,140)`。查询的第一项 `[1,[0,503,"api"]]` 表示第 1 条记录，内层值按 `value_fields` 排列。缺字段时保留带键的对象，能区分缺失和 `null`。跨页保留 `--packed --compact`。
 - **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。预览最多列出 8 处，检查 `changes_omitted`。报错中的 `edit_index` 从 1 开始，指向输入顺序。
-- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。在[随包实测](examples/agent-cost-v0.9.5-dev.2.json)中，64 处替换的批准请求中位数为 **39 token**，含工具名和参数。
+- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。在[随包实测](examples/agent-cost-v0.9.5.json)中，64 处替换的批准请求中位数为 **40 token**，含工具名和参数。
 
 **如何确认写入结果？** 获准后，CLI 编辑可在 `--if-plan` 后带上计划值并加 `--verify`。若收到 `VERIFY_FAILED` 且 `committed:true`，先检查已经写出的文件，避免重复修改。MCP 的 `reuse` 只在同一进程内有效，限 5 分钟、一次提交尝试。收到 `PLAN_EXPIRED` 时重新预览并确认。
 
@@ -708,7 +731,7 @@ $preview.changes
 | 只改 JSON 中一个嵌套值 | `edit examples/settings.json --path /paths/reports~1daily --text archived --dry-run` 保留其他数字的写法、缩进与空格 |
 | 在指定行前后插入 | `--lines 3 --insert before --text TODO` 插到第 3 行之前，也可用 `after`。不需要重发该行内容 |
 | 同时改几处文本 | `--edits` 中的行号和匹配都基于原文。范围相交时整组停止 |
-| 追加或整份换掉 | `write --mode append` 或 `replace`。原地修改要带预览的 `--if-plan` 或已核对的 `--if-version`，可另存 `--backup` |
+| 追加或整份换掉 | `write --mode append` 或 `replace`。默认暂存时要带预览的 `--if-plan` 或已核对的 `--if-version`，可另存 `--backup`。[直接追加](#log-polling)只接受版本保护，不支持备份 |
 | 限制客户端权限 | MCP 默认只读。`--write-root out` 只许新建，另加 `--allow-edit` 才能修改该目录下的原件 |
 
 **改错后能恢复吗？** 实测用旧版本重试会得到 `VERSION_CONFLICT`。用回执中的两个版本号恢复备份后，文件与最初的原件逐字节相同。模型无需接收整份文件。默认策略会暂存完整结果，请预留相应空间。[预览、提交和恢复步骤](docs/guide.zh-CN.md#guarded-edits)
@@ -1095,7 +1118,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 
 ### 接入 MCP
 
-**只想让 Agent 试读？** 在兼容的 Windows 客户端安装上方 MCPB，选择解压后的 `examples`。也可以在便携包根目录打印配置，把 `spanpaw` 条目合并到客户端已有配置中。
+**只想让 Agent 试读？** 在兼容的客户端安装与系统架构匹配的 MCPB，选择从 ZIP 解压出的 `examples` 目录。也可以在便携包根目录打印配置，把 `spanpaw` 条目合并到客户端已有配置中。
 
 ```powershell
 .\spanpaw.exe mcp --root examples --print-config --client codex
@@ -1119,7 +1142,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 
 查看 `structuredContent`，应该与 CLI 一样命中请求 20。客户端能直接消费这个字段时，服务端可加 `--structured-only`，省去重复的 JSON 文本。
 
-如果客户端能按请求 ID 匹配乱序回复，可以在只读服务里启用 `--parallel-reads`。扫描大文件时，独立的小读取有机会先返回。开发版也支持单文件的 `io_read` 行范围加 `packed:true`，回复上限需在 64 KiB 以内。下面只打印配置。
+如果客户端能按请求 ID 匹配乱序回复，可以在只读服务里启用 `--parallel-reads`。扫描大文件时，独立的小读取有机会先返回。v0.9.5 也支持单文件的 `io_read` 行范围加 `packed:true`，回复上限需在 64 KiB 以内。下面只打印配置。
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
@@ -1140,7 +1163,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 2. 预览传 `dry_run:true`。只有允许展示值时才加 `show_changes:true`。核对位置、数量和副本路径。如果只要求预览，到此停止。
 3. 获准提交后保持原参数，移除 `dry_run` 与 `show_changes`，把 `plan` 作为 `if_plan` 传回。检查 `committed`、目标版本和实际内容。遇到冲突或中断先复查文件。
 
-CLI 的 `--root` 限制路径范围。MCP 默认只读。v0.9.5-dev.2 的 [50 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.9.0 便携包有 43 个。
+CLI 的 `--root` 限制路径范围。MCP 默认只读。v0.9.5 的 [50 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.9.0 便携包有 43 个。
 
 </details>
 
@@ -1243,10 +1266,10 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 <details>
 <summary><strong>CLI、Skill 和 MCP 各自的接入成本</strong></summary>
 
-| v0.9.5-dev.2 入口 | 实测 | 适合的任务 |
+| v0.9.5 入口 | 实测 | 适合的任务 |
 | --- | ---: | --- |
 | `help --agent` | **480 token** | 18 条命令模板 |
-| `SKILL.md` | **674 token** | 选择工具、核对进度、审批与恢复 |
+| `SKILL.md` | **685 token** | 选择工具、核对进度、审批与恢复 |
 | `--tools read` | **630 token** | 只按位置读取 |
 | `--tools read,search` | **1147 token** | 在文件中定位，再回读原文 |
 | 默认 MCP | **2287 token** | 五个只读工具 |
@@ -1254,7 +1277,7 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 | 再加 `--allow-edit` | **3992 token** | 开放全部七个常规工具 |
 | 编辑授权下只选 `--tools edit` | **976 token** | 只用 `io_edit` 预览、提交并核验 |
 
-用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 395 token，搭配查询、搜索、写入和比较时为 591 token。会话说明、协议和客户端处理另计。[v0.9.5-dev.2 快照](examples/agent-interface-v0.9.5-dev.2.json) · [v0.9.0 快照](examples/agent-interface-v0.9.0.json) · [Agent 速查](llms.txt)
+用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 395 token，搭配查询、搜索、写入和比较时为 591 token。会话说明、协议和客户端处理另计。[v0.9.5 快照](examples/agent-interface-v0.9.5.json) · [v0.9.0 快照](examples/agent-interface-v0.9.0.json) · [Agent 速查](llms.txt)
 
 </details>
 
@@ -1324,14 +1347,17 @@ DuckDB 用一条 SQL，jq 用一次 `reduce`。ripgrep 此处启动四次以得�
 | 160 页 PDF 取第 90 页 | CLI **13.38** | pdftotext 13.98 | v0.7.1 |
 | 一张 JPEG 查宽高 | MCP 0.55 | WIC **0.10** | v0.7.1 |
 | Excel 改一格，含查版本 | MCP **128.68** | openpyxl 783.12 | v0.9.5-dev.1 |
-| 32 MiB 日志追加 100 字节，含查版本 | MCP 53.53 | 原生追加并刷新 **3.96** | v0.9.5-dev.1 |
+| 32 MiB 日志暂存追加 100 字节，含查版本 | MCP 53.53 | 原生追加并刷新 **3.96** | v0.9.5-dev.1 |
+| 1 GiB 日志直接追加 100 字节，已知版本 | MCP 6.24 | Python 追加并同步 **4.26** | [v0.9.5](docs/benchmarks.md#large-io) |
+| 1 GiB 日志读取 12 KiB 增量 | MCP 检查点 1.24 | Python 已知偏移 **0.22** | [v0.9.5](docs/benchmarks.md#large-io) |
+| 1 GiB 文件修改 10 字节，NTFS 暂存替换 | MCP **1,356.40** | Python 暂存替换 1,517.24 | [v0.9.5](docs/benchmarks.md#large-io) |
 
 **什么时候换工具？** 查一个符号用 `rg`，只取一个 JSON 值用 `jq`，多表关联用 DuckDB。只查图片尺寸优先用原生接口。持续写日志的服务可用原生日志接口。Agent 偶尔追加时，可选[带版本保护的直接追加](#log-polling)。
 
 <details>
 <summary><strong>我们怎么用 SpanPaw 核对上面这张表？</strong></summary>
 
-在 v0.9.5-dev.1 仓库或便携包的根目录，直接从随包的两份开发版基准记录中取数。
+在 v0.9.5 仓库或便携包的根目录，直接从随附的两份 v0.9.5-dev.1 基准记录中取数。
 
 ```powershell
 $r = 'examples/edits-v0.9.5-dev.1.json'
@@ -1401,7 +1427,7 @@ SpanPaw 使用常驻 MCP，包含本地请求和 JSON 回执。Python 库已加�
 
 **替换前先看是否真的需要改。** 两个 32 MiB 文件完全相同时，带目标版本的 `write --mode replace` 会比完全部字节，跳过写入。CLI 为 38.15 毫秒，GNU `cmp -s` 为 107.24 毫秒。仅末尾变化时，常驻 MCP 已有版本用时 54.95 毫秒，常驻 Python 逐块比较再完整暂存用时 96.73 毫秒。两者都刷新并替换。中间才出现差异时，SpanPaw 仍可能重读前缀。[传输实测](examples/edits-v0.9.5-dev.1.json)
 
-**v0.9.5-dev.1 的默认暂存追加。** 32 MiB 样例中，Win32 追加并刷新为 3.96 毫秒，原位改 10 字节并刷新为 3.69 毫秒。直接写入中断时可能留下部分内容。默认追加仍暂存完整结果。新选项另见 [dev.2 直接追加](docs/benchmarks.md#large-io)。另用 [1 GiB 日志单轮复核](examples/edits-1g-v0.9.5-dev.1.json)，追加 100 字节仍要写约 1 GiB，已有版本时用时 2,223.11 毫秒，原生追加并刷新为 4.65 毫秒。单轮只说明当次开销。[完整对照](docs/benchmarks.md#v095)
+**v0.9.5-dev.1 的默认暂存追加。** 32 MiB 样例中，Win32 追加并刷新为 3.96 毫秒，原位改 10 字节并刷新为 3.69 毫秒。直接写入中断时可能留下部分内容。默认追加仍暂存完整结果。新选项另见 [v0.9.5 直接追加](docs/benchmarks.md#large-io)。另用 [1 GiB 日志单轮复核](examples/edits-1g-v0.9.5-dev.1.json)，追加 100 字节仍要写约 1 GiB，已有版本时用时 2,223.11 毫秒，原生追加并刷新为 4.65 毫秒。单轮只说明当次开销。[完整对照](docs/benchmarks.md#v095)
 
 </details>
 

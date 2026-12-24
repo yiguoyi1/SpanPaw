@@ -1,6 +1,6 @@
 ---
 name: query-local-files
-description: Use SpanPaw to trace local evidence across PDF, Word, Excel, PowerPoint, logs and archives, query CSV or JSON, read whole files within token limits, preview images, export original bytes or verify precise edits. 本地文件与目录检索、跨文档溯源、整篇续读、表格统计、图片预览、原文导出、修改与恢复。
+description: Use SpanPaw to trace local evidence across PDF, Word, Excel, PowerPoint, logs and archives, query CSV or JSON, read whole files within token limits, preview images, export original bytes or verify precise edits. 本地文件与目录检索、跨文档溯源、整篇续读、日志增量读取、表格统计、图片预览、原文导出、修改与恢复。
 ---
 
 # SpanPaw for local files
@@ -23,7 +23,7 @@ Use `io_write` for one export. Filters copy entire records. Use `io_pipeline` fo
 
 Prefer a new output. Preview edits with `dry_run`. Check scope, count and values. **Stop for preview-only requests.** On approval repeat paths, selectors and guards, replacing `dry_run` and `show_changes` with `if_plan` from `plan`. Verify the result. Never retry an uncertain commit blindly. See [writing and recovery](references/writing.md).
 
-For append-only logs when supported, poll `since:"end"` then use `checkpoint` as `since`. Prefer staged writes. Direct append requires explicit authorization and `if_version`. It may partially write.
+On v0.9.5+ poll append-only logs with `since:"end"` then pass each processed `checkpoint` as `since`. Prefer staged writes. Direct append risks partial writes and requires explicit authorization and `if_version`.
 
 ## When available (v0.9.0+)
 

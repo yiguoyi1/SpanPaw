@@ -182,8 +182,8 @@ def check_large_io_tables(root):
     """Keep local measurements reproducible without requiring the same filesystem."""
     import math
     import statistics
-    log = json.loads((root / "examples/large-io-v0.9.5-dev.2.json").read_bytes())
-    assert log["version"] == "0.9.5-dev.2" and log["append_bytes"] == 100
+    log = json.loads((root / "examples/large-io-v0.9.5.json").read_bytes())
+    assert log["version"] == "0.9.5" and log["append_bytes"] == 100
     assert log["delta_bytes"] == 12288 and log["poll_scan_cap"] == 16384
     assert [case["size_mib"] for case in log["cases"]] == [32, 1024]
     table = (root / "docs/benchmarks.md").read_text("utf8").split('<a id="large-io"></a>')[1]
@@ -287,15 +287,16 @@ def check_downloads(root, repository, version):
                 raise ValueError(f"Missing development note or unpublished link in {name}")
         version = match[1]
     stem = f"SpanPaw-v{version}"
-    kit = f"{stem}-windows-x86_64"
+    targets = ("windows-x86_64", "linux-x86_64", "macos-aarch64")
     for name in ("README.md", "README.en.md"):
         text = (root / name).read_text("utf8")
         links = set(re.findall(r'(?:href="|\]\()(https://[^"\s)]+)', text))
         expected = {f"{base}/tag/v{version}"}
-        for file in [kit + ".zip", kit + ".zip.sha256", kit + ".mcpb", stem + "-source.zip", "SHA256SUMS"]:
+        packages = [f"{stem}-{target}.{ext}" for target in targets for ext in ("zip", "mcpb")]
+        for file in [*packages, stem + "-windows-x86_64.zip.sha256", stem + "-source.zip", "SHA256SUMS"]:
             expected.add(f"{base}/download/v{version}/{file}")
         if not expected <= links:
-            raise ValueError(f"Missing preview downloads in {name}: {sorted(expected - links)}")
+            raise ValueError(f"Missing release downloads in {name}: {sorted(expected - links)}")
 
 
 def check_docs(root):
@@ -712,7 +713,7 @@ def check(portable, temp, rebuilt=None):
                  "tools/compare_overlap.py", "tools/compare_routes.py", "tools/agent_trials.py", "docs/agent-trials.md",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md",
                  "tools/check_agent_cost.py", "tools/check_agent_workflows.py", "tools/check_workflow.py",
-                 "tools/check_large_io.py", "tools/compare_large_io.py",
+                 "tools/check_large_io.py", "tools/check_reflink.py", "tools/compare_large_io.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py", "tools/compare_edits.py",
                  "tools/baselines.py", "tools/workloads.py", "tools/compare.py", "tools/benchmark.py",
                  "tools/check_interop.py", "tools/check_mcp2.py",

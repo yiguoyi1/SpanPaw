@@ -44,7 +44,7 @@ Use a single batch when all files take the same operation and options. A batch s
 
 Check every item in order. Expect two completed, exact counts with versions. The first file has zero matching lines and the second has one. An incomplete scan cannot prove zero.
 
-In a read-only MCP session started with `--parallel-reads` on v0.8.0 or later, correlate independent replies by request ID. Use a batch for a group with common options. Avoid flooding the queue with separate long scans. Send a needed small read early. In v0.9.5-dev.1 a single-path `lines` request with `packed:true` also qualifies if its reply cap is at most 64 KiB and other options are compatible. Keep the same session for consecutive large JSON pages.
+In a read-only MCP session started with `--parallel-reads` on v0.8.0 or later, correlate independent replies by request ID. Use a batch for a group with common options. Avoid flooding the queue with separate long scans. Send a needed small read early. In v0.9.5 a single-path `lines` request with `packed:true` also qualifies if its reply cap is at most 64 KiB and other options are compatible. Keep the same session for consecutive large JSON pages.
 
 ## Count overlapping sets in one file
 
@@ -64,7 +64,7 @@ For one grouping field use `count_by`. When counts can overlap, ask for each one
 }
 ```
 
-Check `completed=3`, `committed=[]`, one version and three exact counts. There are six failures. Two have request IDs of at least 16. One came from web and is in both groups. Adding the counts would double-count requests. In v0.9.5-dev.1 adjacent compatible counts can reuse a scan. Budget a full pass per step even when they share I/O. Keep guards on dependent reads.
+Check `completed=3`, `committed=[]`, one version and three exact counts. There are six failures. Two have request IDs of at least 16. One came from web and is in both groups. Adding the counts would double-count requests. In v0.9.5 adjacent compatible counts can reuse a scan. Budget a full pass per step even when they share I/O. Keep guards on dependent reads.
 
 ## Trace one fact across formats
 

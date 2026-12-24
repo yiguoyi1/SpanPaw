@@ -191,6 +191,31 @@ def verify_manual(exe, root):
             "selection_bytes": match["bytes"]}
 
 
+def verify_log_example(exe, root):
+    """Replay the linked log examples on a fresh file, without running Markdown."""
+    name = "watch.log"
+    created = cli(exe, root, "write", name, "--text", "ready\n")
+    mark = cli(exe, root, "read", name, "--since", "end")
+    check(created["committed"] and mark["end"] == 6 and not mark["text"],
+          "Expected an empty checkpoint after ready")
+    saved = cli(exe, root, "write", name, "--mode", "append", "--strategy", "direct",
+                "--if-version", mark["version"], "--text", "step=42\n")
+    delta = cli(exe, root, "read", name, "--since", mark["checkpoint"], "--compact")
+    check(saved["committed"] and saved["range_verified"] and saved["version"] == delta["version"]
+          and saved["previous_version"] == mark["version"] and delta["state"] == "done"
+          and (delta["start"], delta["end"], delta["text"]) == (6, 14, "step=42\n"),
+          "Unexpected bytes or version after direct append")
+    preview = cli(exe, root, "edit", name, "--bytes", "11:13", "--text", "43",
+                  "--if-version", saved["version"], "--dry-run", "--show-changes")
+    change, = preview["changes"]
+    check(not preview["committed"] and preview["bytes_written"] == 0 and preview["change_count"] == 1
+          and (change["start"], change["end"]) == (11, 13)
+          and base64.b64decode(change["before_b64"], validate=True) == b"42"
+          and base64.b64decode(change["after_b64"], validate=True) == b"43"
+          and (root / name).read_bytes() == b"ready\nstep=42\n", "Unexpected log preview or side effect")
+    return {"delta": [delta["start"], delta["end"]], "preview": [change["start"], change["end"]]}
+
+
 def verify_short_calls(exe, root):
     """Replay the development recipes on disposable copies of the bundled samples."""
     samples = root / "examples"
@@ -329,6 +354,10 @@ def check_pages(snapshot):
         check(MCP_QUERY in snippets, f"Missing MCP example in {page}")
         if snapshot:
             for args in ("pipeline --file examples/overlapping-counts.json",
+                         "read $log --since end",
+                         'write $log --mode append --strategy direct --if-version $mark.version --text "step=42`n"',
+                         "read $log --since $mark.checkpoint --compact",
+                         "edit $log --bytes 11:13 --text 43 --if-version $saved.version --dry-run --show-changes",
                          "search README.md README.en.md --contains 'Requests!C22' --first --locations --compact",
                          f"read examples/agent-interface-v{snapshot['version']}.json --path /costs/agent/tokens --compact",
                          "query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers "
@@ -626,7 +655,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.0, v0.8.0 or v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -637,7 +666,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version in {"0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.0, v0.8.0 or v0.7.1 for --published")
+            check(version in {"0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -652,8 +681,10 @@ def main():
         if snapshot:
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
-        if snapshot or version == "0.9.0":
+        if snapshot or version in {"0.9.5", "0.9.0"}:
             report["short_calls"] = verify_short_calls(exe, root)
+        if snapshot or version == "0.9.5":
+            report["log"] = verify_log_example(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 
 

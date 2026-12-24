@@ -54,13 +54,15 @@ jobs:
           python -B tools/check_reflink.py target/release/spanpaw --temp-dir "$scratch/fs"
           python -B tools/check_large_io.py target/release/spanpaw --temp-dir "$scratch/fs" LargeIO.test_staged_ranges_preserve_every_unedited_byte
           python -B tools/compare_large_io.py target/release/spanpaw --temp-dir "$scratch/fs" \
-            --mib 32 --rounds 3 --edit-rounds 7 > "$scratch/result.json"
+            --mib 32 --rounds 3 --edit-rounds 7 --reflink > "$scratch/result.json"
           python - "$scratch/result.json" <<'PY'
           import json, sys
           from pathlib import Path
           sample = json.loads(Path(sys.argv[1]).read_bytes())
+          edits = sample["cases"][0]["range_edits"]
+          assert all(edits[key]["n"] == 7 for key in ("mcp_staged", "python_staged", "python_reflink"))
           print("XFS 32 MiB, 10-byte middle edit, measurements in ms, one warmup, seven rounds")
-          print(json.dumps(sample["cases"][0]["range_edits"], sort_keys=True))
+          print(json.dumps(edits, sort_keys=True))
           PY
       - name: Test installed CLI and bundle
         run: |

@@ -1,8 +1,9 @@
-# Building preview artifacts
+# Building release packages
 
 Use a clean Git checkout, stable Rust and Python 3.11 or newer. Run the commands from the repository root. Build on the operating system and architecture you intend to ship.
 
 ```sh
+export TEST_TMPDIR="$(python3 -c 'from pathlib import Path; import tempfile; print(Path(tempfile.gettempdir()).resolve())')"
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --release --locked
@@ -21,9 +22,11 @@ python -B tools/check_release.py $zip.FullName
 
 The optional `--source` flag builds a separate `SpanPaw-v<VERSION>-source.zip` from the clean, committed Git tree. It includes all tracked content, including the project license and artwork. It excludes Git history, untracked files and local build products. Review the actual tree and the rights for all assets before sharing. Build the project from the unpacked source with Cargo alone. To run packaging scripts, use a clean Git checkout. Keep the ZIP and its matching SHA-256 together. When present beside the native archive, `check_release.py` verifies the source ZIP file list, metadata, checksum and contents against the committed Git blobs.
 
-The manual **Build and verify preview** workflow runs these checks on Windows, Linux and macOS. The workflow has read-only repository access, retains artifacts for seven days and never publishes a release. Each native ZIP contains the executable, a bilingual offline tour in `showcase.html`, bilingual homepages and guides, tracked examples, an optional skill, workflow checks and their reference scripts, the [MITNC-1.0 project license](../LICENSE) and separate dependency notices. The executable runs independently. Python is needed only for optional verification scripts. Only run the verification script on trusted builds. It executes the extracted program.
+The manual **Build and verify release packages** workflow runs native checks on Windows x64, Linux x86-64 and macOS on Apple silicon. Linux also mounts a disposable XFS image in the runner's temporary directory. The workflow requires a successful `FICLONE` in a real staged edit, checks the original handle and the resulting bytes, then measures a 32 MiB edit alongside Python's full-copy and FICLONE replacements. The timing is informational. The workflow has read-only repository access, retains artifacts for seven days and never publishes a release. Each native ZIP contains the executable, a bilingual offline tour in `showcase.html`, bilingual homepages and guides, tracked examples, an optional skill, workflow checks and their reference scripts, the [MITNC-1.0 project license](../LICENSE) and separate dependency notices. The executable runs independently. Python is needed only for optional verification scripts. Only run the verification script on trusted builds. It executes the extracted program.
 
 The release check extracts the kit into a fresh directory. It verifies the command tables and option lists in both languages against live CLI help and MCP schemas. It replays the quickstart, the ZIP edit and the repository examples, then compares the shipped interface bytes with the measurements in the kit. Use the [contributor checks](../CONTRIBUTING.md#documentation) to recount tokens or update the tables. It exercises ranked counts, the latest error, exact record and JSON copies, bookmarks, a version-checked copy and failure cases. It also checks all three generated client formats and starts the read-only server from both the ZIP and MCPB. A final pass runs workflow checks from the unpacked ZIP with Python's standard library, including a 1 MiB log with a 4 KiB search cap. The full [log replay](../tools/check_log_window.py) uses a temporary 128 MiB file and optionally compares the last context against ripgrep.
+
+For v0.9.5, publish only verified native ZIPs and MCPBs with their SHA-256 files, the tagged source ZIP and checksum, the Windows bundle descriptor and the combined `SHA256SUMS` file. Verify that the packaged binary matches the MCPB entry byte for byte for each target. When moving archives between runners, check the artifact digest and the native file checksums separately. Verify the public downloads after publishing.
 
 ## Check an independent build
 
@@ -41,7 +44,7 @@ $env:CARGO_ENCODED_RUSTFLAGS = @(
 cargo build --release --locked
 ```
 
-The preview check uses Rust 1.100.1 and the GNU host target on Windows x64. These flags affect only the current shell and its child processes. In the Git checkout, use `python -B tools/check_release.py <native-zip> --rebuilt <independent-binary>` to compare every byte before running the rest of the checks. Cross-toolchain equivalence is untested.
+The v0.9.5 Windows release check uses Rust 1.100.1 and the GNU host target on Windows x64. These flags affect only the current shell and its child processes. In the Git checkout, use `python -B tools/check_release.py <native-zip> --rebuilt <independent-binary>` to compare every byte before running the rest of the checks. Cross-toolchain equivalence is untested.
 
 ## Optional Codex discovery check
 
