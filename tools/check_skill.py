@@ -17,7 +17,7 @@ from check_edits import Workspace
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/query-local-files"
 READ = {"io_inspect", "io_read", "io_query", "io_search", "io_diff"}
-ALL = READ | {"io_write", "io_edit"}
+ALL = READ | {"io_write", "io_edit", "io_pipeline"}
 
 
 def examples(folder):
@@ -43,7 +43,7 @@ def check(ws, skill):
     values, results = {}, []
 
     def call(tool, args):
-        reply, = ws.mcp((tool, args))
+        reply, = ws.mcp((tool, args), pipeline=tool == "io_pipeline")
         assert reply.get("state") in {"done", "more"}, (tool, args, reply)
         return reply
 
@@ -90,8 +90,21 @@ def check(ws, skill):
         return match
 
     assert {t for t, _, _ in results} == ALL
+    flow = find("io_pipeline")
+    assert flow["committed"] == ["save"] and flow["completed"] == 3
+    saved = flow["results"]["save"]
+    compared = flow["results"]["check"]
+    assert saved["matches"] == 6 and saved["bytes_written"] == 321
+    assert compared["equal"] and compared["version"] == saved["version"]
+    assert (out / "failed.jsonl").read_bytes() == b"".join(
+        row for row in (ws.root / "traffic.jsonl").read_bytes().splitlines(keepends=True)
+        if json.loads(row)["http"]["status"] >= 500)
     assert find("io_read", resource=".")["items"][0]["kind"] == "file"
     assert find("io_inspect", fields=True)["fields"]["status"] == ["string"]
+    totals = find("io_search", count=True, contains="failed")["items"]
+    assert [r["resource"] for r in totals] == ["traffic.jsonl", "jobs.csv"]
+    assert all(r["state"] == "done" and r["exact"] and r["version"] for r in totals)
+    assert [r["count"] for r in totals] == [0, 1]
     batch = find("io_search", locations=True)["items"]
     assert all(r["state"] == "done" for r in batch)
     assert [len(r["items"]) for r in batch] == [1, 2, 2, 4, 4]

@@ -26,12 +26,136 @@ def check_license(manifest, license_bytes):
     assert f"SPDX-License-Identifier: {identifier}" in license_bytes.decode("utf8").splitlines()
 
 
+def check_development_runs(root, reports, name, text, rows):
+    """Cross-check published task costs, independently of language and release host."""
+    pipeline, pages, groups, edits, overlap, scaling, previews, routes = reports
+    digest = pipeline["sha256"]
+    if (not re.fullmatch("[0-9a-f]{64}", digest)
+            or any(data["sha256"] != digest for data in reports)
+            or digest not in (root / "docs/benchmarks.md").read_text("utf8")):
+        raise ValueError("Inconsistent development benchmark executables")
+
+    def require(case, *cells):
+        expected = tuple(c if isinstance(c, tuple) else (c,) for c in cells)
+        if expected not in rows:
+            raise ValueError(f"Stale {case} measurement in {name}, expected {expected}")
+
+    def elapsed(case, key, through=False):
+        phases = ("milliseconds", "through_read_ms") if through else ("milliseconds",)
+        return tuple(f'{case[phase][key]["median"]:.2f}' for phase in phases)
+
+    if (not routes["verified"] or routes["rounds"] != 101 or routes["warmups"] != 4
+            or [g["matches"] for g in routes["cases"]] != [2, 960, 7680, 7680, 960, 2]):
+        raise ValueError("Incomplete route measurements")
+    for i, case in enumerate(routes["cases"]):
+        if (case["enabled_first"] != (i < 3)
+                or any(len(v["samples"]) != routes["rounds"] for v in case["ms"].values())
+                or case["context"]["enabled"] != case["context"]["separate"]):
+            raise ValueError("Inconsistent direct calls or server order")
+        batch = ()
+        if case["files"] == 16:
+            if case["context"]["enabled_batch"] != case["context"]["batch"]:
+                raise ValueError("Inconsistent batch reply overhead")
+            batch = tuple(f'{case["ms"][k]["median"]:.3f}' for k in ("batch", "enabled_batch"))
+        require("search routes", *(f'{case["ms"][k]["median"]:.3f}'
+                                   for k in ("separate", "enabled", "plan")),
+                batch, f'{case["ms"]["rg"]["median"]:.3f}')
+    schema = str(routes["pipeline_schema_tokens"])
+    if not re.search(rf"(?<!\d){schema} tokens?\b", text):
+        raise ValueError("Missing read-only plan schema cost")
+
+    must_cover = {"single", "checked", "two"}
+    for case in pipeline["cases"]:
+        if case["rows"] == 32768 and case["job"] in must_cover:
+            require("first independent read " + case["job"],
+                    *(elapsed(case, k, True) for k in ("cli_direct", "cli_pipeline",
+                                                      "mcp_direct", "mcp_pipeline", "python_warm")))
+            must_cover.remove(case["job"])
+    if must_cover:
+        raise ValueError("Missing delivery measurements")
+
+    expected_jobs = ["csv_group", "jsonl_group", "json_group", "dense_lines", "sparse_lines",
+                     "json_edit_1", "json_edit_64"]
+    if ([c["job"] for c in scaling["cases"]] != expected_jobs
+            or not scaling["verified"] or scaling["rounds"] != 11):
+        raise ValueError("Incomplete scaling measurements")
+    for case in scaling["cases"]:
+        job = case["job"]
+        if job.endswith("_group"):
+            keys = ("spanpaw_cli", "spanpaw_mcp", "python_warm", "duckdb_cli", "jq_cli")
+            if (case["rows"], case["groups"], case["matches"]) != (32768, 8, 16384):
+                raise ValueError("Mismatched grouped input")
+        elif job.endswith("_lines"):
+            keys = ("spanpaw_cli", "rg_cli", "python_warm", "spanpaw_mcp", "pipeline_mcp")
+            if case["rows"] != 262144 or case["matches"] * case["stride"] != case["rows"]:
+                raise ValueError("Mismatched log input")
+        else:
+            keys = ("spanpaw_cli", "spanpaw_mcp", "python_warm", "jq_cli")
+            if case["rows"] != 125000 or str(case["changes"]) != job.split("_")[-1]:
+                raise ValueError("Mismatched JSON input")
+        require(job, *(elapsed(case, k, job.startswith("json_edit_"))
+                       if (job, k) != ("csv_group", "jq_cli") else () for k in keys))
+    for source in ("scene2.jpg", "scene12.jpg", "scene12-fat.jpg", "scene2.png", "cover.png"):
+        series = previews["preview"]
+        revisit = previews["revisit"][source]["same"]["total"]
+        require("preview " + source,
+                *(f'{series[source + "::" + key][metric]["p50"]:.2f}'
+                  for key, metric in (("span", "total"), ("wic", "total"), ("pil", "core"))),
+                f'{revisit["p50"]:.2f}')
+    for n in (1, 64):
+        require("dimensions", *(f'{previews["dim_paired"][f"{k}_{n:02}"]["total"]["p50"]:.2f}'
+                                for k in ("span", "wic")))
+
+    for case in pages["cases"]:
+        both = [case["groups"][k] for k in ("spanpaw", "python_cached")]
+        require("page sequence", *(f'{s["total_ms"]["median"]:.2f}' for s in both),
+                *(f'{s["peak_working_set"]["median"] / 1024**2:.1f}' for s in both))
+    for case in groups["cases"]:
+        series = case["groups"]
+        keys = ("spanpaw_cli", "python_cli", "rg_cli", "spanpaw_mcp", "python_stdio")
+        require("multi-file " + case["op"],
+                *(f'{series[k]["ms"]["median"]:.2f}' if k in series else () for k in keys))
+
+    for key in ("spanpaw_parallel", "python_thread", "python_rg"):
+        entry = overlap["groups"][key]
+        require("concurrent read " + key, (str(entry["config_first"]), str(overlap["rounds"])),
+                *(f'{entry["config_ms"][p]:.2f}' for p in ("median", "p95", "p99")),
+                f'{entry["total_ms"]["median"]:.2f}')
+
+    def median(task, method, metric="total"):
+        suite = edits["log" if task in ("append", "edit") else "documents"]
+        return f'{suite["results"][task + "/" + method][metric]["p50"]:.2f}'
+
+    for task in ("edit", "append", "offsets", "literal", "json", "xlsx", "docx", "zip"):
+        other = "py_stage_sync" if task in ("append", "edit") else "py_stage"
+        values = (median(task, other),)
+        if task == "json":
+            values += (median(task, "jq"),)
+        require(task, median(task, "sp_version"), median(task, "sp_version", "including_inspect"),
+                median(task, "sp_plan"), values)
+    for v in (median("offsets", "sp_pipeline"), median("append", "win32_sync"),
+              median("edit", "win32_sync"), str(pipeline["pipeline_schema_tokens"])):
+        if v not in text:
+            raise ValueError(f"Missing measurement {v} in {name}")
+
+
 def check_example_tables(root):
     """Require the same measurements in each language and in the recorded runs."""
     examples = root / "examples"
     cases = json.loads((examples / "edge-cases-v0.7.1.json").read_bytes())
     handoff = json.loads((examples / "handoff-v0.7.1.json").read_bytes())
     node = cases["verified"]["node_copy"]
+    reports = [json.loads((examples / f"{key}-v0.8.0-dev.1.json").read_bytes())
+               for key in ("pipelines", "json-pages", "file-groups", "edits", "overlap", "scaling", "previews", "routes")]
+    pipeline = reports[0]
+    # Test our CRLF guarantees independently of external tool versions.
+    crlf = json.loads((examples / "crlf-windows.json").read_bytes())
+    actual, source = crlf["spanpaw"], crlf["original"]
+    assert actual["exact"] and source["exact"]
+    for field in ("bytes", "crlf", "last_line_start", "sha256"):
+        assert source[field] == actual[field], field
+    assert actual["range"] == [source["last_line_start"], source["bytes"]]
+    assert actual["exported_bytes"] == source["bytes"] - source["last_line_start"]
     for name in ("README.md", "README.en.md"):
         text = (root / name).read_text("utf8")
         # Strip Markdown emphasis and ignore translated labels and units.
@@ -54,6 +178,20 @@ def check_example_tables(root):
                         (f"{result['median_ms']:.2f}",))
             if expected not in rows:
                 raise ValueError(f"Stale 1 MiB measurement for {key} in {name}")
+        check_development_runs(root, reports, name, text, rows)
+        jobs = set()
+        for case in pipeline["cases"]:
+            if case["source_bytes"] != 8 * 1024**2:
+                continue
+            methods = ("mcp_direct", "mcp_pipeline")
+            stats = case["context"]
+            expected = (tuple(str(stats[m]["calls"]) for m in methods),
+                        tuple(str(stats[m]["total_tokens"]) for m in methods),
+                        tuple(f'{case["milliseconds"][m]["median"]:.1f}' for m in methods))
+            if expected not in rows:
+                raise ValueError(f"Stale pipeline measurement for {case['job']} in {name}")
+            jobs.add(case["job"])
+        assert jobs == {"single", "checked", "two", "log", "nested"}
         for digest in ("source_and_copy_sha256", "compact_sha256"):
             if node[digest][:12] not in text:
                 raise ValueError(f"Missing JSON byte comparison in {name}")
@@ -94,7 +232,8 @@ def check_docs(root):
     check_example_tables(root)
     pattern = re.compile(r"(?i)(?<![a-z0-9:/])[a-z]:[\\/]")
     for name in ["README.md", "README.en.md", "docs/guide.md", "docs/guide.zh-CN.md",
-                 "docs/agent-use.md", "AGENTS.md", "skills/query-local-files/SKILL.md",
+                 "docs/pipeline.md", "docs/pipeline.zh-CN.md", "docs/agent-use.md", "docs/benchmarks.md", "docs/agent-trials.md",
+                 "AGENTS.md", "skills/query-local-files/SKILL.md",
                  "skills/query-local-files/references/reading.md",
                  "skills/query-local-files/references/writing.md",
                  "llms.txt", "SECURITY.md", "showcase.html"]:
@@ -252,6 +391,57 @@ def rpc(command, cwd):
     return server["version"]
 
 
+def check_trial_pack(app, exe, temp):
+    """Use a fresh task root for each plan. Keep the grader outside it."""
+    for case in ("incident", "multiline", "edit"):
+        folder = temp / ("run-" + case)
+        command = [sys.executable, "-B", str(app / "tools/agent_trials.py")]
+        args = [case, str(folder), "--seed", "73", "--lang", "en"]
+        prompt = subprocess.check_output([*command, "prepare", *args], timeout=20)
+        assert prompt.strip()
+
+        def grade(want):
+            job = subprocess.run([*command, "grade", *args], stdout=subprocess.PIPE, timeout=20)
+            assert job.returncode == (0 if want else 1)
+            assert json.loads(job.stdout)["ok"] is want
+
+        def execute(steps):
+            payload = json.dumps({"steps": steps}).encode()
+            report = json.loads(subprocess.check_output(
+                [exe, "pipeline", "--stdin"], cwd=folder, input=payload, timeout=25))
+            assert report["state"] == "done"
+            return report
+
+        grade(False)
+        if case == "edit":
+            operation = {"id": "fix", "op": "edit", "resource": "out/settings.json",
+                         "backup": "out/before.json",
+                         "edits": [{"path": "/service/timeout", "json": "45"},
+                                   {"path": "/service/region", "text": "canary"}]}
+            dry = execute([{**operation, "dry_run": True}])
+            assert dry["committed"] == []
+            done = execute([{**operation, "if_plan": dry["results"]["fix"]["plan"]}])
+            assert done["committed"] == ["fix"]
+        else:
+            if case == "incident":
+                pick = {"resource": "events.jsonl", "pointers": True,
+                        "where": ["/http/status>=500", "/http/status<600"]}
+                targets = [{"resource": "out/failures.jsonl"}, {"resource": "out/evidence.jsonl"}]
+            else:
+                pick = {"resource": "jobs.csv", "where": ["status=failed"]}
+                targets = [{"resource": "out/report.csv"},
+                           {"resource": "out/rows.csv", "include_header": False}]
+            steps = [{"id": "pick", "op": "query", "return": "ref", **pick}]
+            steps += [{"id": f"send{i}", "op": "write", "from_ref": "pick", **target}
+                      for i, target in enumerate(targets)]
+            steps += [{"id": f"verify{i}", "op": "diff", "from_ref": "pick",
+                       "expect_equal": True, **target} for i, target in enumerate(targets)]
+            assert execute(steps)["committed"] == ["send0", "send1"]
+        grade(True)
+        (folder / "out/unplanned.txt").write_bytes(b"extra")
+        grade(False)
+
+
 def check(portable, temp, rebuilt=None):
     check_docs(ROOT)
     unpack(portable, temp)
@@ -370,11 +560,55 @@ def check(portable, temp, rebuilt=None):
         assert cli(*config, client)[key]["spanpaw"]["args"] == codex["args"]
     check_docs(app)
     brief = subprocess.check_output([exe, "help", "--agent"], cwd=app, timeout=15)
-    assert brief.count(b"\nspanpaw ") == 15
+    assert brief == (ROOT / "src/agent_help.txt").read_bytes()
+    assert brief.count(b"\nspanpaw ") == 16
+    assert b"spanpaw pipeline --file examples/verified-export.json" in brief
     assert all(item in brief for item in (b"--if-plan", b"--cursor", b"partial"))
-    sizes = json.loads((app / "examples/edits-v0.7.1.json").read_bytes())["checks"]["brief"]
-    assert sizes["agent"]["bytes"] == len(brief) and 300 <= sizes["agent"]["tokens"] <= 500
+    measured = json.loads((app / "examples/pipelines-v0.8.0-dev.1.json").read_bytes())
+    assert measured["verified"] and measured["versions"]["encoding"] == "o200k_base"
+    sizes = measured["help"]
+    # The timing run is immutable. The kit may have newer help on the same
+    # development version. Require a separate exact interface fingerprint.
+    assert sizes["agent"]["bytes"] == 1759 and 300 <= sizes["agent"]["tokens"] <= 500
+    current = json.loads((app / "examples/agent-interface-v0.8.0-dev.1.json").read_bytes())
+    agent = current["costs"]["agent"]
+    assert current["templates"] == brief.count(b"\nspanpaw ") and current["encoding"] == "o200k_base"
+    assert agent["bytes"] == len(brief) and 300 <= agent["tokens"] <= 500
+    assert agent["sha256"] == hashlib.sha256(brief).hexdigest()
     assert sizes["agent"]["tokens"] < sizes["full"]["tokens"]
+    pipeline = cli("pipeline", "--file", "examples/verified-export.json")
+    assert pipeline["state"] == "done" and pipeline["committed"] == ["export"]
+    saved, checked = pipeline["results"]["export"], pipeline["results"]["verify"]
+    assert checked["equal"] and checked["version"] == saved["version"] and saved["matches"] == 6
+    traffic = (app / "examples/traffic.jsonl").read_bytes().splitlines(keepends=True)
+    assert (app / "failed.jsonl").read_bytes() == b"".join(
+        line for line in traffic if json.loads(line)["http"]["status"] >= 500)
+    pair = cli("pipeline", "--file", "examples/verified-csv.json")
+    assert pair["state"] == "done" and pair["committed"] == ["report", "rows"]
+    assert pair["results"]["check_report"]["equal"] and pair["results"]["check_rows"]["equal"]
+    jobs = (app / "examples/jobs.csv").read_bytes()
+    assert (app / "failed-jobs.csv").read_bytes() == jobs[:20] + jobs[46:426]
+    assert (app / "failed-rows.csv").read_bytes() == jobs[46:426]
+    wide = cli("pipeline", "--file", "examples/verified-utf16.json")
+    source = (app / "examples/bench-v0.1.0.jsonl").read_bytes().decode("utf-16")
+    runs = [r for r in source.splitlines(keepends=True) if json.loads(r).get("size_mib") == 2048]
+    output = (app / "bench-2g.jsonl").read_bytes()
+    assert len(runs) == 3 and output == "".join(runs).encode("utf-16le")
+    assert wide["results"]["export"]["encoding"] == "utf-16le"
+    assert wide["results"]["check"]["count"] == 3 and wide["results"]["proof"]["equal"]
+    objects = cli("pipeline", "--file", "examples/verified-json.json")
+    assert objects["committed"] == ["save", "extract"]
+    assert objects["results"]["proof"]["equal"] and objects["results"]["total"]["count"] == 2
+    assert objects["results"]["extract"]["bytes_written"] == 39
+    settings = (app / "examples/settings.json").read_bytes()
+    targets = (app / "targets.json").read_bytes()
+    assert targets in settings and json.loads(targets) == json.loads(settings)["targets"]
+    server = (app / "server.json").read_bytes()
+    assert server in targets and json.loads(server)["name"] == "server"
+    preview = cli("pipeline", "--file", "examples/preview-edits.json")
+    assert preview["committed"] == [] and preview["results"]["update"]["change_count"] == 2
+    assert preview["results"]["update"]["plan"] and preview["results"]["update"]["bytes_written"] == 0
+    assert (app / "targets.json").read_bytes() == targets and not (app / "targets.before.json").exists()
     # The visible copy is for manual installation. The project-local copy
     # is discoverable even in an extracted folder with no Git metadata.
     skill = Path("skills/query-local-files")
@@ -385,14 +619,25 @@ def check(portable, temp, rebuilt=None):
             assert (folder / leaf).read_bytes() == (ROOT / skill / leaf).read_bytes(), leaf
     assert (app / "tools/check_codex.py").read_bytes() == (ROOT / "tools/check_codex.py").read_bytes()
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
-                 "tools/check_skill.py",
+                 "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
+                 "examples/agent-interface-v0.8.0-dev.1.json",
+                 "tools/compare_pipelines.py", "tools/compare_scaling.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
+                 "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
+                 "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
+                 "tools/compare_json_pages.py", "tools/compare_file_groups.py",
+                 "examples/verified-json.json", "examples/preview-edits.json",
+                 "examples/json-pages-v0.8.0-dev.1.json", "examples/file-groups-v0.8.0-dev.1.json",
+                 "examples/edits-v0.8.0-dev.1.json", "examples/overlap-v0.8.0-dev.1.json",
+                 "examples/scaling-v0.8.0-dev.1.json", "examples/previews-v0.8.0-dev.1.json",
+                 "examples/routes-v0.8.0-dev.1.json",
+                 "tools/compare_overlap.py", "tools/compare_routes.py", "tools/agent_trials.py", "docs/agent-trials.md",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md",
                  "tools/check_agent_workflows.py", "tools/check_workflow.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py", "tools/compare_edits.py",
                  "tools/baselines.py", "tools/workloads.py", "tools/compare.py", "tools/benchmark.py",
                  "tools/check_interop.py", "tools/check_mcp2.py",
                  "examples/cli-search-v0.7.1.jsonl", "examples/large-io-v0.7.1.jsonl",
-                 "tools/check_full_read.py", "tools/compare_documents.py", "tools/MeasureNative.cs",
+                 "tools/check_full_read.py", "tools/check_crlf.py", "tools/compare_documents.py", "tools/MeasureNative.cs",
                  "tools/compare_previews.py", "tools/PreviewNative.cs",
                  "examples/workflow-v0.4.1.json", "examples/cli-tasks-v0.4.0.json", "examples/traffic.jsonl",
                  "tools/check_multiformat.py", "tools/check_vision.py", "tools/office_cases.py",
@@ -416,12 +661,22 @@ def check(portable, temp, rebuilt=None):
         for asset in re.findall(r'(?:src|srcset)="((?:docs/assets|examples/brand)/[^"]+)"', text):
             assert (app / asset).read_bytes() == (ROOT / asset).read_bytes(), asset
     # Catch a missing local Python import even when optional baseline tools are absent.
-    for script in ("baselines", "workloads", "benchmark"):
+    for script in ("baselines", "workloads", "benchmark", "compare_pipelines", "compare_scaling",
+                   "compare_json_pages", "compare_file_groups", "compare_overlap", "compare_routes", "compare_edits"):
         subprocess.run([sys.executable, "-B", f"tools/{script}.py", "--help"],
                        cwd=app, stdout=subprocess.DEVNULL, check=True, timeout=15)
     # The documented checks also need to run entirely from the extracted kit.
+    check_trial_pack(app, exe, temp)
     subprocess.run([sys.executable, "-B", "tools/render_evidence.py", "--check"],
                    cwd=app, check=True, timeout=15)
+    reference = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_reference.py", exe, "--temp-dir", temp],
+        cwd=app, timeout=120))
+    assert reference["language_pairs"] == 2 and reference["updated"] == 0
+    start = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_entrypoints.py", exe, "--temp-dir", temp],
+        cwd=app, timeout=120))
+    assert start["verified"]["guard"]["guard"] == "VERSION_CONFLICT"
     skill_report = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_skill.py", exe, "--skill", app / ".agents" / skill,
          "--temp-dir", temp], cwd=app, timeout=120))
@@ -435,6 +690,12 @@ def check(portable, temp, rebuilt=None):
     full_report = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_full_read.py", exe], cwd=app, timeout=90))
     assert full_report["files"] == 6 and full_report["cli_mcp_pairs"] >= 6
+    if os.name == "nt":  # Only Windows kits ship demo.cmd.
+        crlf = json.loads(subprocess.check_output(
+            [sys.executable, "-B", "tools/check_crlf.py", exe, "--temp-dir", temp], cwd=app, timeout=45))
+        assert crlf["spanpaw"]["exact"] and crlf["original"]["crlf"] == crlf["line"]
+        recorded = json.loads((app / "examples/crlf-windows.json").read_bytes())
+        assert crlf["original"] == recorded["original"]
     edit = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_edits.py", exe, "--temp-dir", temp],
         cwd=app, timeout=90))
@@ -462,6 +723,67 @@ def check(portable, temp, rebuilt=None):
         cwd=app, timeout=60)
     assert json.loads(workflow)["verified"] == json.loads(
         (app / "examples/workflow-v0.7.1.json").read_bytes())["verified"]
+    smoke = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/compare_pipelines.py", exe, "--rows", "64", "--bulk-mib", "1",
+         "--rounds", "1", "--warm", "0", "--temp-dir", temp], cwd=app, timeout=60))
+    assert smoke["verified"] and len(smoke["cases"]) == 6
+    assert all(c["context"]["mcp_pipeline"]["calls"] == 1 for c in smoke["cases"])
+    for case in smoke["cases"]:
+        assert case["milliseconds"].keys() == case["through_read_ms"].keys()
+        for name, measured in case["milliseconds"].items():
+            delivered = case["through_read_ms"][name]
+            assert len(measured["samples"]) == len(delivered["samples"]) == smoke["rounds"]
+            assert all(a <= b for a, b in zip(measured["samples"], delivered["samples"]))
+    routes = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/compare_routes.py", exe,
+         "--rounds", "1", "--warm", "0", "--temp-dir", temp], cwd=app, timeout=90))
+    assert routes["sha256"] == smoke["sha256"] and routes["verified"]
+    assert [r["matches"] for r in routes["cases"]] == [2, 960, 7680, 7680, 960, 2]
+    for i, route in enumerate(routes["cases"]):
+        assert route["enabled_first"] == (i < 3)
+        assert all(len(series["samples"]) == 1 for series in route["ms"].values())
+        calls = {k: context["calls"] for k, context in route["context"].items()}
+        expected = {"separate": route["files"], "enabled": route["files"], "plan": 1}
+        if route["files"] > 1:
+            expected.update(batch=1, enabled_batch=1)
+        assert calls == expected
+    scaling = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/compare_scaling.py", exe, "--rows", "257", "--json-rows", "128",
+         "--rounds", "1", "--warm", "0", "--temp-dir", temp], cwd=app, timeout=60))
+    assert scaling["sha256"] == smoke["sha256"]
+    assert scaling["verified"]
+    assert [c["job"] for c in scaling["cases"]] == [
+        "csv_group", "jsonl_group", "json_group", "dense_lines", "sparse_lines", "json_edit_1", "json_edit_64"
+    ]
+    for case in scaling["cases"]:
+        assert set(case["milliseconds"]) >= {"spanpaw_cli", "spanpaw_mcp", "python_warm"}
+        assert len(case["output_sha256"]) == len(case["source_sha256"]) == 64
+        if case["job"].startswith("json_edit"):
+            assert case["source_sha256"] != case["output_sha256"]
+            assert case["through_read_ms"].keys() == case["milliseconds"].keys()
+            for name, measured in case["milliseconds"].items():
+                assert case["through_read_ms"][name]["median"] >= measured["median"]
+        elif case["job"].endswith("_lines"):
+            assert "pipeline_mcp" in case["milliseconds"]
+            assert case["matches"] == (1028 if case["job"] == "dense_lines" else 9)
+        else:
+            assert case["matches"] == 129 and case["groups"] == 8
+    for script in ("compare_json_pages", "compare_file_groups", "compare_overlap"):
+        checked = json.loads(subprocess.check_output(
+            [sys.executable, "-B", f"tools/{script}.py", exe, "--mib", "2",
+             "--rounds", "1", "--warm", "0", "--temp-dir", temp], cwd=app, timeout=90))
+        assert checked["sha256"] == smoke["sha256"]
+        if script == "compare_overlap":
+            assert checked["matching_lines"] == 512
+            assert set(checked["groups"]) == {"spanpaw_serial", "spanpaw_parallel", "python_thread"}
+        elif script == "compare_json_pages":
+            assert [case["limit"] for case in checked["cases"]] == [1, 20, 256]
+        else:
+            assert len(checked["cases"]) == 2
+    edits = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/compare_edits.py", exe, "--pipeline", "--mib", "1",
+         "--runs", "1", "--temp-dir", temp], cwd=app, timeout=90))
+    assert edits["sha256"] == smoke["sha256"] and "edit/sp_backup_plan" in edits["log"]["results"]
     # No third-party tools are needed to replay the three Python comparisons.
     tasks = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/compare_tasks.py", exe, "--rounds", "1", "--temp-dir", temp],

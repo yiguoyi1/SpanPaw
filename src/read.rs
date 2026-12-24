@@ -18,6 +18,10 @@ use memchr::memmem::Finder;
 use serde_json::json;
 
 pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
+    read_with_scan(req, scope, budget, Scan::new(req.num("max_scan_bytes")))
+}
+
+fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> Result<Payload> {
     let selection = req.selection()?;
     let requested = selection.map(|s| s.0).or(req.s("view"));
     let span = selection.map_or(Span::ALL, |s| s.1);
@@ -83,9 +87,9 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
     if req.op == Op::Diff && (name == "-" || req.s("other") == Some("-")) {
         return Err(Fault::unsupported("Diff needs two seekable files."));
     }
-    let scan = Scan::new(cap);
     let mut input = resource.open(scan.clone(), req.encoding)?;
     let mut points = None;
+    let mut visit = None;
     let counting = req.args.contains_key("count") || req.s("count_by").is_some();
     let mut count_dialect = None;
     let outcome = (|| -> Result<Payload> {
@@ -144,7 +148,16 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
             right.verify(scope)?;
             out
         } else {
-            let format = if matches!(requested, Some("bytes" | "lines" | "node"))
+            let arrays = scope
+                .arrays
+                .as_ref()
+                .filter(|_| req.op == Op::Query && cap.is_none() && !counting);
+            if let (Some(cache), Some(token)) = (arrays, req.s("cursor")) {
+                visit = cache.resume(&input, token);
+            }
+            let format = if visit.is_some() {
+                "json"
+            } else if matches!(requested, Some("bytes" | "lines" | "node"))
                 || req.op == Op::Search && requested.is_none()
             {
                 req.s("as").unwrap_or("text")
@@ -172,7 +185,12 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
             match view {
                 "bytes" => read_bytes(req, &page, &mut input, budget, span)?,
                 "records" if format == "json" && req.op == Op::Query => {
-                    query::document::query(&mut input, req, &page, span)?
+                    if visit.is_none() {
+                        if let Some(cache) = arrays {
+                            visit = cache.begin(&mut input)?;
+                        }
+                    }
+                    query::document::query(&mut input, req, &page, span, visit.as_mut())?
                 }
                 "lines" | "records" => {
                     if counting && view == "records" {
@@ -187,7 +205,7 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
                             page.describe_count(rows);
                         }
                     }
-                    if scope.mcp && cap.is_none() && page.resume.is_none() {
+                    if scope.mcp && !scope.batch_worker && cap.is_none() && page.resume.is_none() {
                         let layout = records.as_ref().map_or(Layout::Lines, Records::layout);
                         points = scope.checkpoints.take(&mut input, layout)?;
                     }
@@ -198,7 +216,7 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
                         span,
                         records,
                         points.as_mut(),
-                        cap.is_none().then_some(scope),
+                        (cap.is_none() && !scope.batch_worker).then_some(scope),
                     )?
                 }
                 "node" => {
@@ -247,6 +265,9 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
         other => other?,
     };
     input.verify(scope)?;
+    if let (Some(cache), Some(visit)) = (&scope.arrays, visit) {
+        cache.finish(&input, visit, &result)?;
+    }
     if let Some(points) = points {
         scope.checkpoints.remember(points);
     }
@@ -280,7 +301,7 @@ fn read_bytes(
     };
     let count = (end - start).min(budget.bytes as u64).min(remaining);
     let wanted = (count as usize).min(budget.base64_input_limit());
-    let buf = input.bytes(wanted, true)?;
+    let buf = input.bytes(wanted)?;
     let complete = input.finished() || start + buf.len() as u64 == end;
     // Preserve the same search interval for seekable inputs. fit_data skips
     // impossible candidates without requesting or encoding their bytes.
@@ -344,11 +365,55 @@ fn items(
     } else if let Some(hints) = &points {
         index = hints.seek(input, span.start)?;
     }
+    if let Some(field) = req.s("count_by") {
+        let rows = records
+            .as_mut()
+            .ok_or_else(|| Fault::arg("Grouping requires records."))?;
+        return page.grouped(|groups| {
+            if index == 0 && span.start == 0 && span.end == u64::MAX && parallel.is_some() {
+                index = rows.jsonl_groups(input, field, groups)?;
+            }
+            if index < span.end {
+                index += 1;
+                if rows.tally(input, index, index > span.start, field, groups)? {
+                    if let Some(hints) = points.as_deref_mut() {
+                        hints.record(index, input.position());
+                    }
+                    return Ok(true);
+                }
+            }
+            rows.finish()?;
+            Ok(false)
+        });
+    }
     let mut buf = Vec::new();
     let mut scan = None;
     let offsets = req.offsets();
     let needle = req.s("contains").map(|s| Finder::new(s.as_bytes()));
     let metadata = req.metadata_only();
+    let mut counted = 0;
+    if req.op == Op::Query
+        && req.args.contains_key("count")
+        && page.resume.is_none()
+        && span.start == 0
+        && span.end == u64::MAX
+        && parallel.is_some()
+    {
+        if let Some(records) = records.as_mut() {
+            index = records.jsonl_count(input, &mut counted)?;
+        }
+    } else if req.op == Op::Search
+        && records.is_none()
+        && req.args.contains_key("count")
+        && page.resume.is_none()
+        && span.start == 0
+        && span.end == u64::MAX
+        && req.num("max_scan_bytes").is_none()
+    {
+        let mut lines = LineScan::new(input.encoding()?, req.s("contains"), parallel);
+        index = lines.count_prefix(input, points.as_deref_mut(), &mut counted)?;
+        scan = Some(lines);
+    }
     let mut next = || {
         while index < span.end {
             if records.is_none() && (index < span.start || needle.is_some()) {
@@ -460,10 +525,8 @@ fn items(
         }
         Ok(None)
     };
-    if let Some(field) = req.s("count_by") {
-        page.grouped(field, next)
-    } else if req.args.contains_key("count") {
-        page.count(|| next().map(|item| item.is_some()))
+    if req.args.contains_key("count") {
+        page.count_after(counted, || next().map(|item| item.is_some()))
     } else {
         page.collect(next)
     }
@@ -608,3 +671,6 @@ fn diff(
         Ok(None)
     })
 }
+
+#[cfg(test)]
+mod array_tests;

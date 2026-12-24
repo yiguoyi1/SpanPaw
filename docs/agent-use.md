@@ -1,18 +1,115 @@
-# 用 SpanPaw 复核自己的报告 · Reviewing our own report
+# 让 Agent 带回可复核的结果 · Auditable file tasks
 
-[首页 / Home](../README.md) · [原始性能测量 / Benchmark run](benchmarks.md) · [MCP 复验程序 / MCP check](../tools/check_interop.py)
+[中文首页](../README.md) · [English](../README.en.md) · [Skill](../skills/query-local-files/SKILL.md) · [Benchmark methods](benchmarks.md)
 
-## 0.7.1 · 一条命令了解用法 / Start with one command
+## 先试一个只读任务 · Start read-only
 
-`spanpaw help --agent` · 15 条命令模板、续读与编辑保护，按 `o200k_base` 实测 359 token。替换示例路径和字段后再执行。 / Get 15 templates, continuation rules and guarded edits in 359 tokens. Substitute local paths and fields before running a command.
+> 用随包的 PDF、Excel 和日志核对失败的 web 请求。只报告请求号、状态码和出处。不要写文件。
+>
+> Identify the failed web request in the sample PDF, spreadsheet and log. Return the ID, status and locations. Do not write files.
 
-## 0.7.0 · 让 Agent 执行技能示例 / Verify the packaged skill
+在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。公开 v0.7.1 和开发版都支持下列只读调用。
+
+Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with both the v0.7.1 preview and the development build.
+
+```powershell
+.\spanpaw.exe --version
+.\spanpaw.exe help --agent
+.\spanpaw.exe query examples/traffic.xlsx --where "service = web" `
+  --where "status >= 500" --select request,status,source_line --compact
+.\spanpaw.exe read examples/incident.pdf --pages 2 --compact
+.\spanpaw.exe read examples/incident.zip --member reports/traffic.xlsx --cells A22:D22 --compact
+.\spanpaw.exe read examples/traffic.jsonl.gz --lines 21 --offsets --compact
+```
+
+| 应核对的证据 / Evidence | 预期结果 / Expected |
+| --- | --- |
+| `incident.pdf` | 第 2 页 / page 2 · web · 20 · 503 · 21 |
+| `incident.zip` → `reports/traffic.xlsx` | `Requests!C22` · 503 |
+| `traffic.jsonl.gz` | 第 21 行 / line 21 · request 20 · HTTP 503 · `[1074,1127)` |
+
+日志范围基于解压后的字节。不要把表头算进请求编号。报告省略的工作表、提取范围和不确定性。
+
+Log offsets address the expanded member. Excel includes a header row. Note skipped sheets, extraction limits and uncertainty.
+
+## MCP 与 Skill · Connect an agent
+
+```powershell
+.\spanpaw.exe mcp --root examples --print-config --client codex
+```
+
+只打印本机设置。与已有配置合并后重启服务。MCPB 和默认服务只读。选择 `examples` 后，下列参数使用相对文件名。技能目录要保留 `agents/` 和 `references/`。技能不授予访问权限。
+
+This prints local settings. Merge the entry into your configuration and restart the service. MCPB and the default server are read-only. With `examples` as the root, send these `tools/call` parameters. Keep `agents/` and `references/` with the skill. Skills grant no access.
+
+```json
+{"name":"io_query","arguments":{"resource":"traffic.xlsx","where":["service = web","status >= 500"],"select":["request","status","source_line"],"compact":true}}
+```
+
+| 情况 / Situation | 做法 / Action |
+| --- | --- |
+| 独立文件 / Independent files | 相同选项用一个 `resource` 数组，逐项检查。Batch up to 64 paths with the same inspect, read or search options. Review each result. |
+| 继续 / Continue | `more` 时把 `next` 传给 `cursor`。Resume one path with unchanged selectors. For `full`, verify version and contiguous bytes. |
+| 查无结果 / No matches | `done` 只涵盖选定的视图。Check omissions, skipped sheets and `exact`. A partial scan cannot establish absence. |
+| 一次导出 / One export | 只需 `io_write`。A filtered copy keeps every source field. `report_fields` affects the receipt only. |
+| 修改 / Edit | 授权后预览。只要求预览就停止。Review a dry run. For an approved commit remove `dry_run` and `show_changes`, send the approved `plan` as `if_plan`, then re-read. |
+
+## 在本项目里查证 · Verify this project’s own claims
+
+以下命令读取开发版仓库中的真实报告。第一条在两份 README 中查找已知单元格。第二条查帮助文本的 token 数。第三条按任务筛选性能报告，只返回目标字段。
+
+Use the development checkout or kit for these reports. Locate a workbook reference across both homepages, read the brief’s token cost and select one case from the scaling benchmark.
+
+```powershell
+.\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
+.\spanpaw.exe read examples/agent-interface-v0.8.0-dev.1.json --path /costs/agent/tokens --compact
+.\spanpaw.exe query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers `
+  --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
+  --offsets --compact
+```
+
+当前开发版速查有 16 个模板、404 token。公开 v0.7.1 是 15 个模板、359 token。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。每版帮助的测量都包含末尾换行。
+
+The development brief has 16 templates in 404 tokens. The public v0.7.1 brief has 15 in 359 tokens. Both include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
+
+## v0.8.0-dev.1 · 复用原文并核验 / Verify an exact export
+
+审阅[计划](../examples/verified-export.json)并确认允许在当前目录新建 `failed.jsonl`。检查 `committed` 后再决定是否重试。[中文说明](pipeline.zh-CN.md)
+
+Review the [plan](../examples/verified-export.json) and authorize creation of `failed.jsonl`. Check `committed` before retrying. [English guide](pipeline.md)
+
+```powershell
+.\spanpaw.exe pipeline --file examples/verified-export.json
+```
+
+预期 6 条、321 字节。Expect six records and 321 bytes with `completed=3`, `committed=["export"]` and `results.verify.equal=true`.
+
+同一批原文有两个接收方时，将两次 `write` 紧接在筛选之后，再分别核验。[CSV 例子](../examples/verified-csv.json)只解析一次带引号和换行的错误日志，生成带表头的报告和无表头的导入文件。请先检查两个文件名及写入授权。MCPB 默认只读，需用明确列出 `pipeline` 的自定义 MCP 命令才能启用此入口。
+
+For two recipients, put the writes immediately after the selection and verify both afterwards. The [CSV plan](../examples/verified-csv.json) sends one multiline record to a standalone report and a headerless import. Check both destinations and permissions first. The MCPB defaults to read-only. To expose `io_pipeline`, use an explicit MCP command with the required tools and grants.
+
+要提取嵌套配置并预览修改，先核对[提取计划](../examples/verified-json.json)中的两个新文件名，获得授权后再运行。然后运行[预览](../examples/preview-edits.json)，在 `targets.json` 上核对两处 JSON 指针和 0 字节写入。计划内的普通 JSON 查询只能引用一个匹配对象。需要整个数组时按 `path` 读取。若要对同一个文件修改多处可用一个 `edits` 列表，核对预览后再单独提交。
+
+For a nested configuration, review the two output names in the [extraction plan](../examples/verified-json.json). After an authorized run, use the [preview](../examples/preview-edits.json) to check two JSON Pointers in `targets.json` and zero bytes written. An ordinary JSON array query must match exactly one object to produce a reference. For the whole array use `read` with `path`. Group edits to one original in an `edits` list, then review before a separate commit.
+
+同一计划里的步骤按顺序运行。若要在查询期间独立读短配置，可在只读服务使用 `--parallel-reads`。按请求 ID 对应回复，须等待前置结果时仍逐步发起。[独立调用测法](benchmarks.md#overlap)
+
+Use `--parallel-reads` on read-only servers for a small independent read during a longer task. Match responses by request ID. Wait for dependencies. Steps inside a plan stay ordered. [Concurrent call measurements](benchmarks.md#overlap)
+
+## 复验 · Reproduce
 
 在便携包根目录用 `python -B tools/check_skill.py .\spanpaw.exe`（Linux 和 macOS 构建用 `./spanpaw`）复核[技能](../skills/query-local-files/SKILL.md)。测试从 Markdown 读取调用参数，在临时目录中使用合成样本，不运行文档里的 shell 命令。读取时验证每页字节衔接。写入时检查 ZIP 副本中的 C22 从数字 503 变成 200，源文件保持原样。恢复时检查备份和目标的版本，并逐字节核对内容。
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-## 0.6.0 · 先找证据，再读原文 / Locate evidence and verify it
+开发版执行 39 个调用，含可选流水线。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+
+The development skill exercises 39 calls including the optional pipeline. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+
+<details>
+<summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>
+
+### 0.6.0 · 先找证据，再读原文 / Locate evidence and verify it
 
 下面的三次只读请求分别核对跨文件证据、常驻 MCP 耗时及工具返回的 token。这里让 SpanPaw 读取自己的原始测量文件。计时基准仍是不同工具在同一份输入上完成相同任务。
 
@@ -65,7 +162,7 @@ python -B tools/benchmark.py .\spanpaw.exe --sizes 20 200 2048 --runs 11 --trans
 
 [31 轮配对结果 / Paired results](../examples/cli-search-v0.6.0.jsonl) · [2 GiB 完整性和内存 / Integrity and memory](../examples/large-io-v0.6.0.jsonl)
 
-## 0.5.0 · 历史记录 / Archived document reads
+### 0.5.0 · 历史记录 / Archived document reads
 
 [逐轮耗时 / Timings](../examples/compare-documents-v0.5.0.json) · [完整读取 / Full reads](../examples/full-read-v0.5.0.json) · [MCP 和工作流 / MCP and workflow](../examples/workflow-v0.5.0.json)
 
@@ -104,7 +201,7 @@ The [full read check](../tools/check_full_read.py) uses only the Python standard
 
 The [document comparison](../tools/compare_documents.py) uses python-docx, Pillow, pypdf and reportlab to generate or check fixtures. `--windows` compiles the [native references](../tools/MeasureNative.cs) with the system .NET Framework in a temporary directory. Both that option and Poppler `--pdftotext` are optional. Each task gets one warmup. The script shuffles the CLI, MCP and Python calls in each round. Windows APIs run in a separate process with compilation and first-call costs excluded. The MCP timer includes one local round trip. CLI timing includes each launch. PDF reads compare all whitespace-separated words on the selected page. Searches check every matching page number. Timings exclude model inference and OCR.
 
-## 用 SpanPaw 查对照结果 / Inspect the CLI comparisons with SpanPaw
+### 用 SpanPaw 查对照结果 / Inspect the CLI comparisons with SpanPaw
 
 用同一个命令查看三种工具在连续改动上的输出 token 和耗时。将 `/standard/results` 换成 `/scattered/results` 即可查分散改动。两组都核对所有 250 个偏移及两侧的字节值。
 
@@ -119,7 +216,7 @@ Read stdout tokens and elapsed time for all three tools on consecutive changes. 
 
 [完整记录 / Raw results](../examples/cli-tasks-v0.6.0.json) · [复测脚本 / Reproduction script](../tools/compare_tasks.py)
 
-## 0.4.1 · 从错误数量到完整原文 / From failure counts to an exact copy
+### 0.4.1 · 从错误数量到完整原文 / From failure counts to an exact copy
 
 这组例子来自我们实际运行的命令。第一组在 24 行小样本里按服务统计 5xx，第二组把整个失败任务另存到新文件。命令可直接在解压目录下运行，已经存在的目标不会覆盖。
 
@@ -213,7 +310,7 @@ python -B tools/check_agent_workflows.py .\spanpaw.exe `
 
 We count ordinary `o200k_base` tokens including each trailing newline. File version strings vary. MCP numbers cover the wire reply. A client may process it further. The counts exclude prompts, arguments, model work, startup and network latency. For a short excerpt alone, `rg -o` is concise. A prepared `jq` filter also returns very little data. Decide whether you need positions, versions, coverage or exact file delivery before choosing a tool.
 
-## 0.1.3 历史样本 · Historical examples
+### 0.1.3 历史样本 · Historical examples
 
 这次直接用 `spanpaw` 检查[两版实测报告](../examples/compare-v0.1.3.jsonl)。先筛出慢下来的项目，避免只看最快的几项。然后把 `save_hit` 对应的完整原始行交付给下游。查询只给模型看 4 个字段，副本保留 P95 和峰值工作集等所有字段。
 
@@ -243,7 +340,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Check the write receipt.' }
 
 The bundled report joins two runs as compact UTF-8 JSONL. PowerShell wrote the separate workload log with spaces and CRLF in UTF-16LE. Offsets belong to each original file. We checked the copied bytes against each original range and read back the same values with the appropriate encoding. The example omits `--first` because it checks uniqueness.
 
-## 0.1.0 报告复核 · Earlier report review
+### 0.1.0 报告复核 · Earlier report review
 
 **任务**　从 0.1.0 实测报告中找出 2 GiB 的三项 CLI 结果。只向模型返回用例名、P95 和峰值工作集。向下游交付这三行的完整原始数据。如果来源已变化，阻止交付。
 
@@ -313,8 +410,10 @@ ConvertTo-Json -InputObject @($rows) -Depth 4 -Compress
 
 The PowerShell array is shorter for this one-off selection. SpanPaw spends 49 additional tokens on the resource name, version, view, operation, completion state and pagination fields. Those fields help when a bounded read leads to a copy or a version check. For quick symbol lookups, `rg` remains a simpler choice.
 
-## 验收 · Acceptance
+### 验收 · Acceptance
 
 `tools/check_interop.py` 通过真实 MCP 客户端查询报告、核对 862 字节、按回执重新读取，并且只修改隔离测试副本以验证旧版本交付会被拒绝。通过这条流程代表这类任务可用了。能否成为日常默认工具，还要观察智能体是否会在没有指定工具的其他任务中主动选它。
 
 `tools/check_interop.py` queries the report through a real MCP client, checks the 862 original bytes, reopens the slice using its receipt and changes only an isolated copy to verify stale writes fail. This establishes readiness for this workflow. Broader adoption calls for observing tool choice on other tasks where the agent is free to choose.
+
+</details>

@@ -3,6 +3,8 @@
 pub(crate) mod change;
 mod preview;
 pub(crate) use preview::decode;
+#[cfg(windows)]
+pub(crate) use preview::preview_session;
 
 use crate::{
     budget::{Budget, Payload},
@@ -10,7 +12,6 @@ use crate::{
     error::{Fault, Result},
     source::Input,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use imagesize::ImageType;
 use serde_json::{json, Value};
 
@@ -51,8 +52,7 @@ pub(super) fn long_jpeg(input: &mut Input, out: &mut Value) -> Result<bool> {
             return Ok(false);
         }
         input.seek(at)?;
-        let header = input.bytes(4, true)?;
-        let [0xff, tag, hi, lo] = header[..] else {
+        let [0xff, tag, hi, lo] = input.header()? else {
             return Ok(false);
         };
         if tag == 0xff {
@@ -69,10 +69,7 @@ pub(super) fn long_jpeg(input: &mut Input, out: &mut Value) -> Result<bool> {
                 if length < 11 {
                     return Ok(false);
                 }
-                let fields = input.bytes(6, true)?;
-                let [_, h1, h2, w1, w2, channels] = fields[..] else {
-                    return Ok(false);
-                };
+                let [_, h1, h2, w1, w2, channels] = input.header()?;
                 let width = u16::from_be_bytes([w1, w2]);
                 let height = u16::from_be_bytes([h1, h2]);
                 if width == 0
@@ -129,7 +126,7 @@ pub fn read(
     if edge.is_none() && len > budget.base64_input_limit() as u64 {
         return Err(Fault::budget());
     }
-    let bytes = input.bytes(len as usize, true)?;
+    let bytes = input.bytes(len as usize)?;
     let mut out =
         json!({"v":1,"state":"done","next":null,"version":input.version,"size_bytes":len});
     req.describe_member(&mut out);
@@ -155,29 +152,7 @@ pub fn read(
     if let Some(edge) = edge {
         return preview::build(cache, &bytes, edge as u32, out, budget);
     }
-    out["data_b64"] = STANDARD.encode(bytes).into();
-    budget.pack(out)
-}
-
-/// Charge the CLI representation before framing the same bytes as one MCP
-/// image. Never include the Base64 in a second block or in model-facing text.
-pub fn mcp_result(payload: Payload, structured_only: bool) -> Value {
-    let mut meta: Value = serde_json::from_str(payload.as_json()).expect("serialized image");
-    let data = meta
-        .as_object_mut()
-        .unwrap()
-        .remove("data_b64")
-        .expect("image bytes");
-    let mut blocks = Vec::new();
-    if !structured_only {
-        blocks.push(json!({"type":"text","text":meta.to_string()}));
-    }
-    let mut image = json!({"type":"image","mimeType":meta["mime_type"]});
-    image["data"] = data;
-    blocks.push(image);
-    let mut result = json!({"isError":false,"structuredContent":meta});
-    result["content"] = blocks.into();
-    result
+    budget.pack_image(&out, &bytes).ok_or_else(Fault::budget)
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 {
   "manifest_version": "0.3",
   "name": "spanpaw",
-  "display_name": "SpanPaw · Local files",
-  "description": "Read local PDF, Word, Excel, PowerPoint, images, ZIP and gzip. Query CSV/JSON, search files and return exact locations under a token budget. 本地只读，可跨文档定位、查表、预览图片、读取全文。",
+  "display_name": "SpanPaw · Read local files",
+  "description": "Read-only access to one folder. Cite PDF pages, Word paragraphs, slides, Excel cells and log lines. Query CSV/JSON, look inside ZIP and preview images with bounded replies. 本地只读，跨文档核对出处、查表、读压缩包、预览图片，支持按预算续读。",
   "author": {
     "name": "yiguoyi1",
     "url": "https://github.com/yiguoyi1"
@@ -25,8 +25,8 @@
   "user_config": {
     "root": {
       "type": "directory",
-      "title": "Folder to read · 读取目录",
-      "description": "Choose a folder whose files the client may read. Access includes subfolders. 仅选择允许客户端读取的目录，包含子目录。",
+      "title": "Read-only folder · 只读目录",
+      "description": "Allow the MCP client to read this folder and its subfolders. Choose the smallest folder needed. 客户端能读取该目录及子目录中的文件，请只选本次任务所需范围。",
       "required": true
     }
   }

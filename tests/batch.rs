@@ -254,3 +254,159 @@ fn batch_retains_deep_json_and_literal_keys_without_reinterpreting_serialized_it
     let text = String::from_utf8(literal_only.stdout).unwrap();
     assert!(text.contains(literal) && text.contains(raw));
 }
+
+#[test]
+fn batch_budget_pays_for_the_returned_envelope_only() {
+    let w = workspace();
+    let root = w.path();
+    let text = "完整 λ \"next\":null, \"state\":\"more\"\r\n".repeat(60);
+    for file in ["a.txt", "b.txt"] {
+        fs::write(root.join(file), &text).unwrap();
+    }
+    for compact in [false, true] {
+        let mut args = vec!["read", "a.txt", "b.txt", "--full"];
+        if compact {
+            args.push("--compact");
+        }
+        let baseline = cmd(root, &args).output().unwrap();
+        let expected = decode(&baseline, 0);
+        // Reserve the three extra bytes in "partial" in case a child fails.
+        let cap = (baseline.stdout.len() + 3).to_string();
+        args.extend(["--max-bytes", &cap]);
+        let tight = cmd(root, &args).output().unwrap();
+        assert!(
+            tight.status.success(),
+            "budget paid twice for compact={compact}"
+        );
+        assert_eq!(decode(&tight, 0), expected);
+        assert_eq!(expected["items"][0]["text"], text);
+        assert_eq!(expected["items"][1]["text"], text);
+    }
+}
+
+#[test]
+fn nested_control_fields_are_data_and_batch_cursors_are_standalone() {
+    let w = workspace();
+    let r = w.path();
+    let row =
+        json!({"state":"partial","op":"x","resource":"embedded","next":null,"v":99,"items":[]});
+    for name in ["a.jsonl", "b.jsonl"] {
+        fs::write(r.join(name), format!("{row}\n{row}\n")).unwrap();
+    }
+    for compact in [true, false] {
+        let mut argv = vec!["read", "a.jsonl", "b.jsonl", "--limit", "1"];
+        if compact {
+            argv.push("--compact");
+        }
+        let out = cmd(r, &argv).output().unwrap();
+        let page = decode(&out, 5);
+        assert_eq!(page["state"], "partial");
+        for (i, name) in ["a.jsonl", "b.jsonl"].iter().enumerate() {
+            let item = &page["items"][i];
+            assert_eq!(item["resource"], *name);
+            assert_eq!(item["state"], "more");
+            assert_eq!(item["items"][0]["value"], row);
+            assert!(item.get("op").is_none() && item.get("v").is_none());
+            assert_eq!(item.get("view").is_none(), compact);
+            let mut args = vec!["read", *name, "--cursor", item["next"].as_str().unwrap()];
+            if compact {
+                args.push("--compact");
+            }
+            let tail = run(r, &args);
+            assert_eq!(tail["state"], "done");
+            assert_eq!(tail["items"][0]["at"]["row"], 2);
+            assert_eq!(tail["items"][0]["value"], row);
+        }
+    }
+}
+
+#[test]
+fn independent_files_keep_shared_caps_order_and_resumable_boundaries() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let mut names = Vec::new();
+    for i in 0..18 {
+        let name = format!("case-{i}.log");
+        let tail = if i % 4 == 3 {
+            "x😀".repeat(1600)
+        } else {
+            "end".into()
+        };
+        fs::write(
+            root.join(&name),
+            format!("id={i}\r\n{}{}", "ERROR!\n".repeat(i), tail),
+        )
+        .unwrap();
+        names.push(name);
+    }
+    names.insert(0, "missing.log".to_owned());
+    names.insert(14, names[2].clone());
+    let response = call(
+        root,
+        "search",
+        json!({"resource":names,"contains":"ERROR","count":true,"compact":true,"max_bytes":8192}),
+    );
+    let out = &response["structuredContent"];
+    assert_eq!(out["state"], "partial", "{out}");
+    for (i, name) in names.iter().enumerate() {
+        let item = &out["items"][i];
+        assert_eq!(&item["resource"], name);
+        if i == 0 {
+            assert_eq!(item["state"], "error");
+            continue;
+        }
+        assert_eq!(
+            item["count"],
+            name[5..name.len() - 4].parse::<u64>().unwrap()
+        );
+        assert_eq!(item["exact"], true);
+    }
+    for tokens in [None, Some(4100)] {
+        let mut args = json!({"resource":names,"full":true,"compact":true,"max_bytes":15500});
+        if let Some(limit) = tokens {
+            args["max_tokens"] = limit.into();
+        }
+        let response = call(root, "read", args);
+        let data = &response["structuredContent"];
+        assert_eq!(data["state"], "partial", "{response}");
+        let line = format!("{data}\n");
+        assert!(line.len() <= 15500);
+        if let Some(limit) = tokens {
+            assert!(
+                tiktoken_rs::o200k_base_singleton()
+                    .encode_ordinary(&line)
+                    .len()
+                    <= limit as usize
+            );
+        }
+        let mut more = 0;
+        for (i, name) in names.iter().enumerate().skip(1) {
+            let item = &data["items"][i];
+            assert_eq!(&item["resource"], name);
+            let source = fs::read(root.join(name)).unwrap();
+            let end = item["end"].as_u64().unwrap() as usize;
+            assert_eq!(item["text"].as_str().unwrap().as_bytes(), &source[..end]);
+            if let Some(cursor) = item["next"].as_str() {
+                more += 1;
+                let rest = run(
+                    root,
+                    &[
+                        "read",
+                        name,
+                        "--full",
+                        "--compact",
+                        "--cursor",
+                        cursor,
+                        "--max-bytes",
+                        "32768",
+                    ],
+                );
+                assert_eq!(rest["start"], end);
+                assert_eq!(rest["text"].as_str().unwrap().as_bytes(), &source[end..]);
+            } else {
+                assert_eq!(end, source.len());
+            }
+        }
+        assert!(more > 0);
+    }
+}

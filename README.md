@@ -3,26 +3,52 @@
 </p>
 <p align="center"><sub>Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。</sub></p>
 
-<p align="center">
-  <strong>让 AI 找到出处，改对位置，保留原件。</strong><br>
-  SpanPaw 是智能体的本地文件工具。<br>
-  跨格式检索、按预算读完全文，也能直接改 ZIP 里的 Excel。
-</p>
+<h1 align="center">给 AI 的本地文件工具</h1>
 
 <p align="center">
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1">v0.7.1 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.mcpb">MCPB</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SHA256SUMS">SHA-256</a><br>
+  SpanPaw 让 Agent 从 PDF 追到日志原行，按预算取回证据，改 ZIP 里的 Excel 前先看预览。<br>
   <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust 编写，支持 CLI 和 MCP，可离线运行"><br>
   <strong>中文</strong> · <a href="README.en.md">English</a><br>
-  <a href="#快速上手">快速上手</a> · <a href="#六种用法与实测结果">六个示例</a> · <a href="#接入-mcp">MCP</a> · <a href="#实测对照">实测对照</a>
+  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1">v0.7.1 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.mcpb">MCPB</a>
 </p>
 
-> **第一次交给 Agent？** 让它先运行 `spanpaw help --agent`。一屏给出 15 条可执行模板、续读方法和写入前的检查，共 359 token（`o200k_base`）。Windows 便携包在解压后的 `SpanPaw` 目录运行 `.\spanpaw.exe help --agent`。
+<details>
+<summary><strong>下载与校验 · Windows 预览版未签名</strong></summary>
 
-**要改表格？** 在 1 万行 Excel 里改一个单元格，连同检查版本实测 104 毫秒，openpyxl 为 430 毫秒。高频追加日志仍建议用原生接口。[在本页看 8 项写入对照](#实测对照)。
+<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SHA256SUMS">SHA-256</a></p>
 
-## 在五种文件中追查一个请求
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
-> 报告说网页请求失败了。请核对 Word、PDF、幻灯片、Excel 和原始日志。哪次请求出了错，依据在哪里？
+```powershell
+$zip = 'SpanPaw-v0.7.1-windows-x86_64.zip'
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw 'SHA-256 mismatch'
+}
+Expand-Archive -LiteralPath $zip -DestinationPath .
+Set-Location .\SpanPaw
+.\spanpaw.exe --version
+.\demo.cmd --no-pause
+```
+
+**用现有客户端试一遍。** 在可信的便携目录打开 Codex，允许使用包中的程序或已授权的只读 MCP。
+
+> `$query-local-files` 请在随包样例里找出失败的 web 请求。用 PDF、工作簿和压缩日志核对结果，给我页码、单元格和行号。不要写入文件。
+
+**源码构建。** 安装 Rust 工具链后，在仓库根目录运行下列命令。Windows 示例使用默认构建目录。
+
+```powershell
+cargo build --release --locked
+.\target\release\spanpaw.exe help --agent
+```
+
+macOS 和 Linux 使用 `./target/release/spanpaw`。下文的 Windows 示例请把 `.\spanpaw.exe` 换成实际构建出的程序。公开下载是 v0.7.1 预览版。流水线和并发读取需要 v0.8.0-dev.1 开发版，先用 `--version` 确认。
+
+</details>
+
+## 快速上手
+
+> **哪次 web 请求失败了？** 帮我核对报告、表格和日志，给我能回去查的页码、单元格和行号。
 
 <p align="center">
 <picture>
@@ -31,7 +57,45 @@
 </picture>
 </p>
 
-按默认范围搜索 `web`，在五个文件中定位 13 处命中。Word 正文第 14 段提到服务名。再筛选 Excel `Requests` 表中的 5xx，**请求 20，HTTP 503** 是唯一符合的记录。PDF 第 2 页、幻灯片第 3 页、工作表第 22 行和日志第 21 行可以互相核对。
+**请求 20，HTTP 503。** PDF 第 2 页、幻灯片第 3 页、Excel `Requests!C22` 和日志第 21 行说的是同一次故障。工作表首行有表头，所以数据行号差一。
+
+**亲手验证。** 在解压后的 `SpanPaw` 目录打开 [showcase.html](showcase.html)，可以切换 PowerShell、Shell 和 MCP 示例。页面展示预先核验的结果。要实际读取样例文件，双击 `demo.cmd` 运行只读演示，或在 PowerShell 里直接筛选。
+
+```powershell
+.\spanpaw.exe query examples/traffic.xlsx `
+  --where "service = web" --where "status >= 500" `
+  --select request,status,source_line --compact
+```
+
+<details>
+<summary><strong>查看返回的字段，核对 ZIP 工作簿和压缩日志</strong></summary>
+
+```json
+{
+  "at": {"row":22},
+  "value": {
+    "request":20,
+    "source_line":21,
+    "status":503
+  }
+}
+```
+
+再读压缩包里的工作簿和日志，无需手动解压。
+
+```powershell
+.\spanpaw.exe read examples/incident.zip `
+  --member reports/traffic.xlsx --cells A22:D22 --compact
+.\spanpaw.exe read examples/traffic.jsonl.gz `
+  --lines 21 --offsets --compact
+```
+
+`Requests!C22` 是数值 `503`。日志第 21 行在解压数据中的字节范围是 `[1074, 1127)`。现在别人可以直接复查这 53 个字节。
+
+</details>
+
+<details>
+<summary><strong>如果起初只知道一个关键词，怎么在五种文件里找到这次故障？</strong></summary>
 
 ```powershell
 .\spanpaw.exe search examples/incident.docx examples/incident.pdf `
@@ -39,22 +103,7 @@
   --contains web --locations --compact
 ```
 
-`--locations` 只返回命中位置及必要的文件信息，省去匹配的正文。下面两条命令先取出三列，再从 ZIP 里读到同一行，压缩包无需解压到磁盘。
-
-```powershell
-.\spanpaw.exe query examples/traffic.xlsx --where "service = web" `
-  --where "status >= 500" --select request,status,source_line --compact
-.\spanpaw.exe read examples/incident.zip --member reports/traffic.xlsx --cells A22:D22
-```
-
-```json
-{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}}
-```
-
-上面摘录了查询返回的一项。[合成样本和逐项核对结果](examples/multiformat-v0.7.1.json)随包提供。Windows 解压后双击 **`demo.cmd`** 可跑五步只读演示。打开 **`showcase.html`** 可离线查看图表，切换中英文，复制 CLI 命令或 MCP 参数。复制 MCP 参数前，选好授权目录。默认只需授权 `examples`。
-
-<details>
-<summary><strong>沿着位置核对报告、幻灯片和原始日志</strong></summary>
+这是一条批量搜索，按文件返回 13 个位置。`--locations` 省去正文。再按页、段落、幻灯片和记录核对命中。
 
 ```powershell
 .\spanpaw.exe read examples/incident.docx --paragraphs 14 --compact
@@ -63,122 +112,45 @@
 .\spanpaw.exe read examples/traffic.jsonl --rows 21 --compact
 ```
 
-同一条日志在 Excel 里位于第 22 行。工作表首行是表头，日志首行就是数据。
+Word 第 14 段提到服务，PDF 第 2 页和幻灯片第 3 页给出请求号。每个文件都带自己的版本和状态。根据任务逐项检查，避免把某个文件的失败当成整组查无结果。查看[随包样例的核验记录](examples/multiformat-v0.7.1.json)。
 
 </details>
 
-## 只改一个单元格，先看它会改哪一格
+## 把查到的位置用起来
 
-**用 v0.7.1 试一次** · 在解压后的 `SpanPaw` 文件夹打开 PowerShell。下面的预览只返回改动和计划，确认后再生成副本。
+<p align="center">
+<picture>
+  <source media="(max-width: 620px)" srcset="docs/assets/strengths.mobile.zh-CN.svg">
+  <img src="docs/assets/strengths.zh-CN.svg" width="100%" alt="五种方式按位置读取，字节与 token 双重限额，长记录分片续读，精确复制原文，首条命中即返回，MCP 按目录开放新建。">
+</picture>
+</p>
 
-把 `build-cli` 这项任务的状态改成 `reviewed`，原始报告留作证据。智能体只需给出行条件、列名和新值，无需把整张表发给模型。
+**按任务选命令。** MCP 默认只读。`io_write` 需要授权新建，`io_edit` 还需要修改权限，`io_pipeline` 只在开发版显式启用。
 
-```powershell
-$sp = '.\spanpaw.exe'
-$change = @('edit', 'examples/jobs.csv', '--where', 'job = build-cli',
-            '--field', 'status', '--text', 'reviewed', '--output', 'reviewed.csv')
-$preview = & $sp @change --dry-run --show-changes | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
-$preview.changes
-```
+<!-- spanpaw:commands -->
 
-| 命中 | 原文件字节位置 | 改动 | 预览时写入 |
-| --- | --- | --- | --- |
-| 第 2 条数据的 `status` | `[56, 62)` | `failed` → `reviewed` | **0 字节** |
-
-核对后执行下一行，生成 464 字节的 `reviewed.csv`。源文件仍为 462 字节。同名副本已存在、命中数不等于 1、源文件或预期结果与预览不符时，命令会停止。
-
-```powershell
-& $sp @change --if-plan $preview.plan
-```
-
-| 任务 | 给智能体的选择 |
-| --- | --- |
-| 只改 JSON 中一个嵌套值 | `edit examples/settings.json --path /paths/reports~1daily --text archived --dry-run` 保留其他数字的写法、缩进与空格 |
-| 在指定行前后插入 | `--lines 3 --insert before --text TODO` 插到第 3 行之前，也可用 `after`。不需要重发该行内容 |
-| 同时改几处文本 | `--edits` 中的行号和匹配都基于原文。范围相交时整组停止 |
-| 追加或整份换掉 | `write --mode append` 或 `replace`。原地修改要带预览的 `--if-plan` 或已核对的 `--if-version`，可另存 `--backup` |
-| 限制客户端权限 | MCP 默认只读。`--write-root out` 只许新建，另加 `--allow-edit` 才能修改该目录下的原件 |
-
-**同样的数据，文件里会改几处？** [可复现实验](tools/check_edits.py)用 1,048,658 字节的 JSON。目标是把数字 ID `2` 的 `ms` 从 `1.00` 改为 `45`，另有一条 ID 为字符串 `"2"` 的记录。
-
-| 核对项 | Python 标准库 `json.loads` → 赋值 → 默认 `json.dumps` | SpanPaw `--array /jobs --where 'id === 2' --path /ms --json 45` |
+| 要做的事 | CLI | MCP |
 | --- | --- | --- |
-| 重新解析后的数据 | 一致 | 一致 |
-| 另一条记录的 `ms` 写法 | `1.0` | `1.00` |
-| 修改范围外的原始字节 | 整份重新序列化，空格和行尾也会变化 | 逐字节相同，保留 BOM 和 CRLF |
+| 识别格式、编码、字段和可用视图 | `inspect` | `io_inspect` |
+| 抽看前几条，判断后续怎么读 | `sample` | — |
+| 按行、页、单元格、路径或字节读取，也能分页读完 | `read` | `io_read` |
+| 搜索原文，取位置、上下文、首个命中或总数 | `search` | `io_search` |
+| 按条件筛行、选列、统计和排名 | `query` | `io_query` |
+| 按行或字节比较，保留变化位置和两侧值 | `diff` | `io_diff` |
+| 新建文件或目录，原样导出，受保护地追加或替换 | `write` | `io_write` |
+| 预览、局部修改、另存和备份 | `edit` | `io_edit` |
+| 从书签继续。MCP 用原调用的 cursor | `next` | — |
+| 复用原始片段并核验导出，仅开发版 | `pipeline` | `io_pipeline` |
+| 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
+| 查看具体命令。用 help --agent 获取速查 | `help` | — |
 
-**改错后能恢复吗？** 实测用旧版本重试会得到 `VERSION_CONFLICT`。用回执中的两个版本号恢复备份后，文件与最初的原件逐字节相同。模型无需接收整份文件。本地提交仍需暂存完整结果，预留相应磁盘空间。[预览、提交和恢复步骤](docs/guide.zh-CN.md#guarded-edits)
+<!-- /spanpaw:commands -->
 
-## 直接改 ZIP 里的 Excel，原包留着核对
+在便携目录运行 `.\spanpaw.exe help --agent` 获得短示例。想查某个参数能用在哪些命令上，见[命令与参数速查](docs/guide.zh-CN.md#option-reference)。
 
-假设请求 20 已复测成功，想做一份状态码改为 200 的演示副本。告诉 Agent 改 `reports/traffic.xlsx` 里的 `Requests!C22` 即可。SpanPaw 在内存中处理这个成员，其他文件无需解压到目录。
+### 如果批准保存时，原文件已经变了呢？
 
-```powershell
-$patch = @('edit', 'examples/incident.zip', '--member', 'reports/traffic.xlsx',
-           '--sheet', 'Requests', '--cells', 'C22', '--json', '200',
-           '--output', 'review.zip')
-$preview = & $sp @patch --dry-run --show-changes | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
-$preview.changes
-```
-
-| 写入前能核对什么 | 这次预览的结果 |
-| --- | --- |
-| 谁会变 | `Requests!C22` 的数值 **503 → 200**。数字不会变成文本 |
-| 谁需要重算 | `Services` 表的 **9 个公式**保留。副本会清除旧缓存，并返回 `recalculation_required: true` |
-| 谁不受影响 | 不写预览文件。提交后保留源 ZIP 和其他成员的内容 |
-
-确认后运行下面的命令。`review.zip` 必须是未占用的新文件名。基于相同工作簿的独立实测中，Excel 重新计算后，三项服务的错误数合计从 6 变为 5。
-
-```powershell
-& $sp @patch --if-plan $preview.plan
-if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
-& $sp read review.zip --member reports/traffic.xlsx --sheet Requests --cells C22
-```
-
-### 同一套预览和提交，换成其他文件也能用
-
-下面各行均可在上文的 PowerShell 会话中运行。去掉 `--dry-run` 前先确认目标，新建副本可用 `--output`，原地改动可带 `--backup`。
-
-| 目标 | 先试一次 |
-| --- | --- |
-| Word 表格里的服务名 | `& $sp edit examples/incident.docx --paragraphs 14 --old web --new frontend --dry-run` |
-| PPT 第 2 页中的表格 | `& $sp edit examples/incident.pptx --slides 2 --old web --new frontend --dry-run` |
-| PDF 第 1 页的真实文字层 | `& $sp edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --dry-run` |
-| 只改 gzip 日志里第 20 号请求 | `& $sp edit examples/traffic.jsonl.gz --where 'request === 20' --path /http/status --json 200 --dry-run` |
-| 新建并保留 Excel 里的前导零 | `` & $sp write tasks.xlsx --sheet Tasks --text "ID`tStatus`n001`tDone" --dry-run `` |
-| 不知道该用哪个参数 | `& $sp inspect examples/incident.docx --edit-hints` 给出一份带当前版本的 `io_edit` 预览模板 |
-
-静态图片也可以按像素裁剪、旋转、缩放和填色。例如把下面的参数交给 `io_edit`，即可预览一份最长边 480 像素的 WebP 副本。需要先授权 `out` 目录并启用 `--allow-edit`。
-
-```json
-{"resource":"examples/brand/spanpaw-cover.png","json":"{\"max_edge\":480}","output":"out/preview.webp","dry_run":true}
-```
-
-**复验**　运行 `python -B tools/check_document_edits.py $sp`。本机六个示例的预览回执为 **337–491 字节**，默认不带原文片段。三份 Office 样例中，76 个无需改动的内部部件逐字节相同。加 `--independent` 后，还会检查其他程序能否打开结果，比较未选中 PDF 页的渲染像素。
-
-**边界**　按提取位置编辑可识别的内容。PDF 无法改扫描图上的字，替换后要复核排版。Excel 公式由表格软件重算。图片重新编码会移除原有元数据。保留原件、备份和未使用的字符串可能留下旧内容，请勿把这些操作当成安全脱敏。
-
-## 搜到 0 条，能不能直接下结论？
-
-一份报告里，`12` 和 `34` 在上下两行。另一处的 `RESULT 12` 和 `48` 被分别写进了 PDF。前者不该命中 `1234`，后者应该能搜到 `RESULT 1248`。v0.7.1 会参考文字的位置和字宽。这两种情况都进了回归测试。
-
-| 容易误判的情况 | 这次能核对什么 |
-| --- | --- |
-| Edge 导出的中文 PDF、可填写的表单 | 读取 `ToUnicode` 和 `ActualText`，能搜到“第一份中文文件”。实测同一份表单在压平前后都只命中一页 |
-| Word 导出的中英混排 PDF | 在 Word 16 的 4 份 PDF 样本中都能搜到 `共计1248件`。宋体、微软雅黑和等线的对照行里，人工输入的 `共计 1248 件` 仍保留空格 |
-| Word 的符号、拼音和 PPT 公式 | `5 μm` 保留单位，“长沙”可以直接搜，`37.5±0.08 mg/L` 保留数值。无法还原的内容标明段号或幻灯片号 |
-| Excel 中的 `0.07`、图表工作表和填充公式 | `rate = 0.07` 能找到存成 `7.0000000000000007E-2` 的值。可列出图表页，核对填充后各单元格的引用 |
-| ZIP 里的中文名、旧编码文件和扫描图 | 能打开常见的 GBK 成员名。没有 BOM 的 UTF-16 含空字节时，搜索提示指定编码。Windows 中文 OCR 能连读“实验报告编号” |
-
-遇到 `state: partial` 或 `exact: false`，即使 `count: 0` 也请先看遗漏位置或编码提示。[15 个问题的处理方式和限制](docs/guide.zh-CN.md#v070-checks)
-
-## 同样是 53 字节，旧位置已经指向另一个请求
-
-> 昨天让智能体找出失败请求，今天才批准保存。期间有人补了一条记录。旧的行号还可信吗？
-
-我们复制了这份日志，在第 21 行前插入请求 99。它和原来的请求 20 一样长，都是合法 JSON。旧行号、旧字节范围、预期长度**全部对得上，却指向另一个请求**。
+还记得第 21 行的请求 20 吗？在样本副本里，往它前面插入请求 99。两条记录都是合法 JSON，都是 **53 字节**。按上次的起点和长度读取会成功，却会拿到请求 99。
 
 <p align="center">
 <picture>
@@ -186,6 +158,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
   <img src="docs/assets/moving.zh-CN.svg" width="100%" alt="第 21 行的请求 20 变成了同样大小的请求 99。带版本写入被拒绝，按编号重新查到第 22 行。">
 </picture>
 </p>
+
+带上 `--if-source-version`，这次写入会以 `VERSION_CONFLICT` 停止。旧游标会返回 `STALE_CURSOR`。按编号重新查询才能在第 22 行找到请求 20。
+
+<details>
+<summary><strong>复制已审阅的区间，或在版本冲突后重新定位</strong></summary>
 
 | 交给下一步的信息 | 实际发生了什么 |
 | --- | --- |
@@ -211,246 +188,75 @@ $at = $q.items[0].at
 
 上面演示了正常保存。只在确认需要最新内容时重新按编号查询。若必须拿到**当时那份原文**，应保留当时的副本，旧版本标识无法恢复历史内容。运行 `python -B tools/check_examples.py .\spanpaw.exe` 可以重现插行和拒写过程。脚本只改动临时副本。
 
-## 本地保存 1 MiB，AI 只取两个字段和回执
+</details>
 
-> 找出失败的构建任务。告诉我任务名和错误码，完整记录另存一份，日志正文别贴进对话。
+### 一格改完，九个公式还能信吗？
 
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/delivery.mobile.zh-CN.svg">
-  <img src="docs/assets/delivery.zh-CN.svg" width="100%" alt="CLI 回执中位数 116 个 token，含 build-cli 和 E0308。failed.csv 完整保留 15,421 行、1 MiB 原始记录。">
-</picture>
-</p>
-
-`--report-fields` 控制回执里的业务字段。它还会返回来源范围、版本、字节数和写入状态。落盘的是整条原始 CSV 记录，保留引号、中文和换行。**回执精简，副本仍含全部字段。** 分享副本前请检查内容。
-
-随包的 `jobs.csv` 可以马上试。目标文件需为新文件，这条命令应当保存 **11 行、380 字节**。
+为复测做一个演示副本，把 `Requests!C22` 从 `503` 改成数字 `200`。先看预览。此时原 ZIP 和磁盘上的文件都没有变化。
 
 ```powershell
-.\spanpaw.exe write failed.txt --from examples/jobs.csv `
-  --where "status = failed" --report-fields job,code --max-tokens 160
+$sp = '.\spanpaw.exe'
+$patch = @('edit', 'examples/incident.zip', '--member', 'reports/traffic.xlsx',
+           '--sheet', 'Requests', '--cells', 'C22', '--json', '200',
+           '--output', 'review.zip')
+$preview = & $sp @patch --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
+$preview.changes
+$preview | Select-Object committed, bytes_written, formula_cells, recalculation_required
 ```
 
-图中的 `failed.csv` 来自一份更大的合成样例。单条记录共 **1 MiB，跨 15,421 行**。原记录直接分词为 308,400 个 token。我们用独立的 Python `csv` 脚本完成相同的筛选、唯一性检查、原样保存和双字段返回。两边保存的内容逐字节一致。
-
-| 新进程执行一次 | 参数 token | 输出 token | 合计 | 耗时中位数 |
-| --- | ---: | ---: | ---: | ---: |
-| SpanPaw CLI | 34 | 116 | **150** | **21.15 ms** |
-| 内联 Python | 172 | **13** | 185 | 40.27 ms |
-
-Python 只打印两个字段，可复用已有脚本时也省去传入脚本的开销。SpanPaw 的回执包含额外的校验信息。测试用的私有标记保留在文件中，没出现在 CLI 输出或 MCP 响应里。MCP 外层另计，这次完整响应为 280 个 token。
-
-<sub>Windows x64，预热文件缓存，随机交错 31 轮。参数按不含程序路径的紧凑 JSON 数组计，输出含末尾换行，分词器为 o200k_base。完整原文计数仅描述把原文送入上下文的成本。</sub> [每轮记录](examples/handoff-v0.7.1.json) · [生成与复测](tools/check_handoff.py)
-
-**如果选错了呢？** 默认只接受唯一命中。零条或多条会停止。目标重名、回执预算不足，或指定的来源版本已变化，也会拒绝写入。五种情况都用同一份合成数据验证过。
+**预览结果**　`503 → 200` · `committed=false` · 写入 `0 B` · `formula_cells=9`。只要求预览时，停在这里。
 
 <details>
-<summary><strong>先审核再保存，逐字核对随包的 11 行样例</strong></summary>
+<summary><strong>确认后另存为 review.zip，再独立核对副本</strong></summary>
 
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/jobs.mobile.zh-CN.svg">
-  <img src="docs/assets/jobs.zh-CN.svg" width="100%" alt="jobs.csv 中的 build-cli 任务失败。对话里只显示 build-cli 和 E0308，failed.txt 在本地保留完整的 11 行。">
-</picture>
-</p>
-
-### ① 需要先审核时，只读两个字段
-
-从构建记录里筛出失败的任务。`--select` 选择要读的字段，`--offsets` 让结果带上原文的位置。
+在同一 PowerShell 窗口中运行。仅在批准写入后提交，保留全部原参数。`review.zip` 必须是未占用的文件名。
 
 ```powershell
-$src = 'examples/jobs.csv'
-$q = .\spanpaw.exe query $src `
-  --where 'status = failed' `
-  --select job,code --offsets |
-  ConvertFrom-Json
-$q.items[0] | ConvertTo-Json
+& $sp @patch --if-plan $preview.plan
+if ($LASTEXITCODE -ne 0) { throw 'Commit failed' }
+& $sp read review.zip --member reports/traffic.xlsx --sheet Requests --cells C22
 ```
 
-**查询结果**里有任务名 `build-cli` 和错误码 `E0308`。`at.row` 表示表头后的第 2 条数据。
+用 `zipfile` 比对成员、用 `openpyxl` 独立回读，确认原 ZIP 字节未变，另外 4 个成员内容相同，新单元格是数值 `200`。`Services` 表上的 9 个公式仍在，旧缓存已清除。**请让电子表格软件重算后再引用合计。**
+
+</details>
+
+### 一次命中，要保存的却有 11 行
+
+在 `jobs.csv` 里，`rg --no-config failed examples/jobs.csv` 命中的内容在第 3 行。后面的编译器提示、源码和空行都在同一个带引号的字段里。
+
+先用 `query` 查两个字段。确认可以保存后，第二条命令会在当前目录新建 `failed.txt`。
+
+```powershell
+.\spanpaw.exe query examples/jobs.csv `
+  --where "status = failed" --select job,code --offsets
+
+.\spanpaw.exe write failed.txt --from examples/jobs.csv `
+  --where "status = failed" --report-fields job,code `
+  --max-tokens 160
+```
 
 ```json
 {
-  "at": {
-    "row": 2,
-    "start": 46,
-    "end": 426
-  },
-  "value": {
-    "code": "E0308",
-    "job": "build-cli"
-  }
+  "matches":1,
+  "value":{"job":"build-cli","code":"E0308"},
+  "bytes_written":380,
+  "committed":true
 }
 ```
 
-### ② 按刚才看到的版本保存
+回执节选。默认只接受一条匹配。`--report-fields` 只限制回执里的业务字段，**文件仍包含全部字段**。用 Python `csv` 识别记录边界并拼回原行，得到相同的 380 字节，SHA-256 均以 `53aab3646799` 开头。
 
-在同一个 PowerShell 窗口继续。确认查询已完成且只命中一条，再把字节范围 `[46, 426)` 和源文件版本交给 `write`。模型不用读完日志再把它写回去。
-
-```powershell
-if ($q.state -ne 'done' -or
-    $q.items.Count -ne 1) {
-  throw 'Check the selection'
-}
-
-$at = $q.items[0].at
-$n = $at.end - $at.start
-$span = "$($at.start):$($at.end)"
-$v = $q.version
-
-.\spanpaw.exe write reviewed.txt `
-  --from $src --bytes $span `
-  --if-source-version="$v" `
-  --expect-bytes $n
-```
-
-`reviewed.txt` 和单步保存的 `failed.txt` 内容相同。这段示例故意触发了一次 Rust 编译错误。原始记录的 380 字节全部保留，包括 CSV 中的双引号和换行。
-
-```text
-build-cli,failed,E0308,"error[E0308]: mismatched types
- --> src/report.rs:2:5
-  |
-1 | pub fn report_id() -> u64 {
-  |                       --- expected `u64` because of return type
-2 |     String::from(""42"")
-  |     ^^^^^^^^^^^^^^^^^^ expected `u64`, found `String`
-
-error: aborting due to 1 previous error
-
-For more information about this error, try `rustc --explain E0308`."
-```
-
-副本不含表头，但包含查询时省略的字段，分享前请检查。目标已存在会返回 `EXISTS`，检测到源版本变化会返回 `VERSION_CONFLICT`。两种情况都不会覆盖已有文件。
-
-</details>
+面对一条跨 **15,421 行**的记录，也可以把 1 MiB 原文留在本地，给模型的回执只附两个业务字段（实测中位数 **116 token**）。
 
 <details>
-<summary><strong>在本机复现 1 MiB 对照与拒写测试</strong></summary>
-
-Python 3.10 及以上可以直接用标准库运行第一条。第二条还需要 tiktoken 和 o200k_base 词表。脚本只在临时目录生成样本。
-
-```powershell
-python -B tools/check_handoff.py .\spanpaw.exe
-python -B tools/check_handoff.py .\spanpaw.exe --tokens --rounds 31
-```
-
-</details>
-
-## 快速上手
-
-**0.7.1 预览版** · Windows x64 单个程序约 9.40 MiB，内含分词器 · [MITNC-1.0](LICENSE)
-
-> **从 v0.6 升级** · 替换程序或重新安装 MCPB，再重启 MCP 服务。请重新读取受编码、表单或公式问题影响的文件。MCPB 仍默认只读，启用编辑需要单独授权。
-
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.7.1/SpanPaw-v0.7.1-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。预览程序未签名，请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
-
-```powershell
-$zip = 'SpanPaw-v0.7.1-windows-x86_64.zip'
-$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
-    throw 'SHA-256 mismatch'
-}
-Expand-Archive -LiteralPath $zip -DestinationPath .
-Set-Location .\SpanPaw
-.\spanpaw.exe --version
-.\demo.cmd --no-pause
-```
-
-**让 Agent 试一次** · 在可信的解压目录打开 Codex，允许使用包内的 `spanpaw.exe` 或已配置的只读 MCP。[随包技能](skills/query-local-files/SKILL.md)可以直接用下面这句话触发。
-
-> `$query-local-files` 从 examples 里的汇报幻灯片找到失败的 web 请求，再去压缩日志和 ZIP 里的工作簿核对。给我页码、日志行和单元格，不写文件。
-
-预期能定位到请求 20、状态 503、幻灯片第 3 页、日志第 21 行和 `Requests!C22`。
-
-**从源码开始**，在仓库根目录用 Rust 构建。Windows 可将生成的程序复制到根目录再试上面的例子。
-
-```powershell
-cargo build --release --locked
-Copy-Item .\target\release\spanpaw.exe .
-.\spanpaw.exe read examples/incident.pdf --pages 2
-```
-
-macOS 和 Linux 在构建完成后可直接运行下面的命令。本版的原生运行数据来自 Windows x64。
-
-```sh
-./target/release/spanpaw query examples/traffic.xlsx \
-  --where 'service = web' --where 'status >= 500' \
-  --select request,status,source_line --compact
-```
-
-**让智能体试用**时，可在兼容的客户端加载同平台的 `.mcpb`，选择解压出来的 `examples` 文件夹。也可以用下面的命令生成 Codex 只读配置。它只打印配置，不改动客户端设置。客户端可能从其他目录启动，生成的配置会使用本机程序和授权目录的绝对路径。分享前请移除这些路径。
-
-```powershell
-.\spanpaw.exe mcp --root examples --client codex --print-config
-```
-
-## 六种用法与实测结果
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/strengths.mobile.zh-CN.svg">
-  <img src="docs/assets/strengths.zh-CN.svg" width="100%" alt="五种方式按位置读取，字节与 token 双重限额，长记录分片续读，精确复制原文，首条命中即返回，MCP 按目录开放新建。">
-</picture>
-</p>
-
-以下命令在仓库或便携包根目录执行。读取只用随包样例，写入只会新建文件。需要一次跑完全部案例时，执行 `python -B tools/check_examples.py .\spanpaw.exe`。默认只需 Python 3.10+ 标准库，所有测试写入都在临时目录。[本次实测结果](examples/edge-cases-v0.7.1.json)
-
-### ① 按位置取数据
-
-“只告诉我第 4 行哪里报错，别贴整份日志。” 同一个 `read` 可以读目录、字节、物理行、逻辑记录和嵌套值。下表每行直接接在 `.\spanpaw.exe` 后面。
-
-| 命令 | 返回的内容 |
-| --- | --- |
-| `read examples/brand --limit 2` | 第一项是封面 `spanpaw-cover.png`。 |
-| `read examples/diagnostic.bin --bytes 0:8` | 解码后为 `00 FF 01 80 41 41 42 43`。 |
-| `read examples/build.log --lines 4-4` | 错误码 `E0308`，源位置 `src/report.rs:27`。 |
-| `read examples/traffic.jsonl --rows 21` | 请求 20，HTTP 503。 |
-| `read examples/settings.json --path /paths/reports~1daily` | 键名包含斜杠，取到的值是 `artifacts`。 |
-
-### ② 同时限制字节和 token
-
-“客户端一页最多 512 字节，模型每次还能接收 130 个 token。能把六条记录读全吗？” 三次读取相同的六条记录，不指定每页条数。
-
-```powershell
-.\spanpaw.exe read examples/traffic.jsonl --rows 1-6
-.\spanpaw.exe read examples/traffic.jsonl --rows 1-6 --max-bytes 512
-.\spanpaw.exe read examples/traffic.jsonl --rows 1-6 --max-bytes 512 --max-tokens 130
-```
-
-| 每页限制 | 首次回复 | 每页记录数 | 读完共用 |
-| --- | --- | --- | ---: |
-| 默认 | 607 字节 · 185 token | 6 | 185 token |
-| 512 字节 | 438 字节 · 138 token | 3 + 3 | 254 token |
-| 512 字节和 130 token | 361 字节 · 115 token | 2 + 2 + 2 | 324 token |
-
-第二种结果能通过客户端，却超过模型的单次额度。第三种连读三页，**每页都满足两个限制，最终六条记录逐项一致**。遇到 `more`，保留原参数并加 `--cursor` 传回 `next`，直到 `done`。
-
-**小页控制单次开销，读完全文时可能更贵。** 每页都要携带状态、版本等信息。如果只要结论，优先筛选、选列或统计。上表按 `o200k_base` 计算完整 CLI 输出，含换行。版本和游标可能影响计数，客户端外层另计。
-
-### ③ 一条记录超过一页，也能接着读
-
-一条失败记录跨了 11 行，原文 380 字节。带字段和位置的 JSON 项有 471 字节，再加外层信息就超过一页。
-
-```powershell
-.\spanpaw.exe read examples/jobs.csv --rows 2 --offsets --max-bytes 512
-```
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/fragments.mobile.zh-CN.svg">
-  <img src="docs/assets/fragments.zh-CN.svg" width="100%" alt="三次响应分别为 510、512、417 字节。解码后，按 0、165、330 的偏移拼接三个片段，恰好还原 471 字节的完整 JSON 项。">
-</picture>
-</p>
-
-实际三次输出分别为 **510、512、417 字节**。每次把 `next` 作为 `--cursor` 传回，逐页解码 `fragment.data_b64`。按 `fragment.offset` 的 0、165、330 拼接，得到与一次读完相同的 471 字节 JSON 项。`fragment.at` 的 `[46, 426)` 才是原 CSV 的字节范围。
-
-### ④ 保存原始证据，保留空格和引号
+<summary><strong>原始写法会保留吗？与 Python JSON 序列化对照</strong></summary>
 
 “配置项的值一样，为什么校验值不同？” 直接摘录 JSON 节点，随后对比常见的紧凑输出。
 
 ```powershell
 .\spanpaw.exe write server-copy.json --from examples/settings.json --path /targets/1
-jq -bcj '.targets[1]' examples/settings.json
 ```
 
 ```text
@@ -458,67 +264,41 @@ jq -bcj '.targets[1]' examples/settings.json
 36 B   {"name":"server","features":["mcp"]}
 ```
 
-`jq` 返回语义相同的 36 字节 JSON。SpanPaw 保留源文件 `[74, 113)` 的 **39 字节**，包括三个空格。原始片段和副本的 SHA-256 都以 `f289a5e60d50` 开头，紧凑结果为 `c92c2777ddbd`。只想知道值时用 `jq` 很合适，复现原始输入时要保留字节。
+Python 用 `json.dumps(value, separators=(",", ":"))` 输出上面的紧凑写法。两个值解析后相同。原片段 `[74, 113)` 和副本的 SHA-256 均以 `f289a5e60d50` 开头，紧凑结果为 `c92c2777ddbd`。
 
-### ⑤ 上游还没关闭，先返回第一条失败
+**同样的数据，文件里会改几处？** [可复现实验](tools/check_edits.py)用 1,048,658 字节的 JSON。目标是把数字 ID `2` 的 `ms` 从 `1.00` 改为 `45`，另有一条 ID 为字符串 `"2"` 的记录。
 
-```powershell
-'{"id":"001","ok":true}', '{"id":"002","ok":false}' |
-  .\spanpaw.exe query - --as jsonl --where 'ok = false' --select id --first
-```
+| 核对项 | Python 标准库 `json.loads` → 赋值 → 默认 `json.dumps` | SpanPaw `--array /jobs --where 'id === 2' --path /ms --json 45` |
+| --- | --- | --- |
+| 重新解析后的数据 | 一致 | 一致 |
+| 另一条记录的 `ms` 写法 | `1.0` | `1.00` |
+| 修改范围外的原始字节 | 整份重新序列化，空格和行尾也会变化 | 逐字节相同，保留 BOM 和 CRLF |
 
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/streams.mobile.zh-CN.svg">
-  <img src="docs/assets/streams.zh-CN.svg" width="100%" alt="query - 在输入端未关闭时即可返回 002。另一次原文传输中，标准输出收到 66 字节数据，标准错误收到 JSON 回执。">
-</picture>
-</p>
+</details>
 
-复测脚本只送入这两行并保持写入端打开，读端已经返回 **`002`** 并退出。适合实时告警。`first=true` 只确认首个命中，不能说明后面没有别的故障。
-
-如果要把原文交给另一个程序，运行 `.\spanpaw.exe write - --from examples/build.log --lines 4-4 --receipt`。标准输出只有 **66 字节原文**，JSON 回执走标准错误。接收方应分开读取这两个流。
-
-### ⑥ 只允许在指定目录新建文件
-
-MCP 默认提供五个只读工具。需要交付时才授权新建。以下示例假设 `examples/out` 已存在。可以先用 `.\spanpaw.exe write examples/out --kind directory` 创建它。
+### 精确的零，也可能只查了一张表
 
 ```powershell
-.\spanpaw.exe mcp --root examples --write-root out --print-config
-```
-
-通过客户端用这份配置启动服务，向 `io_write` 传入以下参数。
-
-```json
-{
-  "resource": "out/failed.txt",
-  "from": "jobs.csv",
-  "where": ["status = failed"],
-  "report_fields": ["job", "code"]
-}
-```
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/scope.mobile.svg">
-  <img src="docs/assets/scope.svg" width="100%" alt="第一次新建 out/failed.txt 成功，重复写入返回 EXISTS。写到 out 之外的 blocked.txt 返回 ACCESS_DENIED。">
-</picture>
-</p>
-
-第一次写 `out/failed.txt`，从唯一一条失败记录中保存了 **380 字节**，同名再写返回 `EXISTS`，只把 `resource` 改成授权范围外的 `blocked.txt` 返回 `ACCESS_DENIED`。这项限制只适用于该 MCP 服务，其他工具和系统权限需要分别控制。
-
-## 六个容易答错的问题
-
-### Excel 返回 `done`，整本工作簿都查过了吗？
-
-`Requests` 表查不到 `error_rate`，`Services` 表的第 1 行就有。两次搜索都返回 `done`。
-
-```powershell
-.\spanpaw.exe search examples/traffic.xlsx --contains error_rate --locations --compact
-.\spanpaw.exe read examples/traffic.xlsx --view sheets --compact
+.\spanpaw.exe search examples/traffic.xlsx --contains error_rate --count --compact
 .\spanpaw.exe search examples/traffic.xlsx --sheet Services --contains error_rate --locations --compact
 ```
 
-`sheet` 会告诉你查的是哪张表。这里 `sheets_not_scanned: 1` 表示还有一张表没查。默认只查第一张可见的数据工作表。要回答整本工作簿的问题，先列出工作表，再对需要的表逐张搜索。把带 `--sheet` 的请求单独发给 Excel 文件。
+第一条返回 `state=done`、`exact=true`、`count=0`，还有 **`sheets_not_scanned=1`**。结论只适用于 `Requests`。第二条在 `Services` 第 1 行命中。回答整本工作簿的问题前，先用 `read examples/traffic.xlsx --view sheets` 列出工作表。
+
+<details>
+<summary><strong>还有哪些“没找到”需要复查？符号、公式、扫描件与损坏的记录</strong></summary>
+
+一份报告里，`12` 和 `34` 在上下两行。另一处的 `RESULT 12` 和 `48` 被分别写进了 PDF。前者不该命中 `1234`，后者应该能搜到 `RESULT 1248`。v0.7.1 会参考文字的位置和字宽。这两种情况都进了回归测试。
+
+| 容易误判的情况 | 这次能核对什么 |
+| --- | --- |
+| Edge 导出的中文 PDF、可填写的表单 | 读取 `ToUnicode` 和 `ActualText`，能搜到“第一份中文文件”。实测同一份表单在压平前后都只命中一页 |
+| Word 导出的中英混排 PDF | 在 Word 16 的 4 份 PDF 样本中都能搜到 `共计1248件`。宋体、微软雅黑和等线的对照行里，人工输入的 `共计 1248 件` 仍保留空格 |
+| Word 的符号、拼音和 PPT 公式 | `5 μm` 保留单位，“长沙”可以直接搜，`37.5±0.08 mg/L` 保留数值。无法还原的内容标明段号或幻灯片号 |
+| Excel 中的 `0.07`、图表工作表和填充公式 | `rate = 0.07` 能找到存成 `7.0000000000000007E-2` 的值。可列出图表页，核对填充后各单元格的引用 |
+| ZIP 里的中文名、旧编码文件和扫描图 | 能打开常见的 GBK 成员名。没有 BOM 的 UTF-16 含空字节时，搜索提示指定编码。Windows 中文 OCR 能连读“实验报告编号” |
+
+遇到 `state: partial` 或 `exact: false`，即使 `count: 0` 也请先看遗漏位置或编码提示。[15 个问题的处理方式和限制](docs/guide.zh-CN.md#v070-checks)
 
 ### 第 2 行损坏，还能拿回第 3 行吗？
 
@@ -589,154 +369,40 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 遇到短文本、已知的单个 JSON 值、递归搜源码或多表关联，`cat`、`jq`、`rg` 和 DuckDB 各有优势。SpanPaw 更适合需要**跨格式、精确位置、受控返回或原样交付**的任务。
 
-## 实测对照
-
-本页重新测量了 **v0.7.1 Windows x64**。读写和搜索都与标准工具交叉核对。每组只比较相同输入与目标，直接修改和完整暂存分开列出。
-
-### 一次改 1,000 处，要付几次写入成本？
-
-在一份 4,096,000 字节的文件里，1,000 处各改 14 字节。用一组 `--edits -`，**一次校验、一次提交**。提交只发布一个完整结果。若等长字节替换的内容本来就相同，带 `--if-version` 时会跳过暂存，回执为 `changed:false` 和 `committed:false`。
-
-| 同一项任务 | 已有版本号 | 先查版本再提交 | 预览后按计划提交 | 标准工具完整暂存 |
-| --- | ---: | ---: | ---: | ---: |
-| 1 GiB 日志中间等长改 10 B | 1,372 | 1,377 | 4,095 | Python 1,552 |
-| 1 GiB 日志追加一行 100 B | 1,456 | 1,461 | 2,831 | Python 1,524 |
-| 一批覆盖 1,000 个独立位置 | 14.37 | 18.50 | 36.42 | Python 15.35 |
-| 精确替换 1,000 个同名标记 | 17.25 | 21.10 | 33.09 | Python 16.65 |
-| 125,000 条 JSON 中改最后一条的状态 | 106.50 | 110.75 | 184.50 | Python 224.66 · jq 826.79 |
-| Excel 第 9,001 行改一格，另表保留公式 | 97.33 | 104.03 | 185.00 | openpyxl 430.18 |
-| Word 第 1,801 段改一个标记 | 15.78 | 21.85 | 27.11 | python-docx 49.91 |
-| ZIP 中改一个成员，另 16 个内容不变 | 20.20 | 26.16 | 43.75 | zipfile 135.03 |
-
-**单位为毫秒，越小越快。** Windows x64，文件缓存已预热。SpanPaw 用常驻 MCP，含请求与 JSON 回复。Python 库已载入，jq 含进程启动。对照组刷新临时文件再替换。1 GiB 各 3 轮，其余各 11 轮，中位数，逐轮重置和验结果的时间另计。JSON 同时核对值和原始字节，SpanPaw 保留了其他位置的空格和 `1.2300` 的写法。Office 用独立阅读器检查单元格、公式、段落和指定样式。
-
-**持续写日志选原生追加。** Win32 直接写入并刷新只用 3.02 ms，原位覆盖 10 B 用 3.52 ms。SpanPaw 改变内容时仍要暂存整份结果，备份还要再复制一次。需要审查时，`--dry-run` 和 `--if-plan` 会核对源内容和结果。对高频日志写入，原生接口避免整文件复制，但中断可能留下部分写入。
-
-### 一张大图，第一次看和回头核对各要多久？
-
-| 长边缩到 480 像素 | SpanPaw MCP | Windows WIC | Pillow |
-| --- | ---: | ---: | ---: |
-| 4,000 × 3,000 JPEG | 31.37 ms | **13.74 ms** | 27.14 ms |
-| 1,920 × 1,080 PNG | **21.92 ms** | 37.81 ms | 32.49 ms |
-
-第一次查看按关闭缓存的 21 轮中位数计。SpanPaw 和 WIC 含进程间往返，Pillow 在进程内。三者均返回 Base64，编码参数、文件大小和画质有差异。上述 JPEG 以完整解码后 Lanczos 缩放为参考，PSNR 分别为 43.31、39.24、40.46 dB。只查尺寸或追求最快首次 JPEG 预览，原生 WIC 更合适。
-
-同一次 MCP 会话中，以 240 和 480 像素交替查看这张 JPEG，重新取 480 的 19 轮中位数为 **0.94 ms**。复用前仍核对源字节。Windows 只对符合条件的大幅基线 JPEG 做原生降采样，图片编辑和 OCR 保留完整解码路径。
-
-[编辑原始数据](examples/edits-v0.7.1.json) · [预览、质量与缓存记录](examples/previews-v0.7.1.json) · [编辑脚本](tools/compare_edits.py) · [图片脚本](tools/compare_previews.py) · [复测步骤](docs/benchmarks.md)
-
-
-**各组独立读数，数值越小越好。** 表格取值、工作集和输出长度是三种不同指标。对比时使用相同输入，独立核对交付结果。
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/comparisons.mobile.zh-CN.svg">
-  <img src="docs/assets/comparisons.zh-CN.svg" width="100%" alt="Excel 末行 30.78 对 345.31 毫秒，JSON 峰值工作集 10.89 对 61.65 MiB，分散差异 1,262 对 1,925 个 token，短日志全文 436 对 360 个 token。">
-</picture>
-</p>
-
-- **查表和检索。** 取 Excel 末行时，CLI 用时约为 openpyxl 的 1/11。五文件搜索用常驻 MCP 为 2.20 毫秒，常驻 Python 为 10.04 毫秒，新启动 CLI 为 13.70 毫秒。
-- **内存。** 10 万项 JSON 中查末项，峰值工作集为 10.89 MiB，`jq` 为 61.65 MiB。只看返回的值时，`jq` 输出更短。
-- **上下文。** 保留 250 处分散改动的全部偏移与两侧字节，`diff --packed --compact` 比 `cmp -l` 少约 34% 的输出 token。读完 1,286 字节的短日志，`cat` 少用 76 个 token。
-
-Windows x64，热文件缓存，时间与工作集为 31 轮中位数。CLI 含进程启动，openpyxl 在常驻 Python 中运行。差异输出按 31 轮中位数计，短日志按一次完整读取计。使用 `o200k_base` 计算包含换行的标准输出。[文档数据](examples/compare-documents-v0.7.1.json) · [CLI 数据](examples/cli-tasks-v0.7.1.json) · [全文数据](examples/full-read-v0.7.1.json)
-
-### 常用文档任务的耗时
-
-Windows x64，文件缓存已预热。每组 31 轮，逐轮核对同一答案。下表为各组中位数，单位是 **毫秒**。
-
-| 任务 | SpanPaw CLI | 常驻 MCP | 对照工具 |
-| --- | ---: | ---: | --- |
-| 按默认范围定位 5 个文件中的 13 处 `web` | 13.70 | **2.20** | 常驻 Python 组合读取 10.04 |
-| 25,000 行 Excel，取工作表第 25,001 行 | 30.78 | **19.57** | openpyxl 345.31，Python ZIP + XML 129.28 |
-| 同表按服务统计 5xx | 53.98 | **39.78** | openpyxl 354.34 |
-| 同表取第一条失败的网页请求 | 11.68 | **0.93** | openpyxl 2.40 |
-| 160 页 PDF 中取第 90 页，核对 274 个词 | 13.38 | **2.49** | `pdftotext` 13.98，pypdf 14.64 |
-| 搜全书，返回命中的 6 个页码 | 23.64 | **10.92** | `pdftotext` + Python 筛页 63.57 |
-| 在 1,024 个 Word 段落中找 11 个匹配段 | 11.88 | **2.29** | .NET ZIP + XML 2.56，python-docx 79.74 |
-| 取第 3 张幻灯片的 45 个词 | 11.38 | **0.81** | Python ZIP + XML 0.96 |
-| 查一张 JPEG 宽高 | 11.28 | 0.55 | Windows WIC **0.10**，Pillow 0.18 |
-| 一次查 40 张 JPEG 的宽高 | 16.34 | 4.60 | WIC 最多 8 线程 **2.64**，Pillow 3.02 |
-
-**如何选。** 只取图片尺寸，系统接口占优。查大表后部或搜索整份 PDF，算上进程启动后 CLI 仍有收益。五文件搜索中，复用 MCP 比逐次启动 CLI 更划算。
-
-CLI 和 `pdftotext` 每次启动新进程。MCP 含本地通信和 JSON 解析，**本表关闭文档解析缓存**。Python 库与系统接口在已启动的进程中调用。五文件对照组合了 ZIP/XML、pypdf、openpyxl 和逐行读取。PDF 按词序核对。文件内容、机器负载和工具参数都会影响耗时。
-
-[31 轮耗时和 P95](examples/compare-documents-v0.7.1.json) · [6 份文件的全文成本](examples/full-read-v0.7.1.json) · [400 token 限额下的 119 对 CLI/MCP 回复](examples/bounded-400-v0.7.1.json)
-
-**2 GiB 的文件也能核对原件。** 单文件末行定位在 11 轮中位耗时 295.40 毫秒，最高峰值工作集 9.13 MiB。文件到文件、标准输入到文件、文件到标准输出各完整传输一次，SHA-256 均相符。[大文件实测](examples/large-io-v0.7.1.jsonl)
-
-<details>
-<summary><strong>大日志与常驻 MCP 复用，查看开头命中、末尾命中和无匹配</strong></summary>
-
-## 大日志要读多少，才能给出确定的回答？
-
-在约 200 MiB 的单个日志中，用同一个字面量搜索，逐轮核对行号、偏移和内容。两边都启动新进程，各预热一次后交替测 31 轮。表中是 Windows x64 热文件缓存下的中位毫秒数。
-
-| 交付结果 | SpanPaw | ripgrep 默认 | SpanPaw | ripgrep `--no-mmap` |
-| --- | ---: | ---: | ---: | ---: |
-| 开头 3 个匹配行 | 12.30 | **9.98** | 13.23 | **11.05** |
-| 位于末尾的唯一命中 | **41.18** | 114.50 | **28.29** | 51.99 |
-| 扫完整个文件确认无匹配 | **30.15** | 102.74 | **37.33** | 61.42 |
-| 在变长多语言日志中找到末尾中文短语 | **51.24** | 162.09 | **50.74** | 83.43 |
-
-两组对照独立计时。末尾命中时，SpanPaw 峰值工作集约 9.2 MiB。默认 `rg` 的文件映射也计入工作集，`--no-mmap` 下约 6.4 MiB。目录递归、正则匹配和冷盘读取不在本次测试范围。
-
-[逐轮对照](examples/cli-search-v0.7.1.jsonl) · [大文件记录](examples/large-io-v0.7.1.jsonl) · [生成和复测](docs/agent-use.md)
-
-## 🗂️ 同一份材料，第二次还要重新解析吗？
-
-在同一个 MCP 会话中，SpanPaw 会重新打开并核对文件。符合条件的文档可以复用解析结果。31 轮重复访问相同输入的中位数如下，**不含首次解析**。
-
-| 再次请求 | 毫秒 |
-| --- | ---: |
-| 在 5 种文件中找 `web` | 1.05 |
-| 取 Excel 的最后一行 | 0.40 |
-| 取 PDF 第 90 页 | 0.37 |
-| 查 Word 中的 11 个匹配段 | 0.35 |
-
-内存最多缓存 8 项，合计最多 4 MiB 源字节和估算 8 MiB 解析结果。只有源字节完全一致才复用。退出即清空。敏感任务可在启动 MCP 前设置 `SPANPAW_NO_CACHE=1` 关闭解析缓存。
-
-日志和表格的定位索引独立于文档缓存。索引只保存位置。文件至少 1 MiB 时可用，最多保留 8 份索引，坐标合计最多 256 KiB，退出服务即清空。首次搜索仍需扫描。单次 CLI 调用、标准流、游标续读，以及指定 `--max-scan-bytes` 的读取都不使用这个索引。
-
 </details>
 
+### 哪些任务值得多用一个工具？
+
+`rg` 很适合找出哪一行出现了错误。难点在下一步。你希望 Agent 保存**刚才核对过的那条原文**，或者只改**刚才看见的那个单元格**，还要能向你说明依据。
+
+| 你要交付什么 | 常用工具这一步拿到什么 | SpanPaw 还能交付什么 |
+| --- | --- | --- |
+| 跨行 CSV 里的完整错误 | `rg failed` 找到 55 字节的一行 | 原始 **380 字节**，另附任务名、错误码和位置 |
+| 保留写法的 JSON 节点 | `json.dumps` 紧凑输出等价的 36 字节 | 原件中的 **39 字节**，连三个空格也保留 |
+| 昨天审核过的记录 | 旧位置和长度仍吻合，内容却换了 | 带源版本拒绝错拷，按请求号重新定位 |
+| ZIP 里的 Excel 改一格 | Python 可组合 `zipfile` 和 `openpyxl` 读取、改表、重新打包 | 一次预览给出新旧值、公式重算提示和提交凭据 |
+
+这些任务都可以写脚本完成。SpanPaw 把**位置、版本、范围和执行结果**放进同一份回复，CLI 和 MCP 用同一套规则。上面的差别可以用随包数据复验。
+
+### 这个仓库也用 SpanPaw 维护
+
+整理这两份 README 时，我们用 `search` 找出过期的用量说明，用 `edit --dry-run` 审核修改范围，再按 `--if-plan` 写入。最后用 `diff` 逐字节检查落盘内容和审阅稿。下面两条只读命令就能在开发版仓库里复查出处。
+
+```powershell
+.\spanpaw.exe search README.md README.en.md `
+  --contains 'Requests!C22' --first --locations --compact
+.\spanpaw.exe read examples/agent-interface-v0.8.0-dev.1.json `
+  --path /costs/agent/tokens --compact
+```
+
+第一条返回两个文件中最先出现该单元格的位置和各自的版本。第二条从测量报告里只取一个数，当前的 `help --agent` 是 404 token。
+
+## 还能处理哪些文件？
+
+文件、目录和标准流共用一套 CLI。文本可按行或字节定位，表格按记录和字段，Office 和 PDF 按文档位置。图片可看尺寸和缩略图。任意二进制都能按字节读、对比和复制。
+
 <details>
-<summary><strong>逐项查看 jq、rg、DuckDB、Python、cmp 和 fc 的参数、内存和耗时</strong></summary>
-
-## 📊 用同一份文件，交付同一个答案
-
-**每格按「SpanPaw / 对照工具」排列。** 两边都要交出任务要求的结果。每次命令结束后，脚本独立核验选中的字段、排名、片段或每一个变动字节。导出 CSV 还要逐字节比对保存的文件。
-
-| 任务 | 对照工具 | 参数 token | 输出 token | 峰值 MiB | 毫秒 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 小配置取功能列表 | `jq` | 21 / 15 | 50 / 4 | 8.21 / 6.14 | 13.90 / 10.51 |
-| 10 万项 JSON，查第 732 项 | `jq` | 28 / 25 | 57 / 9 | 10.89 / 61.66 | 23.88 / 132.47 |
-| 10 万项 JSON，查第 732 项 | Python | 28 / 83 | 57 / 10 | 10.89 / 42.59 | 23.88 / 96.97 |
-| 10 万项 JSON，查末项 | `jq` | 29 / 26 | 57 / 8 | 10.89 / 61.65 | 47.09 / 201.62 |
-| 10 万项 JSON，查末项 | Python | 29 / 84 | 57 / 9 | 10.89 / 42.60 | 47.09 / 107.03 |
-| 10 万条 CSV 含跨行字段，查末条 | DuckDB | 26 / 51 | 58 / 14 | 8.32 / 44.93 | 24.82 / 95.05 |
-| 12,000 条请求，5xx 前两名 | `jq` | 38 / 66 | 76 / 20 | 8.34 / 6.17 | 30.58 / 56.08 |
-| 长行中的片段和行号 | `rg -no` | 22 / 21 | 82 / 15 | 8.25 / 6.78 | 13.63 / 21.83 |
-| 连续改动 250 字节 | `cmp -l` | 15 / 12 | 562 / 1,889 | 8.14 / 9.36 | 13.02 / 86.76 |
-| 连续改动 250 字节 | `fc /b` | 15 / 12 | 562 / 2,514 | 8.14 / 4.36 | 13.02 / 10.71 |
-| 分散改动 250 字节 | `cmp -l` | 18 / 12 | 1,262 / 1,925 | 8.15 / 9.36 | 9.16 / 48.95 |
-| 分散改动 250 字节 | `fc /b` | 18 / 12 | 1,262 / 2,566 | 8.15 / 4.36 | 9.16 / 6.77 |
-| 保存 11 行原文并报两个字段 | Python | 30 / 157 | 112 / 13 | 8.36 / 11.88 | 16.00 / 48.63 |
-
-**看一个需要写文件的例子。** 保存 `jobs.csv` 中唯一失败的整条记录，同时报告任务名和错误码。SpanPaw 的参数与输出合计 **142** 个 token，内联 Python 脚本是 **170** 个。两边各启动一次，保存的 380 字节完全一致。Python 只打印两个字段，SpanPaw 还报告匹配数、来源版本和提交状态。若已有能复用的脚本，就不必每次传入这 157 个参数 token。
-
-**复测条件。** Windows x64，SpanPaw 0.7.1、jq 1.8.1、ripgrep 15.2.0、Python 3.12.14、DuckDB CLI 2.0.1、Git for Windows 附带的 GNU cmp 3.12 和系统 `fc.exe`。每条命令预热一次，再随机交错跑 31 轮。上表列出中位数。耗时从新进程启动算到收完输出，内存为该进程的峰值工作集。计时不含造数据、验答案和分词。文件缓存已预热，常驻服务、复杂 SQL 和冷启动磁盘读取需要另测。
-
-- 参数用去除本机路径的紧凑 JSON 数组计数。输出按完整 stdout 计数，含换行。两者均用 tiktoken 0.14.0 的 `o200k_base`，不含提示词、平台封装、模型调用和网络开销。
-- JSON 是 100,000 项的数组。CSV 中有 1,000 个字段含引号内换行。排名用 `jq reduce inputs` 流式计数，日志用 `rg -no` 只取相同片段和行号。
-- 两份二进制文件各 65,700 字节。连续组修改 `[65400,65650)`，分散组从偏移 131 开始，每隔 262 字节修改一处。分散组用 `diff --packed --compact`。验证程序逐一核对 250 个偏移和两侧的原始值。
-
-[输入摘要、完整命令参数、每轮数据和 P95](examples/cli-tasks-v0.7.1.json) · [生成器和结果校验](tools/compare_tasks.py)
-
-</details>
-
-## 可以处理哪些文件？
+<summary><strong>逐项查看格式、选择器和限制</strong></summary>
 
 | 文件 | 可以直接做什么 | 需要注意 |
 | --- | --- | --- |
@@ -755,7 +421,100 @@ CLI 和 `pdftotext` 每次启动新进程。MCP 含本地通信和 JSON 解析�
 
 `read --full` 用于原始文件，二进制用 Base64。要读完整正文，省略页码或段落范围，按 `next` 续读到 `done`。PDF 页的 `no_text:true` 代表没提取到文字，搜不到时先看 `pages_without_text`。Word 返回 `math_omissions` 时，请按提示的段号核对原公式。
 
-## 读完文件，还是只取答案？
+MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF、Office 文件、图片、JSON 文档和归档输入各上限 32 MiB。Office 单个 XML 部件 32 MiB，XLSX/PPTX 请求累计 XML 64 MiB。ZIP 最多 32,768 项，展开的单个成员限 32 MiB。单行、记录、页、段落或单元格最多 8 MiB。读取超长原文可用 `read --full`。
+
+</details>
+
+### 能改什么，改完怎么核对？
+
+| 文件 | 可以做什么 | 需要复查 |
+| --- | --- | --- |
+| 文本、配置、二进制 | 按行插入、按原文替换、按字节改多处 | YAML、TOML 按文本处理。修改后用对应解析器检查语法 |
+| JSON、JSONL、CSV、TSV | 按路径改值，按条件改某条记录的字段 | 先核对命中数。编号有前导零时写成字符串 |
+| Word、PPT、PDF | 新建、追加，或按段落、幻灯片、页码替换文字 | 复查版式。PDF 只改能映射的文字层，扫描图上的字无法直接改 |
+| Excel | 新建表、追加行，按单元格或矩形写入 | 受保护区域和公式格会被拒绝。修改数据后按提示重算 |
+| 静态图片 | 裁剪、旋转、缩放、覆盖矩形、另存格式 | 核对方向和尺寸。重新编码会移除元数据 |
+| ZIP、gzip | 指定一个 ZIP 成员，或直接修改 gzip 里的内容 | 只处理一层归档。用同一选择器回读副本 |
+
+**不知道编辑参数怎么填？** 先让 SpanPaw 根据文件生成预览模板。
+
+```powershell
+.\spanpaw.exe inspect examples/incident.zip --member reports/traffic.xlsx --edit-hints
+```
+
+`edit_hint.preview` 已带成员名、当前版本和 `dry_run=true`。其中的 `A1` 和 `<text>` 是占位符。先读目标，再填真实位置和值。另存用 `--output`，原地修改前可用 `--backup` 留下原件。
+
+<details>
+<summary><strong>换成 Word、PPT、PDF、CSV、图片或 gzip，怎么改？</strong></summary>
+
+以下示例使用 `$sp = '.\spanpaw.exe'`。即使预览也要先确认有权查看原值。
+
+| 目标 | 先试一次 |
+| --- | --- |
+| Word 表格里的服务名 | `& $sp edit examples/incident.docx --paragraphs 14 --old web --new frontend --dry-run` |
+| PPT 第 2 页中的表格 | `& $sp edit examples/incident.pptx --slides 2 --old web --new frontend --dry-run` |
+| PDF 第 1 页的真实文字层 | `& $sp edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --dry-run` |
+| 只改 gzip 日志里第 20 号请求 | `& $sp edit examples/traffic.jsonl.gz --where 'request === 20' --path /http/status --json 200 --dry-run` |
+| 新建并保留 Excel 里的前导零 | `` & $sp write tasks.xlsx --sheet Tasks --text "ID`tStatus`n001`tDone" --dry-run `` |
+| 不知道该用哪个参数 | `& $sp inspect examples/incident.docx --edit-hints` 给出一份带当前版本的 `io_edit` 预览模板 |
+
+静态图片也可以按像素裁剪、旋转、缩放和填色。例如把下面的参数交给 `io_edit`，即可预览一份最长边 480 像素的 WebP 副本。需要先授权 `out` 目录并启用 `--allow-edit`。
+
+```json
+{"resource":"examples/brand/spanpaw-cover.png","json":"{\"max_edge\":480}","output":"out/preview.webp","dry_run":true}
+```
+
+**复验**　运行 `python -B tools/check_document_edits.py $sp`。本机六个示例的预览回执为 **337–491 字节**，默认不带原文片段。三份 Office 样例中，76 个无需改动的内部部件逐字节相同。加 `--independent` 后，还会检查其他程序能否打开结果，比较未选中 PDF 页的渲染像素。
+
+**边界**　按提取位置编辑可识别的内容。PDF 无法改扫描图上的字，替换后要复核排版。Excel 公式由表格软件重算。图片重新编码会移除原有元数据。保留原件、备份和未使用的字符串可能留下旧内容，请勿把这些操作当成安全脱敏。
+
+把 `build-cli` 这项任务的状态改成 `reviewed`，原始报告留作证据。智能体只需给出行条件、列名和新值，无需把整张表发给模型。
+
+```powershell
+$sp = '.\spanpaw.exe'
+$change = @('edit', 'examples/jobs.csv', '--where', 'job = build-cli',
+            '--field', 'status', '--text', 'reviewed', '--output', 'reviewed.csv')
+$preview = & $sp @change --dry-run --show-changes | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$preview.plan) { throw 'Preview failed' }
+$preview.changes
+```
+
+| 命中 | 原文件字节位置 | 改动 | 预览时写入 |
+| --- | --- | --- | --- |
+| 第 2 条数据的 `status` | `[56, 62)` | `failed` → `reviewed` | **0 字节** |
+
+核对后执行下一行，生成 464 字节的 `reviewed.csv`。源文件仍为 462 字节。同名副本已存在、命中数不等于 1、源文件或预期结果与预览不符时，命令会停止。
+
+```powershell
+& $sp @change --if-plan $preview.plan
+```
+
+| 任务 | 给智能体的选择 |
+| --- | --- |
+| 只改 JSON 中一个嵌套值 | `edit examples/settings.json --path /paths/reports~1daily --text archived --dry-run` 保留其他数字的写法、缩进与空格 |
+| 在指定行前后插入 | `--lines 3 --insert before --text TODO` 插到第 3 行之前，也可用 `after`。不需要重发该行内容 |
+| 同时改几处文本 | `--edits` 中的行号和匹配都基于原文。范围相交时整组停止 |
+| 追加或整份换掉 | `write --mode append` 或 `replace`。原地修改要带预览的 `--if-plan` 或已核对的 `--if-version`，可另存 `--backup` |
+| 限制客户端权限 | MCP 默认只读。`--write-root out` 只许新建，另加 `--allow-edit` 才能修改该目录下的原件 |
+
+**改错后能恢复吗？** 实测用旧版本重试会得到 `VERSION_CONFLICT`。用回执中的两个版本号恢复备份后，文件与最初的原件逐字节相同。模型无需接收整份文件。本地提交仍需暂存完整结果，预留相应磁盘空间。[预览、提交和恢复步骤](docs/guide.zh-CN.md#guarded-edits)
+
+</details>
+
+### 只要结论，让本地先算
+
+哪两个服务的 5xx 错误最多？一次完成筛选、分组和排名。
+
+```powershell
+.\spanpaw.exe query examples/traffic.jsonl `
+  --pointers --where '/http/status >= 500' `
+  --count-by service --limit 2 `
+  --compact
+```
+
+随包的小样例有 24 条请求，错误共 6 次。`api` 3 次，`worker` 2 次，另外 1 次归入 `other`。限制展示两组仍会统计所有匹配。[9 轮记录](examples/workflow-v0.7.1.json)
+
+### 要读完整份文件，先选对内容
 
 | 我需要 | 建议用法 | 如何检查 |
 | --- | --- | --- |
@@ -764,18 +523,21 @@ CLI 和 `pdftotext` 每次启动新进程。MCP 含本地通信和 JSON 解析�
 | 保存同样的文件给下游 | `write 新文件 --from 原文件` | 核对 `committed` 和 `bytes_written`。对话只收到回执。 |
 | 回答一个具体问题 | `search --locations`、`query --select` 或 `--count-by` | 先看 `state`，计数核对 `exact`。第一条命中不能证明唯一。 |
 
-**小预算有代价。** 1,286 字节的 `traffic.jsonl` 默认一页读完，完整 CLI 输出 436 个 token。每次限 400 个后分成两页，共用 505 个。每翻一页都会重复版本、偏移和游标等信息。只要少数字段时先筛选，明确有单次上限时再加 `--max-tokens`。[全文记录](examples/full-read-v0.7.1.json) · [400 token 复测](examples/bounded-400-v0.7.1.json)
+按 `next` 续读时，每次只对相同版本、相同选区传入 `--cursor`。完整读取二进制文件时逐页解码 `data_b64`。一条记录也能分片，按 `fragment.offset` 拼接。
+
+**整份读完也有实测。** 在这次开发版的独立 Git 副本里，我们用 CLI 和 MCP 完整读取了 **357 个文件**，逐页核对了 515 对回复，内容都与源字节相符。仅封面图就有 1,987,922 字节，按默认 32 KiB 回复上限读了 82 页。在已构建的源码仓库运行 `python -B tools/check_full_read.py .\target\release\spanpaw.exe --tracked` 即可复验。数量随检出内容变化，分享报告前请检查文件名和摘要。
 
 <details>
 <summary><strong>用 512 字节的小页还原一份文件，并逐字节比对</strong></summary>
 
-下面用 Python 3 在仓库或 Windows 便携包根目录运行，示例应打印 1286。正常读取不需要把每页限制到 512 字节。二进制分页需逐页解码，文本分页则按顺序拼接 text。
+下面的 Python 3 示例在可信的便携包根目录或使用 Cargo 默认路径完成 release 构建的仓库根目录运行，示例应打印 1286。正常读取不需要把每页限制到 512 字节。二进制分页需逐页解码，文本分页则按顺序拼接 text。
 
 ```python
 import base64, json, os, subprocess
 from pathlib import Path
 
-exe = "./spanpaw.exe" if os.name == "nt" else "./target/release/spanpaw"
+folder = Path("target/release") if Path("Cargo.toml").is_file() else Path(".")
+exe = (folder / ("spanpaw.exe" if os.name == "nt" else "spanpaw")).resolve(strict=True)
 source = Path("examples/traffic.jsonl")
 args = [exe, "read", str(source), "--full", "--as", "binary",
         "--compact", "--max-bytes", "512"]
@@ -797,114 +559,8 @@ print(len(data))
 
 </details>
 
-### 日志里哪个服务的 5xx 最多？
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/traffic.mobile.zh-CN.svg">
-  <img src="docs/assets/traffic.zh-CN.svg" width="100%" alt="12,000 条合成请求中有 3,000 条 5xx。api 有 1,500 条，worker 有 1,000 条，其余共 500 条。九次输出的中位数为 75 个 token。">
-</picture>
-</p>
-
-下方命令可直接跑在随包的 **24 条小样本**上。`api` 命中 3 次，`worker` 命中 2 次，`other=1`。`--limit 2` 只限制显示的组数，全部 6 次错误都计入总数。
-
-```powershell
-.\spanpaw.exe query examples/traffic.jsonl `
-  --pointers --where '/http/status >= 500' `
-  --count-by service --limit 2 `
-  --compact
-```
-
-把同一分布放大到 12,000 条请求，原文是 **191,000 个 token**。本地分组后，SpanPaw 只返回 **75 个**，含统计范围和文件版本。会写 `jq reduce` 时，返回同一排名只需 **20 个**。[九轮实测](examples/workflow-v0.7.1.json)与下面的 31 轮独立对照用不同文件，版本标识会让计数略有波动。
-
-### 哪些任务真正省 token？
-
-| 要交付的结果 | SpanPaw 输出 | 对照工具输出 |
-| --- | ---: | --- |
-| 配置中启用的功能 | 50 | `jq` **4** |
-| 12,000 条请求中 5xx 最多的两项服务 | 76 | `jq reduce` **20** |
-| 200,059 字节长行中的行号和命中前后各 16 个字符 | 82 | `rg -no` **15** |
-| 连续改动的 250 个字节及两侧的值 | **562** | `cmp -l` 1,889 · `fc /b` 2,514 |
-| 每隔 262 字节改一处，共 250 处，保留两侧的值 | **1,262** | `cmp -l` 1,925 · `fc /b` 2,566 |
-
-**只取单值或短片段，`jq` 和 `rg` 更短。** 需要下一步定位、查完剩余部分或保存原文时，SpanPaw 提供版本、位置和状态。`diff --packed --compact` 把分散改动的位置和两侧字节分开编码，本例输出比 `cmp -l` 少约 34%。两边都可以还原每一个变化。
-
-<sub>同机每条 CLI 随机交错跑 31 轮，取完整标准输出的 token 中位数，含末尾换行，使用 o200k_base。每次独立核对答案。下方还有参数、内存和时间的对照。[完整记录](examples/cli-tasks-v0.7.1.json)</sub>
-
 <details>
-<summary><strong>按条件翻页、保存书签、在一条记录中间断开后续读</strong></summary>
-
-## 📸 摄影展还有哪些事没做？
-
-> 清单里只看没做完的事。先给我两条，等我说「继续」再往下翻。
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/gallery.mobile.zh-CN.svg">
-  <img src="docs/assets/gallery.zh-CN.svg" width="100%" alt="摄影展有五项任务。筛选后，第一页是冲印照片和写展签，第二页是发邀请函。数字对应清单中的原始位置。">
-</picture>
-</p>
-
-`gallery.jsonl` 里有五项任务。第一页返回第 2、4 项和 `state=more`。把 `next` 的值作为 `--cursor` 传回，第二页就从上次停下的地方继续，返回第 5 项和 `state=done`。下面的脚本连续演示这两次读取。若旧版 PowerShell 显示中文乱码，先运行 `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`。
-
-```powershell
-$file = 'examples/gallery.jsonl'
-$pick = @(
-  'query', $file, '--limit', '2'
-  '--where', 'done = false'
-  '--select', 'zh'
-  '--max-bytes', '512'
-  '--max-tokens', '160'
-)
-$p = .\spanpaw.exe @pick |
-  ConvertFrom-Json
-$p.items.value.zh
-
-if ($p.state -eq 'more') {
-  $p = .\spanpaw.exe @pick `
-    --cursor $p.next |
-    ConvertFrom-Json
-  $p.items.value.zh
-}
-```
-
-按条目读取时，默认每页最多 50 项、8,192 字节。这里把条数调到 2，整条 JSON 响应连同末尾换行最多 **512 字节**，同时不超过 **160 个 token**。计数采用 `o200k_base`，其他分词器的结果可能不同。MCP 消息外层会另占上下文。
-
-**隔一会儿再看也行。** `--save-next` 只在还有下一页时创建本地书签。书签会保存资源路径、筛选条件、预算和游标。请保管好可能含敏感信息的筛选条件，只打开受信任的书签，并使用原来的读取根目录。
-
-```powershell
-.\spanpaw.exe query examples/gallery.jsonl `
-  --where 'done === false' --select zh `
-  --limit 2 --compact --save-next gallery.spanpaw
-.\spanpaw.exe next gallery.spanpaw
-```
-
-### 怎样给一次回复设上限？
-
-批量 `inspect`、`read` 或 `search` 允许 1–64 个路径，默认合用 32 KiB。普通列表每页默认 8 KiB，另有条数限制。`--full` 默认 32 KiB，`--view image` 默认 4 MiB。每次续读都要再传游标和状态，分页过细可能增加总 token。只要两个字段时用 `--select`，需要模型读完原文时用 `read --full`，留本地副本用 `write --from`。调用方明确限制单次回复时，再按限制设置 `--max-tokens`。
-
-### 一条记录就超过一页呢？
-
-再读一次随包 jobs.csv 里的失败记录，这次要完整日志。原始 CSV 记录占 380 字节。加上字段名、转义符和位置，序列化成一项 JSON 后占 471 字节。整份响应还需要给版本、状态等信息留空间。
-
-```powershell
-.\spanpaw.exe read examples/jobs.csv `
-  --rows 2 --offsets `
-  --max-bytes 512
-```
-
-跟上面一样用 `next` 续读。每页将 `fragment.data_b64` 解码，按 `fragment.offset` 拼接字节。等到 `last` 为真，再统一按 UTF-8 解码并解析 JSON。实测拼回的内容与一次读完完全一致。
-
-`--compact` 可以省略操作名、路径和视图等重复字段。文本分片改用 `fragment.text`，按顺序拼好后再解析一次 JSON。`fragment.offset` 按 UTF-8 字节计数。需要存原文时，`fragment.at` 仍然指向 CSV 的 `[46, 426)`，也可以直接按记录号复制。
-
-```powershell
-.\spanpaw.exe write job.csv --from examples/jobs.csv `
-  --rows 2 --include-header
-```
-
-</details>
-
-## 查完了吗？结果还能用吗？
+<summary><strong>怎样判断查完了？状态、退出码和可恢复错误</strong></summary>
 
 空数组有两种含义。检查了整个范围，或只检查了其中一段。下例的日志共 6 行，错误出现在第 4 行。
 
@@ -946,50 +602,43 @@ MCP 会为后三种状态设置 `isError`。遇到 `BUDGET_TOO_SMALL`，在允�
 
 CLI 默认以当前目录为根，可用 `--root` 缩小范围。请选用受信任的本地目录。路径检查会拒绝越界和链接，不能代替操作系统隔离。文件版本依赖文件身份、大小和修改时间，部分改动可能无法检测。
 
-v0.7.1 支持有条件的追加、替换和局部编辑，可按位置修改 Office 文档和 PDF 文字、变换静态图片，以及编辑单个 ZIP 成员或 gzip 内容。MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF、Office 文件、图片、JSON 文档和归档输入各上限 32 MiB。Office 单个 XML 部件 32 MiB，XLSX/PPTX 请求累计 XML 64 MiB。ZIP 最多 32,768 项，展开的单个成员限 32 MiB。单行、记录、页、段落或单元格最多 8 MiB。读取超长原文可用 `read --full`。
+</details>
 
 <details>
-<summary><strong>倒序找最新错误，返回前后各一行</strong></summary>
+<summary><strong>从目录到 JSON Pointer，按位置取值。用标准流返回第一条错误</strong></summary>
 
-先找最新一次报错。`--reverse` 从文件尾开始，`--first` 只选最新一条命中。`--snippet 20` 只保留第一个命中词及左右各最多 20 个 Unicode 字符。
+“只告诉我第 4 行哪里报错，别贴整份日志。” 同一个 `read` 可以读目录、字节、物理行、逻辑记录和嵌套值。下表每行直接接在 `.\spanpaw.exe` 后面。
+
+| 命令 | 返回的内容 |
+| --- | --- |
+| `read examples/brand --limit 2` | 第一项是封面 `spanpaw-cover.png`。 |
+| `read examples/diagnostic.bin --bytes 0:8` | 解码后为 `00 FF 01 80 41 41 42 43`。 |
+| `read examples/build.log --lines 4-4` | 错误码 `E0308`，源位置 `src/report.rs:27`。 |
+| `read examples/traffic.jsonl --rows 21` | 请求 20，HTTP 503。 |
+| `read examples/settings.json --path /paths/reports~1daily` | 键名包含斜杠，取到的值是 `artifacts`。 |
+
+### 上游还没关闭，先返回第一条失败
 
 ```powershell
-.\spanpaw.exe search examples/build.log `
-  --contains ERROR --reverse --first `
-  --context 1 --snippet 20 `
-  --compact
+'{"id":"001","ok":true}', '{"id":"002","ok":false}' |
+  .\spanpaw.exe query - --as jsonl --where 'ok = false' --select id --first
 ```
 
-结果里的 `from_end=3` 表示倒数第三行。`hit` 指向 `ERROR` 的 `[74, 79)`，`at` 指向整行的 `[74, 140)`。`truncated=true` 表示只展示了片段，`first=true` 表示只找一条。另加 `--context 1` 后，回复还包括报错前的告警和后一行的诊断文件名。`context.start:end` 指向三行原文 `[44, 168)`，按时间正序排列。
+<p align="center">
+<picture>
+  <source media="(max-width: 620px)" srcset="docs/assets/streams.mobile.zh-CN.svg">
+  <img src="docs/assets/streams.zh-CN.svg" width="100%" alt="query - 在输入端未关闭时即可返回 002。另一次原文传输中，标准输出收到 66 字节数据，标准错误收到 JSON 回执。">
+</picture>
+</p>
+
+复测脚本只送入这两行并保持写入端打开，读端已经返回 **`002`** 并退出。适合实时告警。`first=true` 只确认首个命中，不能说明后面没有别的故障。
+
+如果要把原文交给另一个程序，运行 `.\spanpaw.exe write - --from examples/build.log --lines 4-4 --receipt`。标准输出只有 **66 字节原文**，JSON 回执走标准错误。接收方应分开读取这两个流。
 
 </details>
 
 <details>
-<summary><strong>源文件变化、版本冲突和旧游标</strong></summary>
-
-## 🧾 查完以后，文件被改了怎么办？
-
-在自带的报告里，`rg_last_buffered` 是第 6 条，占 `[3394, 4083)`。直接按名称保存，九次实测的回执为 **138–144 个 token**。原文包含所有 60 个测量值，文件逐字节一致。
-
-```powershell
-.\spanpaw.exe write case.jsonl `
-  --from examples/tool-comparison-v0.1.3.jsonl `
-  --where 'case = rg_last_buffered' `
-  --report-fields case,tool_median_ms,tool_p95_ms
-```
-
-如果已经审核过某一版，保存时加上 `--if-source-version`。我们在临时副本开头插入一条新记录。旧游标得到 `STALE_CURSOR`，按旧版本复制得到 `VERSION_CONFLICT`，没有生成错误副本。重新按名称查找，`jq` 和 SpanPaw 都找到了**第 7 条**。
-
-**什么时候直接用现有工具？** 取一个已知 JSON 字段可以用 `jq`，递归搜代码用 `rg`，多表关联用 DuckDB。需要控制回复大小、核对扫描范围或将完整原文交给本地程序时，优先试试 SpanPaw。
-
-</details>
-
-## 还有哪些任务可以直接做？
-
-下面每个例子都可以在本页展开。示例使用随包文件，写入命令会新建本地文件。
-
-<details>
-<summary><strong>表格与 Notebook · 识别字段、无表头读取、跳过输出、组合筛选</strong></summary>
+<summary><strong>无表头的表格、Jupyter、配置文件和差异</strong></summary>
 
 ### 没有表头，第一条就是错误，能找全吗？
 
@@ -1011,77 +660,7 @@ CSV 和 TSV 默认把第一条记录当作列名。**表头未知且内容敏感
 
 返回第 2 个单元的两行源码，跳过说明文字和运行输出。SpanPaw 不执行单元。选取字段只影响查询回复，按记录导出会保留完整对象。
 
-### 先看字段和类型
-
-`inspect --fields` 会列出名称和类型。JSONL 默认查看前 32 条，`--sample-rows` 可改为 1 到 1,000。`coverage=sample` 表示只看了部分记录。键名本身也可能含敏感信息。`truncated=true` 时检查 `truncation_reasons`，`budget` 表示回复空间有限，`array_limit` 表示每个数组只查看前三项。已知路径时仍可直接查询。
-
-```powershell
-.\spanpaw.exe inspect examples/traffic.jsonl --fields
-.\spanpaw.exe query examples/traffic.jsonl `
-  --pointers --where '/http/status >= 500' --count
-```
-
-`--count` 只返回匹配总数和状态，`--locations` 只返回位置。`--count-by` 按标量值计数，同频时先出现的排在前面。`missing` 对应缺少该字段的记录，`other` 对应有值但未展示的记录。最多 4,096 种值，每个值编码成 JSON 后最多 1,024 字节。`exact=false` 时，计数是下界，排名仍可能变化。
-
-先用 `inspect` 看类型、大小、编码和可用的读取方式，再用 `sample` 从开头取两条。`traces.jsonl` 是一个 153 字节的 UTF-8 文件，前两条任务编号是 `001` 和 `002`。
-
-```powershell
-.\spanpaw.exe inspect `
-  examples/traces.jsonl
-.\spanpaw.exe sample `
-  examples/traces.jsonl `
-  --limit 2
-```
-
-同一个 `read`，换个位置参数就能换一种读法。用 `--as` 可以手动指定格式。
-
-| 要找的内容 | 如何定位 |
-| --- | --- |
-| 目录里的文件 | `entries` 按名称排序，`--limit 3` 取前三个直接子项 |
-| 文件开头的 8 个字节 | `--bytes 0:8` 从 0 开始，不含终点 |
-| 错误前后各一行 | `--lines 3-5` 包含首尾，行号从 1 开始 |
-| 第 2 条完整数据 | `--rows 2` 默认跳过 CSV 或 TSV 表头，保留引号内的换行 |
-| JSON 里带斜杠的键 | `--path /paths/reports~1daily` 读取 `reports/daily` 的值 `artifacts` |
-
-### 两个条件同时满足的是哪一项？
-
-> 只看 `ap` 区域，把 P95 至少为 200 毫秒的服务名和耗时给我。
-
-<p align="center">
-<picture>
-  <source media="(max-width: 620px)" srcset="docs/assets/filters.mobile.svg">
-  <img src="docs/assets/filters.svg" width="100%" alt="四条记录里，ingest 达到 250 毫秒但属于 eu，preview 在 ap 但只有 92 毫秒。只有第 3 条 index, compact 同时满足两个条件，P95 为 380 毫秒。">
-</picture>
-</p>
-
-```powershell
-.\spanpaw.exe query `
-  examples/metrics.csv `
-  --where 'region = ap' `
-  --where 'p95_ms >= 200' `
-  --select name,p95_ms --offsets
-```
-
-`index, compact` 中的逗号属于名字。两个 `--where` 同时生效，`>=` 按十进制数值比较，`=` 按文本比较，所以编号 `001` 和 `1` 可以区分。筛选后用 `--select` 决定返回哪些字段。
-
-**字段里有点号怎么办？** 默认把 `http.status` 当作完整键名。使用 `--pointers` 后，`/http/status` 才指向嵌套字段。JSON 的 `===` 和 `!==` 按类型比较，`ok === false` 只匹配布尔值。完整扫描了非空范围仍找不到筛选字段时，返回 `FIELD_NOT_FOUND`。字段存在、只是没有值符合条件时，返回空结果。
-
-```powershell
-.\spanpaw.exe query examples/traces.jsonl `
-  --where 'ok === false' --select id,service
-.\spanpaw.exe write errors.jsonl `
-  --from examples/traffic.jsonl --pointers `
-  --where '/http/status >= 500' --expect-matches 6
-```
-
-第二条命令按源文件顺序保存 6 条原始记录，跳过中间的成功请求。如果只知道至少有一条，用 `--all-matches`。也可以用 `--contains` 按物理行摘录，或用 `--include-header` 把 CSV、TSV 的原始表头一并保存。
-
-</details>
-
-<details>
-<summary><strong>配置和差异 · 逐行比较、用 JSON Pointer 取值、保存原对象</strong></summary>
-
-## 🧩 这次部署改了什么？
+### 🧩 这次部署改了什么？
 
 <p align="center">
 <picture>
@@ -1224,214 +803,547 @@ $win = 'examples/' +
 
 文本视图支持 UTF-8 和带字节序标记的 UTF-16LE、UTF-16BE。没有标记时，可用 `--encoding utf-16le` 或 `--encoding utf-16be` 指定。按行复制时，写入回执会保留来源编码和行号。
 
+**开发版再试一步。** `spanpaw pipeline --file examples/verified-utf16.json` 选中第 11–13 条报告，原样新建 `bench-2g.jsonl`，共 862 字节。副本不带 BOM，下一步从写入版本继承 `utf-16le` 并按条件重新计数，最后回读原文核验。
+
 </details>
 
-<details>
-<summary><strong>标准流 · 输入未关闭时返回首个匹配，原文与回执分流</strong></summary>
+## 直接调用、批量还是流水线？
 
-## 🧵 上游还在跑，先拿到第一条失败记录
+| 你准备做什么 | 最短的做法 |
+| --- | --- |
+| 查一项、做一次统计或导出一份 | 直接用 `read`、`query` 或 `write --where`。导出多条需明确指定匹配数量或 `--all-matches` |
+| 同样的操作查一组文件 | `inspect`、`read`、`search` 一次给出 1–64 个路径。MCP 用 `resource` 数组。检查每项状态，单独续读未完成的文件 |
+| 导出后要核验，或同一选区要用两次 | 开发版 `pipeline` 或 `io_pipeline`。在进程内传递来源、版本和范围，按顺序执行 |
+| 中途需要人或模型判断 | 先返回证据或预览。批准后再发起下一次调用 |
 
-把 JSONL 传给 `query -`。使用 `--first` 时，只要收到一条带结束换行的完整匹配记录，就可以返回。实测只发送下例中的前两条，保持输入端打开，就收到了 `002`。
+**开发版 v0.8.0-dev.1**　一个调用完成筛选、导出和逐字节复查。先审阅[三步计划](examples/verified-export.json)，确认允许在当前目录新建 `failed.jsonl`。公开下载 v0.7.1 不含这个命令。
 
 ```powershell
-@'
-{"id":"001","ok":true}
-{"id":"002","ok":false}
-{"id":"003","ok":true}
-'@ | .\spanpaw.exe query - `
-  --as jsonl --select id `
-  --where 'ok = false' --first
+.\spanpaw.exe --version
+.\spanpaw.exe pipeline --file examples/verified-export.json
 ```
 
-第 2 条命中，编号 `002` 的前导零也保留下来。
+预期 **6 条、321 字节**，`committed=["export"]`，`results.verify.equal=true`。即使 `503` 变成了等长的 `502`，字节比较也能发现。最多 16 步，引用只在本次调用内有效。失败会停止后续步骤，已提交的文件保留。
+
+<details>
+<summary><strong>查看 3 个步骤如何复用同一个选区</strong></summary>
 
 ```json
 {
-  "at": {"row": 2},
-  "value": {"id": "002"}
+  "steps": [
+    {
+      "id": "errors", "op": "query", "resource": "examples/traffic.jsonl",
+      "pointers": true, "where": ["/http/status >= 500"],
+      "expect_count": 6, "return": "ref"
+    },
+    {
+      "id": "export", "op": "write", "resource": "failed.jsonl",
+      "from_ref": "errors"
+    },
+    {
+      "id": "verify", "op": "diff", "resource": "failed.jsonl",
+      "from_ref": "errors", "expect_equal": true
+    }
+  ],
+  "return": ["export", "verify"]
 }
 ```
 
-本次命中带有 `first: true` 和 `state=done`，后面仍可能有匹配项。想逐条翻阅文件，用 `--limit 1`。想确认只有一条，做完整查询并核对数量。标准输入不能回退，需要复查时先存成文件。
+MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下，可用 `mcp --root workspace --write-root out --tools query,diff,write,pipeline` 启动。把示例中的写入和验证路径都改成 `out/failed.jsonl`，源文件放在授权根内。一个计划只能使用已开放的操作。
 
-**没选中的字段也会检查吗？** 另一次测试中，我们在第 2 条未选中的字段里放了一个错误数组 `[1,]`。完整查询即使筛掉了这一条，也会报告第 2 条 `INVALID_DATA`。使用 `--first` 提前返回时，则可能读不到后面的错误。
-
-### 原文给下游，回执给调用方
-
-`write -` 把原始字节送到标准输出。追加 `--receipt` 可以把 JSON 回执单独送到标准错误。下面的命令让下游只收到第 4 行的 66 字节，包含原始换行。
-
-```powershell
-.\spanpaw.exe write - `
-  --from examples/build.log `
-  --lines 4-4
-```
+**哪些任务值得用流水线？** 一次导出用 `write --where ... --all-matches` 就够了。需要复用原文时，`return:"ref"` 保存来源、版本和字节区间，后续用 `from_ref`。例如[这份 CSV 计划](examples/verified-csv.json)只解析一次多行错误日志，同时交付一份有表头的报告和一份无表头的导入文件，再分别核验。两份应该相差 20 字节。
 
 </details>
 
-## 接入 MCP
+## 从 CLI、Skill 或 MCP 开始
 
-**先选一个允许读取的目录。** 桌面包默认只读。用命令行接入时，以下命令会检查路径并打印配置。只需将生成的 `spanpaw` 条目合并到对应的客户端配置里，保留已有服务。移动程序或目录后重新生成即可。
+**只用命令行**时，先看 `help --agent`，需要哪个命令再展开。CLI 也能直接用标准输入和输出。
+
+```powershell
+.\spanpaw.exe help --agent
+.\spanpaw.exe help read
+.\spanpaw.exe edit --help
+```
+
+**用 Codex** 时，便携包已有 `.agents/skills/query-local-files/`。也可把 [Skill](skills/query-local-files/SKILL.md) 所在的整个 `query-local-files` 目录复制到项目的 `.agents/skills/`，保留 `agents` 和 `references`，再提供可信的程序或 MCP 连接。Skill 本身不授予权限。
+
+### 接入 MCP
+
+**只想让 Agent 试读？** 在兼容的 Windows 客户端安装上方 MCPB，选择解压后的 `examples`。也可以在便携包根目录打印配置，把 `spanpaw` 条目合并到客户端已有配置中。
 
 ```powershell
 .\spanpaw.exe mcp --root examples --print-config --client codex
-.\spanpaw.exe mcp --root examples --print-config --client vscode
-.\spanpaw.exe mcp --root examples --print-config --client claude
 ```
 
-[Codex 的 TOML 配置](https://developers.openai.com/codex/config-reference)使用 `mcp_servers`，[VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) 使用 `servers`，[Claude](https://code.claude.com/docs/en/mcp) 使用 `mcpServers`。省略 `--client` 时输出 `mcpServers`。已在独立的 Codex 环境验证配置可加载，另外两种格式已校验生成的 JSON 结构。两个版本的 Python MCP 客户端分别验证了直接发现和初始化握手。
+这条命令只打印配置，内含本机路径，分享前请脱敏。`--client` 也支持 `vscode` 和 `claude`。默认公开 `io_inspect`、`io_read`、`io_search`、`io_query` 和 `io_diff`。**只读也能读取子目录，客户端可能把返回内容发给模型。**
 
-**只接入需要的工具。** 默认提供五个只读工具。给 `mcp` 加 `--tools inspect,query` 可以只开放字段发现与查询。公开版只开放 `query` 时，实测 `tools/list` 响应从 **2,453** 降至 **601** 个 token。未开放的工具也无法被调用。
-
-| CLI 命令与用途 | MCP 工具 |
-| --- | --- |
-| `inspect` 查看类型、大小和版本 | `io_inspect` |
-| `read` 读全文、文档、图片、目录或片段，`sample` 抽样 | `io_read` |
-| `search` 查找一段原文 | `io_search` |
-| `query` 筛选或统计 XLSX、CSV、TSV、JSONL、JSON 对象数组 | `io_query` |
-| `diff` 按行或字节比较 | `io_diff` |
-| `write` 新建文件或目录，复制原文 | `io_write`（需开启） |
-
-**先用只读样例。** 选择包含演示文件的目录后，试着把这句话交给智能体。
-
-> 只查 traffic.jsonl.gz，统计每个服务的 5xx 次数。告诉我总数和前两名，别贴日志。
-
-预期为 6 次，api 3 次，worker 2 次。其余 1 次计入 other。工具输出可能由客户端发送给模型。请按任务缩小授权目录，避免分享不需要的内容。
-
-**如何让 Agent 知道何时使用？** 随包的 [query-local-files 技能](skills/query-local-files/SKILL.md) 写明了触发场景、分页和失败处理。可以按 [Codex 项目技能说明](https://developers.openai.com/codex/skills) 将该技能目录放进目标项目的 `.agents/skills/`。便携包已附带项目内副本。在信任的解压目录中打开 Codex 后，技能可被发现，无需全局安装。请配置 MCP 或提供可信的 `spanpaw` 命令。用 `python -B tools/check_codex.py .` 可在临时项目中验证发现过程，需要 Python 3.11+ 和本机 Codex CLI。加上 `--exercise` 可在解压的便携包内调用全部五个只读工具，核对 Excel、PPT、ZIP、图片、五文件检索和字节差异。
-
-手动安装或升级时，请将 `skills/query-local-files/` **整个目录**复制到项目的 `.agents/skills/` 下，保留 `agents/` 和 `references/`。只更新程序不会更新已复制的技能。入口按需加载[读取与取证](skills/query-local-files/references/reading.md)和[修改与恢复](skills/query-local-files/references/writing.md)。技能本身不授予写权限。
-
-**v0.7.1 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。脚本也会在独立样例中核对 Word、Excel、PPT、PDF、静态图片和压缩内容。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
-
-只需检查与编辑时，给 `--write-root out --allow-edit` 加上 `--tools inspect,edit`。实测 MCP `tools/list` 整条回复从 4,080 降到 1,218 个 token。这里计算的是工具列表，使用 `o200k_base`、协议 `2026-07-28` 和请求 ID `1`，不包含文件内容。
-
-<details>
-<summary><strong>实际工具调用与 structuredContent 的开销</strong></summary>
-
-### 智能体实际发送了什么？
-
-找出耗时至少 200 毫秒的第一条记录。下面是 MCP 的 `tools/call` 参数，字段名、比较符和数值可以分别传入。
+同一个“查出 web 故障”任务，发给 MCP 的 `tools/call` 参数如下。此处已授权 `examples`，路径从 `traffic.xlsx` 开始。
 
 ```json
 {
   "name": "io_query",
   "arguments": {
-    "resource": "traces.jsonl",
-    "where": [{
-      "field": "ms",
-      "op": ">=",
-      "value": 200
-    }],
-    "select": ["id", "service"],
-    "first": true,
-    "offsets": true,
-    "max_bytes": 512
+    "resource": "traffic.xlsx",
+    "where": ["service = web", "status >= 500"],
+    "select": ["request", "status", "source_line"],
+    "compact": true
   }
 }
 ```
 
-返回的是第 2 条，服务名 `index`，编号 `002`，原文范围 `[51, 102)`。客户端可以直接读取 `structuredContent`。兼容文本块里也有相同的 JSON，计算上下文占用时要另算 MCP 外层消息和重复文本。
+查看 `structuredContent`，应该与 CLI 一样命中请求 20。客户端能直接消费这个字段时，服务端可加 `--structured-only`，省去重复的 JSON 文本。
 
-客户端只读 `structuredContent` 时可以显式启用 `--structured-only`。它省去兼容文本，原图仍在 `content` 的图像块中。默认配置保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。在 `jobs.csv` 的两字段查询里，[九次完整 MCP 响应](examples/workflow-v0.7.1.json)的中位数为 **195** 个 token，单独返回结构化结果时为 **106** 个。`--max-tokens` 约束内部 JSON，实际模型上下文还取决于客户端。
+<details>
+<summary><strong>限制目录、开放写入、预览后确认和出错恢复</strong></summary>
+
+以下命令假定 `workspace` 下已有 `out` 子目录。它们只打印配置。已有服务需要在客户端更新配置并重启。
+
+```powershell
+.\spanpaw.exe mcp --root workspace --tools read,search --print-config
+.\spanpaw.exe mcp --root workspace --write-root out --print-config
+.\spanpaw.exe mcp --root workspace --write-root out --allow-edit --print-config
+```
+
+1. 第一个配置只提供读取和搜索。第二个在默认五个只读工具上增加 `io_write`，只允许新建。第三个再开放 `io_edit` 和受保护的追加、替换。需要限制工具时，在 `--tools` 里列全所需操作。
+2. 预览传 `dry_run:true`。只有允许展示值时才加 `show_changes:true`。核对位置、数量和副本路径。如果只要求预览，到此停止。
+3. 获准提交后保持原参数，移除 `dry_run` 与 `show_changes`，把 `plan` 作为 `if_plan` 传回。检查 `committed`、目标版本和实际内容。遇到冲突或中断先复查文件。
+
+CLI 的 `--root` 限制路径范围。默认只读是 MCP 的授权方式。完整的 [39 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)和[修改恢复](skills/query-local-files/references/writing.md)。
+
+</details>
+
+## 实测对照
+
+### 给模型看多少，文件里留多少？
+
+换成一条跨 15,421 行、大小为 **1 MiB** 的合成记录，回执中位数是 **116 token**。这是 CLI 输出的长度，完整记录直接分词约 30.8 万 token。
+
+<details>
+<summary><strong>1 MiB 的合成记录如何测量？附 Python 对照</strong></summary>
+
+<p align="center">
+<picture>
+  <source media="(max-width: 620px)" srcset="docs/assets/delivery.mobile.zh-CN.svg">
+  <img src="docs/assets/delivery.zh-CN.svg" width="100%" alt="CLI 回执中位数 116 个 token，含 build-cli 和 E0308。failed.csv 完整保留 15,421 行、1 MiB 原始记录。">
+</picture>
+</p>
+
+`--report-fields` 控制回执里的业务字段。它还会返回来源范围、版本、字节数和写入状态。落盘的是整条原始 CSV 记录，保留引号、中文和换行。**回执精简，副本仍含全部字段。** 分享副本前请检查内容。
+
+图中的 `failed.csv` 来自一份更大的合成样例。单条记录共 **1 MiB，跨 15,421 行**。原记录直接分词为 308,400 个 token。我们用独立的 Python `csv` 脚本完成相同的筛选、唯一性检查、原样保存和双字段返回。两边保存的内容逐字节一致。
+
+| 新进程执行一次 | 参数 token | 输出 token | 合计 | 耗时中位数 |
+| --- | ---: | ---: | ---: | ---: |
+| SpanPaw CLI | 34 | 116 | **150** | **21.15 ms** |
+| 内联 Python | 172 | **13** | 185 | 40.27 ms |
+
+Python 只打印两个字段，可复用已有脚本时也省去传入脚本的开销。SpanPaw 的回执包含额外的校验信息。测试用的私有标记保留在文件中，没出现在 CLI 输出或 MCP 响应里。MCP 外层另计，这次完整响应为 280 个 token。
+
+<sub>Windows x64，预热文件缓存，随机交错 31 轮。参数按不含程序路径的紧凑 JSON 数组计，输出含末尾换行，分词器为 o200k_base。完整原文计数仅描述把原文送入上下文的成本。</sub> [每轮记录](examples/handoff-v0.7.1.json) · [生成与复测](tools/check_handoff.py)
+
+**如果选错了呢？** 默认只接受唯一命中。零条或多条会停止。目标重名、回执预算不足，或指定的来源版本已变化，也会拒绝写入。五种情况都用同一份合成数据验证过。
+
+</details>
+
+**只问排名，就在本地算。** 在 12,000 条请求的测试里，原文约 191,000 token。统计 5xx 最多的两个服务，SpanPaw 回了 75 token，包含统计范围和版本。只要排名时，`jq reduce` 用了 20 token。
+
+<details>
+<summary><strong>与 jq、rg、cmp 和 fc 比较，哪些回复确实更短？</strong></summary>
+
+这是 v0.7.1 另一组 31 轮独立对照。与上面的分组试验使用不同文件，版本标识会让 token 数略有变化。
+
+| 要交付的结果 | SpanPaw 输出 | 对照工具输出 |
+| --- | ---: | --- |
+| 配置中启用的功能 | 50 | `jq` **4** |
+| 12,000 条请求中 5xx 最多的两项服务 | 76 | `jq reduce` **20** |
+| 200,059 字节长行中的行号和命中前后各 16 个字符 | 82 | `rg -no` **15** |
+| 连续改动的 250 个字节及两侧的值 | **562** | `cmp -l` 1,889 · `fc /b` 2,514 |
+| 每隔 262 字节改一处，共 250 处，保留两侧的值 | **1,262** | `cmp -l` 1,925 · `fc /b` 2,566 |
+
+**只取单值或短片段，`jq` 和 `rg` 更短。** 需要下一步定位、查完剩余部分或保存原文时，SpanPaw 提供版本、位置和状态。`diff --packed --compact` 把分散改动的位置和两侧字节分开编码，本例输出比 `cmp -l` 少约 34%。两边都可以还原每一个变化。
+
+<sub>同机每条 CLI 随机交错跑 31 轮，取完整标准输出的 token 中位数，含末尾换行，使用 o200k_base。每次独立核对答案。下方还有参数、内存和时间的对照。[完整记录](examples/cli-tasks-v0.7.1.json)</sub>
+
+</details>
+
+**小预算有代价。** 1,286 字节的 `traffic.jsonl` 默认一页读完，完整 CLI 输出 436 个 token。每次限 400 个后分成两页，共用 505 个。每翻一页都会重复版本、偏移和游标等信息。只要少数字段时先筛选，明确有单次上限时再加 `--max-tokens`。[全文记录](examples/full-read-v0.7.1.json) · [400 token 复测](examples/bounded-400-v0.7.1.json)
+
+<details>
+<summary><strong>每页同时限制字节和 token，超长的单条记录如何接着读？</strong></summary>
+
+“客户端一页最多 512 字节，模型每次还能接收 130 个 token。能把六条记录读全吗？” 三次读取相同的六条记录，不指定每页条数。
+
+```powershell
+.\spanpaw.exe read examples/traffic.jsonl --rows 1-6
+.\spanpaw.exe read examples/traffic.jsonl --rows 1-6 --max-bytes 512
+.\spanpaw.exe read examples/traffic.jsonl --rows 1-6 --max-bytes 512 --max-tokens 130
+```
+
+| 每页限制 | 首次回复 | 每页记录数 | 读完共用 |
+| --- | --- | --- | ---: |
+| 默认 | 607 字节 · 185 token | 6 | 185 token |
+| 512 字节 | 438 字节 · 138 token | 3 + 3 | 254 token |
+| 512 字节和 130 token | 361 字节 · 115 token | 2 + 2 + 2 | 324 token |
+
+第二种结果能通过客户端，却超过模型的单次额度。第三种连读三页，**每页都满足两个限制，最终六条记录逐项一致**。遇到 `more`，保留原参数并加 `--cursor` 传回 `next`，直到 `done`。
+
+**小页控制单次开销，读完全文时可能更贵。** 每页都要携带状态、版本等信息。如果只要结论，优先筛选、选列或统计。上表按 `o200k_base` 计算完整 CLI 输出，含换行。版本和游标可能影响计数，客户端外层另计。
+
+### 一条记录超过一页，也能接着读
+
+一条失败记录跨了 11 行，原文 380 字节。带字段和位置的 JSON 项有 471 字节，再加外层信息就超过一页。
+
+```powershell
+.\spanpaw.exe read examples/jobs.csv --rows 2 --offsets --max-bytes 512
+```
+
+<p align="center">
+<picture>
+  <source media="(max-width: 620px)" srcset="docs/assets/fragments.mobile.zh-CN.svg">
+  <img src="docs/assets/fragments.zh-CN.svg" width="100%" alt="三次响应分别为 510、512、417 字节。解码后，按 0、165、330 的偏移拼接三个片段，恰好还原 471 字节的完整 JSON 项。">
+</picture>
+</p>
+
+实际三次输出分别为 **510、512、417 字节**。每次把 `next` 作为 `--cursor` 传回，逐页解码 `fragment.data_b64`。按 `fragment.offset` 的 0、165、330 拼接，得到与一次读完相同的 471 字节 JSON 项。`fragment.at` 的 `[46, 426)` 才是原 CSV 的字节范围。
 
 </details>
 
 <details>
-<summary><strong>只授权 out 目录新建，验证中断和重复写入</strong></summary>
+<summary><strong>CLI、Skill 和 MCP 各自的接入成本</strong></summary>
 
-### 只让智能体写进 `out`
+| v0.8.0-dev.1 入口 | 实测 | 什么时候需要 |
+| --- | ---: | --- |
+| `help --agent` | **404 token** | 16 条命令模板 |
+| `SKILL.md` | **543 token** | 选择工具、判断何时完成、预览和失败处理 |
+| `--tools read` | **649 token** | 只按位置读取 |
+| 默认 MCP | **2396 token** | 五个只读工具 |
+| 加 `--write-root out` | **3076 token** | 允许在指定目录新建 |
+| 再加 `--allow-edit` | **4020 token** | 允许在指定目录修改已有文件 |
 
-在包含 `examples` 的目录运行一次下面的命令。如果 `examples/out` 已经存在，可以跳过。
-
-```powershell
-.\spanpaw.exe write examples/out `
-  --kind directory
-```
-
-在同一目录重新生成配置，更新 `spanpaw` 条目后重启服务。所有工具路径都相对于 `examples`。只有 `out` 及其子目录允许新建文件或目录。
-
-```powershell
-.\spanpaw.exe mcp --root examples --write-root out --print-config
-```
-
-> 找出 `jobs.csv` 里唯一失败的任务。给我任务名和错误码，把整条原始记录保存到 `out/failed.txt`。如果命中数不对就停下。
-
-```json
-{
-  "name": "io_write",
-  "arguments": {
-    "resource": "out/failed.txt",
-    "from": "jobs.csv",
-    "where": ["status = failed"],
-    "report_fields": ["job", "code"]
-  }
-}
-```
-
-`report_fields` 只限制回执中的业务字段。文件会包含整条原始记录，请先确认目标位置适合接收所有字段。
-
-在空的 `out` 目录里，第一次保存成功。同名再写会得到 `EXISTS`。如果把目标改成根目录的 `blocked.txt`，则会得到 `ACCESS_DENIED`。
-
-### 传到一半中断，会留下半份文件吗？
-
-用 `--from` 复制来源，用 `--text` 新建短文本，或用 `--base64` 写入二进制内容。创建本地文件时，SpanPaw 在目标目录暂存数据，校验通过且目标名空闲后才生成最终文件。
-
-标准输入写文件默认最多接收 64 MiB。我们设置 **`--expect-bytes 16` 却只传入 3 字节**，得到 `INVALID_DATA`。再设置 **`--max-input-bytes 2` 并输入 6 字节**，得到 `INPUT_LIMIT`。两次回执都是 `committed: false`，目标目录里都没有留下文件。
+用 `o200k_base` 统计各自的文本。前两项按完整文件计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。实际客户端还可能加入协议、工具说明和调用结果。每行是独立选项，无需相加。公开 v0.7.1 的帮助有 15 条模板、359 token。[当前入口实测](examples/agent-interface-v0.8.0-dev.1.json) · [Agent 速查](llms.txt)
 
 </details>
 
 <details>
-<summary><strong>从源码复验功能测试、基准和 token 数据</strong></summary>
+<summary><strong>导出 128 MiB，再按原始选区逐字节比较</strong></summary>
 
-## 🛠️ 从源码验证
+**换成大文件，模型需要读多少？** 这组独立实测把回执上限设为 256 token。每轮导出后都从原件回读 8,192 段，核对每一个字节，再用独立的 SHA-256 校验整份输出。6 轮的 CLI 回执为 184–194 token，不含请求和工具定义。
 
-安装 Rust 工具链后，在仓库根目录运行以下命令。
+<p align="center">
+<picture>
+  <source media="(max-width: 620px)" srcset="docs/assets/pipeline.mobile.zh-CN.svg">
+  <img src="docs/assets/pipeline.zh-CN.svg" width="100%" alt="从 256 MiB JSONL 中选出 8,192 个区间，原样导出 128 MiB 并回读原文核验。CLI 回执中位数 189 个 token。">
+</picture>
+</p>
+
+</details>
+
+<details>
+<summary><strong>会更快吗？对照 Python、jq、rg，按任务算调用次数和耗时</strong></summary>
+
+以下为 v0.8.0-dev.1 开发版的固定基准快照。
+
+| 同一任务的 CLI 耗时中位数（毫秒） | SpanPaw | Python | jq 或 ripgrep |
+| --- | ---: | ---: | ---: |
+| 8 MiB JSONL，筛选 5xx，导出两份并逐字节互比 | 67.8 | 196.8 | — |
+| 8 MiB JSONL，筛选 `/http/status`，导出后重新计数 | 33.4 | 118.5 | jq 277.4 |
+| 8 MiB 日志，筛选 `ERROR` 并重新计数 | 21.7 | 55.1 | rg 17.6 |
+| 64 MiB 日志，导出两份 4 MiB 的命中行，逐字节互比 | 36.9 | 164.7 | rg + Python 57.3 |
+| 256 MiB JSONL，导出 128 MiB，回读原件逐字节核对 | 175.7 | 550.1（复用偏移） | — |
+
+Windows x64，每个命令启动新进程。前 4 项各 21 轮，最后一项 6 轮。每轮独立核验结果。**为什么能少读？** 64 MiB 日志只筛选一次，两份副本沿用同一份引用。常驻 MCP 的进程读取量约 **72.0 MiB**，包括回读两份副本的 8 MiB。独立核对原文时，程序会重新打开源文件。进程读取量包含缓存和管道流量。
+
+两份导出并比较的任务从 3 次工具调用减到 1 次，**少用 150 个 token**。只导出一次时，多写计划要多花 34 个 token。 [在开发版演示里调整次数和工具定义成本](showcase.html#cost-section) · [给 Agent 做三道实操题](docs/agent-trials.md)
+
+| 8 MiB 文件，分步调用 → 流水线 | MCP 调用 | 请求和回复合计 token | 工具耗时中位数（毫秒） |
+| --- | ---: | ---: | ---: |
+| 仅筛选并导出 | 1 → 1 | 123 → 157 | 5.5 → 6.1 |
+| 导出后重新计数 | 2 → 1 | 189 → 136 | 18.8 → 19.0 |
+| 导出两份并比较 | 3 → 1 | 325 → 175 | 32.0 → 20.7 |
+| 筛选日志再核对条数 | 2 → 1 | 186 → 136 | 7.4 → 7.9 |
+| 按嵌套字段筛选并重新计数 | 2 → 1 | 198 → 144 | 12.9 → 12.8 |
+
+常驻 MCP 每项 21 轮，不含模型推理。**减少往返不能保证缩短工具耗时。** 两份 JSONL 导出时，分步直接复制第一份结果，流水线复用原始选区。64 MiB 日志两份导出的中位数为 25.8 → 23.9 毫秒。
+
+在 `--write-root out --tools query,search,write,diff,pipeline --structured-only` 下，`io_pipeline` 的工具定义为 592 token。按两份导出每次少用 150 token 算，如果定义只加载一次，第 4 次同类任务能抵消这项成本。引用在调用结束时失效。**失败即停，已写入的文件保留**，重试前先看 `committed`。[方法及原始结果](docs/benchmarks.md#pipeline) · [权限和预算](docs/pipeline.zh-CN.md)
+
+</details>
+
+### 完成同一个任务要多久？
+
+**同一任务，和常用工具对照。** Windows x64，耗时为毫秒中位数。常驻 MCP 含本地通信和解析。下表标出测试版本，开发版计时来自记录在案的构建，当前帮助和 Skill 的成本单独测量。
+
+| 实际任务 | SpanPaw | 对照 | 测试版本 |
+| --- | ---: | ---: | --- |
+| 五种文件定位 13 处命中 | MCP **2.20** | 常驻 Python 10.04 | v0.7.1 |
+| 25,000 行 Excel 取最后一条 | CLI **30.78** | openpyxl 345.31 | v0.7.1 |
+| 160 页 PDF 取第 90 页 | CLI **13.38** | pdftotext 13.98 | v0.7.1 |
+| 一张 JPEG 查宽高 | MCP 0.55 | WIC **0.10** | v0.7.1 |
+| Excel 改一格，含查版本 | MCP **90.77** | openpyxl 403.40 | v0.8 开发版 |
+| 1 GiB 日志追加 100 字节，含查版本 | MCP 1037.13 | 原生追加并刷新 **3.47** | v0.8 开发版 |
+
+**什么时候换工具？** 查一个符号用 `rg`，只取一个 JSON 值用 `jq`，多表关联用 DuckDB。只查图片尺寸优先用原生接口。频繁追加大日志请用系统追加，SpanPaw 会暂存整个结果，换取提交前检查和完整替换。只有需要这些保证时才值得付出这笔开销。
+
+<details>
+<summary><strong>我们怎么用 SpanPaw 核对上面这张表？</strong></summary>
+
+在含开发版基准文件的项目根目录，直接在两份原始测量结果中取数。公开 v0.7.1 的下载包不包含这两份开发版数据。
 
 ```powershell
-cargo fmt --all -- --check
-cargo clippy --all-targets `
-  --locked -- -D warnings
-cargo test --release --locked
+$r = 'examples/edits-v0.8.0-dev.1.json'
+.\spanpaw.exe read $r --path /documents/results/xlsx~1sp_version/including_inspect/p50 --compact
+.\spanpaw.exe read $r --path /documents/results/xlsx~1py_stage/total/p50 --compact
 ```
 
-复验跨文件案例和 Office 速度，先运行下面两条命令。第一条去掉 `--tokens --jq jq` 后只需 Python 3.10+ 标准库。第二条需要 python-docx、pypdf、Pillow、reportlab、openpyxl 和 Poppler 的 pdftotext。非 Windows 系统省略 `--windows`。
+前两次读取应分别返回 `90.7721` 和 `403.4041`。JSON Pointer 中的 `~1` 对应键名里的斜杠。也可以在数组中筛选 64 处修改的那一轮，取出耗时和原始位置。
 
 ```powershell
-python -B tools/check_multiformat.py .\spanpaw.exe --tokens --jq jq
-python -B tools/compare_documents.py .\spanpaw.exe --office --windows `
-  --pdftotext pdftotext --rounds 31 --temp-dir $env:TEMP
+.\spanpaw.exe query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers `
+  --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
+  --offsets --compact
 ```
 
-复验首页的 token 数、命中位置、原文副本和 MCP 报文时，需要 Python 3.10+、tiktoken、ripgrep 和 jq。下面的命令会在临时目录中生成测试副本，并把两个大样本留在新建的 `demo-inputs` 中。省略 `--fixtures demo-inputs` 即可只做验证。
+第 7 条记录，125,000 行，64 处修改，CLI 中位数 40.303 毫秒。
+
+</details>
+
+<details>
+<summary><strong>v0.7.1 · Office、PDF、图片和 2 GiB 原始文件</strong></summary>
+
+Windows x64，文件缓存已预热。每组 31 轮，逐轮核对同一答案。下表为各组中位数，单位是 **毫秒**。
+
+| 任务 | SpanPaw CLI | 常驻 MCP | 对照工具 |
+| --- | ---: | ---: | --- |
+| 按默认范围定位 5 个文件中的 13 处 `web` | 13.70 | **2.20** | 常驻 Python 组合读取 10.04 |
+| 25,000 行 Excel，取工作表第 25,001 行 | 30.78 | **19.57** | openpyxl 345.31，Python ZIP + XML 129.28 |
+| 同表按服务统计 5xx | 53.98 | **39.78** | openpyxl 354.34 |
+| 同表取第一条失败的网页请求 | 11.68 | **0.93** | openpyxl 2.40 |
+| 160 页 PDF 中取第 90 页，核对 274 个词 | 13.38 | **2.49** | `pdftotext` 13.98，pypdf 14.64 |
+| 搜全书，返回命中的 6 个页码 | 23.64 | **10.92** | `pdftotext` + Python 筛页 63.57 |
+| 在 1,024 个 Word 段落中找 11 个匹配段 | 11.88 | **2.29** | .NET ZIP + XML 2.56，python-docx 79.74 |
+| 取第 3 张幻灯片的 45 个词 | 11.38 | **0.81** | Python ZIP + XML 0.96 |
+| 查一张 JPEG 宽高 | 11.28 | 0.55 | Windows WIC **0.10**，Pillow 0.18 |
+| 一次查 40 张 JPEG 的宽高 | 16.34 | 4.60 | WIC 最多 8 线程 **2.64**，Pillow 3.02 |
+
+**如何选。** 只取图片尺寸，系统接口占优。查大表后部或搜索整份 PDF，算上进程启动后 CLI 仍有收益。五文件搜索中，复用 MCP 比逐次启动 CLI 更划算。
+
+CLI 和 `pdftotext` 每次启动新进程。MCP 含本地通信和 JSON 解析，**本表关闭文档解析缓存**。Python 库与系统接口在已启动的进程中调用。五文件对照组合了 ZIP/XML、pypdf、openpyxl 和逐行读取。PDF 按词序核对。文件内容、机器负载和工具参数都会影响耗时。
+
+[31 轮耗时和 P95](examples/compare-documents-v0.7.1.json) · [6 份文件的全文成本](examples/full-read-v0.7.1.json) · [400 token 限额下的 119 对 CLI/MCP 回复](examples/bounded-400-v0.7.1.json)
+
+**2 GiB 的文件也能核对原件。** 单文件末行定位在 11 轮中位耗时 295.40 毫秒，最高峰值工作集 9.13 MiB。文件到文件、标准输入到文件、文件到标准输出各完整传输一次，SHA-256 均相符。[大文件实测](examples/large-io-v0.7.1.jsonl)
+
+</details>
+
+<details>
+<summary><strong>v0.8 开发版 · 八项编辑与完整暂存、预览和备份</strong></summary>
+
+在 4,096,000 字节的文件里，1,000 处各改 14 字节。用一组 `--edits -` 提交，全部相对同一份原件定位，最后只替换一次文件。已符合要求的等长替换可跳过暂存，回执为 `changed:false`、`committed:false`。
+
+| 同一项任务（ms） | 已有版本号 | 先查版本再提交 | 预览后按计划提交 | 标准工具完整暂存 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 GiB 日志中间等长改 10 B | 1298.97 | 1303.56 | 3108.88 | Python 1202.93 |
+| 1 GiB 日志追加一行 100 B | 1032.39 | 1037.13 | 2501.21 | Python 1206.46 |
+| 一批覆盖 1,000 个独立位置 | 10.19 | 13.84 | 25.51 | Python 16.65 |
+| 精确替换 1,000 个同名标记 | 8.81 | 12.25 | 24.18 | Python 16.72 |
+| 125,000 条 JSON 中改最后一条的状态 | 58.95 | 63.04 | 124.37 | Python 189.43 · jq 812.48 |
+| Excel 第 9,001 行改一格，另表保留公式 | 84.17 | 90.77 | 157.30 | openpyxl 403.40 |
+| Word 第 1,801 段改一个标记 | 11.49 | 16.94 | 23.13 | python-docx 51.60 |
+| ZIP 中改一个成员，另 16 个内容不变 | 14.52 | 18.95 | 27.80 | zipfile 114.40 |
+
+SpanPaw 使用常驻 MCP，包含本地请求和 JSON 回执。Python 库已加载，jq 含启动。对照组写入临时文件、刷新并替换。1 GiB 每项 3 轮，其余每项 7 轮，取中位数。逐轮独立检查文件哈希或用其他阅读器验证内容。JSON 还检查未改动处的空格和 `1.2300` 写法。
+
+**需要审查和恢复时**，这 1,000 处修改加预览、按计划提交、备份和差异检查共 37.68 毫秒，分两次调用，不计人工审核时间。一次预览不会改变文件。可先运行[提取 JSON 的计划](examples/verified-json.json)，再用[编辑预览](examples/preview-edits.json)查看两处修改。
+
+**持续写日志选原生追加。** Win32 直接追加并刷新只用 3.47 毫秒，原位改 10 字节为 3.67 毫秒。SpanPaw 修改时仍要暂存完整结果，1 GiB 日志即使只追加一行也要写约 1 GiB，备份再加约 1 GiB。直接写入中断时可能留下部分内容。[原始读写量和完整对照](docs/benchmarks.md#edits)
+
+</details>
+
+<details>
+<summary><strong>v0.8 开发版 · JSON 翻页内存、多文件与并发请求</strong></summary>
+
+### 只想翻几页 JSON，需要在内存里留一整份吗？
+
+同一份 30 MiB JSON，按页取出 `id` 和 `status`。Python 把整个对象保留在内存里。SpanPaw 在第一页完整验证，后续用同一 MCP 会话签发的游标和文件信息定位，不缓存整份对象。
+
+| 读取范围 | MCP 总耗时（ms） | Python 总耗时（ms） | MCP 峰值（MiB） | Python 峰值（MiB） |
+| --- | ---: | ---: | ---: | ---: |
+| 100 页 × 1 条 | 45.04 | 75.75 | 37.9 | 101.9 |
+| 100 页 × 20 条 | 49.07 | 81.13 | 37.9 | 101.9 |
+| 120 页 × 256 条 | 103.20 | 123.95 | 37.9 | 101.9 |
+
+取前 2,000 条时，首页用时 22.42 对 73.44 毫秒。**翻下一页时 Python 更快**，中位数 0.06 毫秒，SpanPaw 为 0.23 毫秒。需要回到原文可加 `offsets:true`，全量 111.44 毫秒，逐条核对了 30,720 个字节区间。每种方式跑 15 组，峰值为进程工作集中位数。
+
+### 一次给出一组文件，哪种调用更合适？
+
+| 同一任务（ms） | SpanPaw CLI | Python CLI | ripgrep CLI | SpanPaw MCP | 常驻 Python |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 读完 64 份 1 KiB 文本 | 13.57 | 35.25 | — | 4.70 | 3.76 |
+| 16 份 4 MiB 日志，逐份统计错误行 | 12.74 | 118.43 | 12.82 | 4.15 | 89.91 |
+
+101 轮中位数。CLI 含进程启动，常驻组含本地请求和回复。统计按行，重复出现 `ERROR` 的一行只算一次，零命中文件也要返回。**临时搜一次用 ripgrep 很合适**。已有常驻 MCP 时，可以一批取回每个文件的状态、版本和计数。[分页和批量测法、P95 与 P99](docs/benchmarks.md#pages)
+
+### 日志还在扫，配置要等多久？
+
+先提交 128 MiB 日志的精确计数，紧接着读 1 KiB 的配置。客户端按请求 ID 接收结果，拿到配置就能继续工作。每轮都核对中文和 CRLF，以及 32,768 条命中行。
+
+| 两个请求一起发（ms） | 配置先返回 | 配置中位数 | 配置 P95 | 配置 P99 | 两项完成中位数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SpanPaw MCP `--parallel-reads` | 101/101 | 0.42 | 0.62 | 0.76 | 24.06 |
+| 常驻 Python 线程池 | 101/101 | 0.28 | 0.90 | 1.16 | 179.59 |
+| 常驻 Python + ripgrep | 101/101 | 0.35 | 0.52 | 0.56 | 59.65 |
+
+开发版的 `--parallel-reads` 仅适用于只读 MCP。它允许一次简单读取与一个较重的调用重叠。默认仍按顺序处理。客户端须支持按 ID 匹配回复。下面的命令只检查配置，启动服务时去掉 `--print-config`。[测量方法与原始记录](docs/benchmarks.md#overlap)
 
 ```powershell
-python -B tools/check_agent_workflows.py .\spanpaw.exe `
-  --rg rg --jq jq --tokens --rounds 9 `
-  --fixtures demo-inputs --temp-dir $env:TEMP
-
-python -B tools/check_record_io.py .\spanpaw.exe `
-  --dialects --rounds 3 --temp-dir $env:TEMP
-```
-
-第一条命令省略 `--rg rg --jq jq --tokens` 即可只用 Python 标准库跑功能核对。上面的第二条命令会独立解析 216 组样本，检查表头、分隔符、多种编码、分页、倒序定位和原文复制。`tools/check_workflow.py` 单独验证插入新记录后的旧游标和旧版本处理。
-
-复测 CLI 对照表可用以下两条命令。可将工具名换成可执行文件路径。首条命令只保留 `--rounds 1` 和 `--temp-dir` 时，用 Python 3.10+ 标准库即可复验三项任务。全量复测还要安装 tiktoken、jq、ripgrep、DuckDB 2.x CLI 和 GNU cmp。`--fc` 仅用于 Windows，其他系统可省略。
-
-```powershell
-python -B tools/compare_tasks.py .\spanpaw.exe `
-  --rg rg --jq jq --duckdb duckdb --cmp cmp --fc fc.exe `
-  --tokens --rounds 31 --temp-dir $env:TEMP
-
-python -B tools/compare_tasks.py .\spanpaw.exe `
-  --scattered --cmp cmp --fc fc.exe `
-  --tokens --rounds 31 --temp-dir $env:TEMP
+.\spanpaw.exe mcp --root examples --tools read,search --parallel-reads --print-config
 ```
 
 </details>
 
-## 智能体接入和反馈
+<details>
+<summary><strong>v0.8 开发版 · 搜索路径、流水线和首次独立回读</strong></summary>
 
-随包提供[智能体速查表](llms.txt)和[可安装技能](skills/query-local-files/SKILL.md)。反馈问题前请先去除私有内容，参见[问题报告](SECURITY.md)。
+### 开启流水线，会拖慢普通搜索吗？
+
+这组测试在两个只读 MCP 服务上发送相同搜索。一个只开放 `search`，另一个开放 `search,pipeline`。A 组先启动后者，B 组调换启动和测试顺序。每项预热 4 轮后交错测量 101 轮，表中为毫秒中位数。直调列表示每个文件单独调用一次，计划和批量都只调用一次。
+
+| 逐文件统计命中行 | 直调，未开启 | 直调，已开启 | 顺序计划 | 批量，未开 / 已开 | ripgrep CLI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 KiB · A | 0.290 | 0.277 | 0.340 | — | 6.727 |
+| 4 MiB · A | 0.961 | 0.934 | 0.994 | — | 8.998 |
+| 16 × 4 MiB · A | 16.301 | 16.098 | 15.662 | 4.019 / 4.097 | 12.683 |
+| 16 × 4 MiB · B | 15.749 | 15.436 | 15.306 | 3.969 / 3.988 | 12.775 |
+| 4 MiB · B | 0.951 | 0.813 | 0.898 | — | 8.390 |
+| 1 KiB · B | 0.298 | 0.226 | 0.319 | — | 6.753 |
+
+本机普通搜索的耗时没有随入口开启而一致上升。**16 个文件互不依赖时，优先批量调用。** 顺序计划要逐步执行，批量搜索可并行处理文件。A 组的请求和结构化回复合计，16 次直调 1114 token，顺序计划 960，批量请求 780。只读配置 `--tools search,pipeline --structured-only` 中，`io_pipeline` 的工具定义为 386 token。ripgrep 列包含进程启动。各组逐文件核对命中行数，SpanPaw 还核对版本。
+
+```console
+spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
+```
+
+[原始记录](examples/routes-v0.8.0-dev.1.json) · [实验方法](docs/benchmarks.md#routes)
+
+### 下一步能立刻读到文件吗？
+
+每格为 **收到回执 / 测试端重新打开并读完全部输出**，单位毫秒，21 轮中位数。第二个数从同一起点计时，由测试端打开文件并读到末尾。两份导出就读两份。随后再逐字节核验。操作系统缓存、杀毒软件等都可能影响首次打开，数字不能证明断电后数据一定留存。
+
+| 8 MiB JSONL | CLI 分步 | CLI 计划 | MCP 分步 | MCP 计划 | 常驻 Python |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 只导出 | 14.71 / 56.56 | 15.43 / 59.70 | 5.54 / 18.67 | 6.14 / 18.77 | 62.78 / 110.55 |
+| 再核对条数 | 61.97 / 62.14 | 61.36 / 61.51 | 18.81 / 18.97 | 19.03 / 19.15 | 115.71 / 115.87 |
+| 两份再比较 | 107.89 / 108.16 | 67.80 / 68.05 | 32.00 / 32.23 | 20.75 / 20.98 | 156.29 / 156.52 |
+
+</details>
+
+<details>
+<summary><strong>v0.8 开发版 · 宽表、密集命中和批量修改</strong></summary>
+
+以下各项均为 11 轮中位数，单位毫秒。CLI 含启动开销，MCP 和 Python 在常驻进程里运行。每种方法都要通过同一份结果检查。
+
+**按服务统计失败请求。** 32,768 条记录中有 16,384 条符合 `status >= 500`，分属 8 个服务。CSV 只取首尾两列，跳过的字段仍要正确识别引号和跨行内容。
+
+| 按服务分组 | SpanPaw CLI | SpanPaw MCP | 常驻 Python | DuckDB CLI | jq CLI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 128 列 CSV | 14.70 | 6.06 | 192.21 | 107.94 | — |
+| JSONL | 12.14 | 3.58 | 49.62 | 54.27 | 187.94 |
+| JSON 数组 | 18.83 | 10.30 | 19.30 | 54.66 | 183.28 |
+
+**一行里出现两次错误，应该计几次？** 这组 262,144 行的日志里，每条命中行都有两个 `ERROR`。按行只算一次。这里只做一个动作，最后两列可以直接看出把单步任务写成计划的开销。
+
+| 8 MiB 日志 | SpanPaw CLI | rg CLI | 常驻 Python | MCP 直调 | MCP 计划 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 每 2 行命中 1 行 | 11.63 | 12.91 | 59.11 | 3.12 | 3.53 |
+| 每 256 行命中 1 行 | 10.85 | 11.00 | 54.99 | 1.89 | 2.23 |
+
+**修改大型 JSON。** 同一份 125,000 条记录的紧凑 JSON，按原始坐标一次改 1 处或 64 处，写到新文件。每格仍是回执 / 重新读完的时间。四种方法必须保留输入且输出完全一致，文件发布及失败恢复能力有差异。
+
+| 写出 JSON 新副本 | SpanPaw CLI | SpanPaw MCP | 常驻 Python | jq CLI |
+| --- | ---: | ---: | ---: | ---: |
+| 改 1 处 | 40.39 / 50.63 | 30.23 / 37.95 | 143.84 / 158.18 | 711.43 / 724.94 |
+| 改 64 处 | 40.30 / 56.27 | 32.02 / 39.28 | 139.48 / 155.56 | 712.73 / 726.61 |
+
+[原始数据](examples/scaling-v0.8.0-dev.1.json) · [复验方法](docs/benchmarks.md#scaling)
+
+</details>
+
+<details>
+<summary><strong>v0.8 开发版 · 缩略图、像素误差和再次打开</strong></summary>
+
+每格为毫秒中位数。前三列每次都解码并生成缩略图，21 轮，最长边为 480 px。SpanPaw 和 Windows WIC 包含进程间传输，Pillow 在进程内运行。最后一列为 19 轮重复请求，可复用的图片会重新读取并比对来源。超过 4 MiB 的原图不进入这项缓存。不同编码器会生成不同的图像字节，已检查尺寸、方向、元数据和像素误差。
+
+| 480 px 缩略图 | MCP 无缓存 | WIC | Pillow | MCP 同图复用 |
+| --- | ---: | ---: | ---: | ---: |
+| 2 MP JPEG | 11.64 | 4.17 | 12.67 | 0.44 |
+| 12 MP JPEG | 25.66 | 13.81 | 27.63 | 0.78 |
+| 12 MP JPEG 4∶4∶4 | 91.16 | 74.49 | 82.44 | 86.22 |
+| 2 MP PNG | 21.47 | 36.38 | 33.81 | 1.86 |
+| 封面 PNG | 15.23 | 24.23 | 29.86 | 1.11 |
+
+在本次 12 MP JPEG 样例中，WIC 首次预览更快。以定向校正并用 Lanczos 缩放的参考图为准，平均像素绝对误差为 SpanPaw 1.31、WIC 2.03。两份缩略图分别为 33,379 和 22,377 字节。
+
+**只要宽高时**，下面用 81 轮比较。WIC 返回尺寸，SpanPaw 随每个文件返回版本和读取状态。
+
+| 只读尺寸 | SpanPaw MCP | WIC |
+| --- | ---: | ---: |
+| 1 张 JPEG | 0.30 | 0.16 |
+| 64 张 JPEG | 4.52 | 3.00 |
+
+[图片耗时及像素误差](examples/previews-v0.8.0-dev.1.json) · [测试条件](docs/benchmarks.md#preview-cost)
+
+</details>
+
+<details>
+<summary><strong>逐项查看 jq、rg、DuckDB、Python、cmp 和 fc 的参数、内存和耗时</strong></summary>
+
+## 📊 用同一份文件，交付同一个答案
+
+**每格按「SpanPaw / 对照工具」排列。** 两边都要交出任务要求的结果。每次命令结束后，脚本独立核验选中的字段、排名、片段或每一个变动字节。导出 CSV 还要逐字节比对保存的文件。
+
+| 任务 | 对照工具 | 参数 token | 输出 token | 峰值 MiB | 毫秒 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 小配置取功能列表 | `jq` | 21 / 15 | 50 / 4 | 8.21 / 6.14 | 13.90 / 10.51 |
+| 10 万项 JSON，查第 732 项 | `jq` | 28 / 25 | 57 / 9 | 10.89 / 61.66 | 23.88 / 132.47 |
+| 10 万项 JSON，查第 732 项 | Python | 28 / 83 | 57 / 10 | 10.89 / 42.59 | 23.88 / 96.97 |
+| 10 万项 JSON，查末项 | `jq` | 29 / 26 | 57 / 8 | 10.89 / 61.65 | 47.09 / 201.62 |
+| 10 万项 JSON，查末项 | Python | 29 / 84 | 57 / 9 | 10.89 / 42.60 | 47.09 / 107.03 |
+| 10 万条 CSV 含跨行字段，查末条 | DuckDB | 26 / 51 | 58 / 14 | 8.32 / 44.93 | 24.82 / 95.05 |
+| 12,000 条请求，5xx 前两名 | `jq` | 38 / 66 | 76 / 20 | 8.34 / 6.17 | 30.58 / 56.08 |
+| 长行中的片段和行号 | `rg -no` | 22 / 21 | 82 / 15 | 8.25 / 6.78 | 13.63 / 21.83 |
+| 连续改动 250 字节 | `cmp -l` | 15 / 12 | 562 / 1,889 | 8.14 / 9.36 | 13.02 / 86.76 |
+| 连续改动 250 字节 | `fc /b` | 15 / 12 | 562 / 2,514 | 8.14 / 4.36 | 13.02 / 10.71 |
+| 分散改动 250 字节 | `cmp -l` | 18 / 12 | 1,262 / 1,925 | 8.15 / 9.36 | 9.16 / 48.95 |
+| 分散改动 250 字节 | `fc /b` | 18 / 12 | 1,262 / 2,566 | 8.15 / 4.36 | 9.16 / 6.77 |
+| 保存 11 行原文并报两个字段 | Python | 30 / 157 | 112 / 13 | 8.36 / 11.88 | 16.00 / 48.63 |
+
+**看一个需要写文件的例子。** 保存 `jobs.csv` 中唯一失败的整条记录，同时报告任务名和错误码。SpanPaw 的参数与输出合计 **142** 个 token，内联 Python 脚本是 **170** 个。两边各启动一次，保存的 380 字节完全一致。Python 只打印两个字段，SpanPaw 还报告匹配数、来源版本和提交状态。若已有能复用的脚本，就不必每次传入这 157 个参数 token。
+
+**复测条件。** Windows x64，SpanPaw 0.7.1、jq 1.8.1、ripgrep 15.2.0、Python 3.12.14、DuckDB CLI 2.0.1、Git for Windows 附带的 GNU cmp 3.12 和系统 `fc.exe`。每条命令预热一次，再随机交错跑 31 轮。上表列出中位数。耗时从新进程启动算到收完输出，内存为该进程的峰值工作集。计时不含造数据、验答案和分词。文件缓存已预热，常驻服务、复杂 SQL 和冷启动磁盘读取需要另测。
+
+- 参数用去除本机路径的紧凑 JSON 数组计数。输出按完整 stdout 计数，含换行。两者均用 tiktoken 0.14.0 的 `o200k_base`，不含提示词、平台封装、模型调用和网络开销。
+- JSON 是 100,000 项的数组。CSV 中有 1,000 个字段含引号内换行。排名用 `jq reduce inputs` 流式计数，日志用 `rg -no` 只取相同片段和行号。
+- 两份二进制文件各 65,700 字节。连续组修改 `[65400,65650)`，分散组从偏移 131 开始，每隔 262 字节修改一处。分散组用 `diff --packed --compact`。验证程序逐一核对 250 个偏移和两侧的原始值。
+
+[输入摘要、完整命令参数、每轮数据和 P95](examples/cli-tasks-v0.7.1.json) · [生成器和结果校验](tools/compare_tasks.py)
+
+</details>
+
+## 复验和反馈
+
+普通使用无需 Python。复验这份源码中的示例需要 Python 3.11+ 和 Rust。在项目根目录执行，写入测试只改临时副本。
+
+```powershell
+cargo build --release --locked
+$sp = '.\target\release\spanpaw.exe'
+python -B tools/check_reference.py $sp
+python -B tools/check_entrypoints.py $sp
+python -B tools/check_skill.py $sp
+```
+
+`check_reference.py` 对照 CLI 和 MCP 实际接口检查中英文命令表和参数表。`check_entrypoints.py` 复验入门示例、原始数据和入口指纹。安装 `tiktoken` 和 `openpyxl` 后可加 `--tokens --office` 独立核对。`--rg` 可指定 ripgrep 程序路径复查命中行。`check_skill.py` 按顺序执行 Skill 里的 39 个调用。
+
+查看[测试条件和原始记录](docs/benchmarks.md)或[中文指南](docs/guide.zh-CN.md)。欢迎提供去掉隐私的最小样例、期望结果和 `--version`。请按[安全说明](SECURITY.md)报告敏感问题。
 
 ## 许可
 

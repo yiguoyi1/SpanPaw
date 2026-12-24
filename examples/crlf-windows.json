@@ -1,0 +1,25 @@
+{
+  "platform": "Windows-AMD64",
+  "fixture": "demo.cmd",
+  "line": 37,
+  "original": {
+    "bytes": 1561,
+    "crlf": 37,
+    "last_line_start": 1547,
+    "exact": true,
+    "sha256": "8712eae38902ad1be6686abc48cc0f3cc4221a882a9f036963634650d35562dc"
+  },
+  "spanpaw": {
+    "version": "spanpaw 0.8.0-dev.1",
+    "bytes": 1561,
+    "crlf": 37,
+    "last_line_start": 1547,
+    "exact": true,
+    "sha256": "8712eae38902ad1be6686abc48cc0f3cc4221a882a9f036963634650d35562dc",
+    "range": [
+      1547,
+      1561
+    ],
+    "exported_bytes": 14
+  }
+}

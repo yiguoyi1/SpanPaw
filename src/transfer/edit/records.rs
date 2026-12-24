@@ -145,6 +145,7 @@ pub(super) fn locate(
     scope: &Scope,
     file: &File,
     member: Option<(&str, &[u8])>,
+    scan_limit: Option<u64>,
     patches: &mut Patches,
     receipt: &mut Value,
 ) -> Result<()> {
@@ -163,7 +164,7 @@ pub(super) fn locate(
     let mut input = Input::open(
         scope,
         member.map_or(req.resource(), |(path, _)| path),
-        Scan::new(req.num("max_scan_bytes")),
+        Scan::new(scan_limit),
         req.encoding,
     )?;
     if input.version.as_deref() != Some(scope::version(file)?.as_str()) {

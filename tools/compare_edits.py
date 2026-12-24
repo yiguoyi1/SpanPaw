@@ -3,7 +3,8 @@
 The default uses a small disposable log. --documents adds 1,000 independent
 edits plus JSON, Word, Excel and ZIP fixtures and requires python-docx,
 openpyxl and XlsxWriter. --mib 1024 writes tens of GiB across multiple runs.
-Only use a drive with sufficient free space. Windows process I/O counters
+--pipeline includes the two reviewed-backup cases and a grouped edit with
+a post-commit check. Use a drive with sufficient space. Windows I/O counters
 include pipes, metadata and cache traffic. They do not measure SSD traffic.
 """
 
@@ -62,11 +63,13 @@ def callid(i, op, args):
 
 
 class Server:
-    def __init__(self):
+    def __init__(self, pipeline=False):
         self.seq = 0
         env = {k: v for k, v in os.environ.items() if not k.startswith("SPANPAW_")}
         (D / "out").mkdir(exist_ok=True)
         args = [E, "mcp", "--root", ".", "--write-root", "out", "--allow-edit"]
+        if pipeline:
+            args.extend(["--tools", "write,inspect,edit,diff,pipeline"])
         self.p = sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, cwd=D, env=env)
 
     def __enter__(self):
@@ -378,6 +381,8 @@ def io_suite(mib, num):
         new = p.with_suffix(".new")
         rel = lambda p: p.relative_to(D).as_posix()
         methods = ["py_sync", "py_stage_sync", "sp_version", "sp_plan", "sp_backup"]
+        if options.pipeline:
+            methods.append("sp_backup_plan")
         if WINDOWS:
             methods += ["win32", "win32_sync"]
         if options.dd:
@@ -738,9 +743,28 @@ def sp_cli(args, p):
     return json.loads(v), m
 
 
+def reviewed_group(s, path, edits, backup, original):
+    """Separate preview and commit on a synthetic fixture. No human review time."""
+    step = {"id": "apply", "op": "edit", "resource": rel(path),
+            "edits": edits, "backup": rel(backup)}
+    preview, a = request(s, "pipeline", {"steps": [dict(step, dry_run=True)]})
+    proposed = preview["results"]["apply"]
+    assert not preview["committed"] and proposed["change_count"] == N_EDIT
+    assert not backup.exists() and digest(path) == original
+    check = {"id": "check", "op": "diff", "resource": rel(path),
+             "other": rel(backup), "expect_equal": False}
+    params = {"steps": [dict(step, if_plan=proposed["plan"]), check],
+              "return": ["apply", "check"]}
+    done, b = request(s, "pipeline", params)
+    assert done["committed"] == ["apply"] and not done["results"]["check"]["equal"]
+    assert digest(backup) == original
+    backup.unlink()
+    return done["results"]["apply"], sum_two(a, b)
+
+
 def suite(n):
     tasks = ("literal", "offsets", "json", "xlsx", "docx", "zip")
-    with folder("edit-") as r, Server() as s:
+    with folder("edit-") as r, Server(pipeline=options.pipeline) as s:
         f = r / "fixtures"
         f.mkdir()
         make(f)
@@ -763,6 +787,8 @@ def suite(n):
                 methods += ["jq"]
             if task == "offsets":
                 methods += ["py_direct"]
+                if options.pipeline:
+                    methods += ["sp_pipeline"]
 
             def run(
                 key, method, i, *, task=task, p=p, q=q, params=params, name=name, source=source
@@ -775,12 +801,15 @@ def suite(n):
                             {"bytes": f"{off}:{off + len(data)}", "text": data.decode()}
                             for off, data in positions()
                         ]
-                        v, m = guarded(
-                            s,
-                            "edit",
-                            {"resource": rel(p), "edits": edits},
-                            plan=method == "sp_plan",
-                        )
+                        if method == "sp_pipeline":
+                            v, m = reviewed_group(s, p, edits, q, files[name]["sha256"])
+                        else:
+                            v, m = guarded(
+                                s,
+                                "edit",
+                                {"resource": rel(p), "edits": edits},
+                                plan=method == "sp_plan",
+                            )
                         assert v["committed"] and v["change_count"] == N_EDIT
                     else:
                         args = dict(resource=rel(p), **params)
@@ -829,6 +858,7 @@ def parse():
     p.add_argument("--mib", type=int, default=8, help="size of generated log, 0 skips this test")
     p.add_argument("--runs", type=int, default=3, help="paired rounds for the log")
     p.add_argument("--documents", action="store_true")
+    p.add_argument("--pipeline", action="store_true", help="also time reviewed backups and, with --documents, a grouped pipeline edit")
     p.add_argument("--rounds", type=int, default=5, help="paired rounds for the document suite")
     p.add_argument("--jq", help="optional jq path")
     p.add_argument("--sed", help="optional GNU sed path")
@@ -862,6 +892,8 @@ if __name__ == "__main__":
         "units": {"total": "ms", "read_B": "process bytes", "write_B": "process bytes"},
         "method": "Fixed shuffled order, p50 and nearest-rank p95. Includes client JSON for MCP. Source inspection measured separately.",
     }
+    if options.jq:
+        report["jq"] = sp.check_output([options.jq, "--version"], text=True).strip()
     if options.documents:
         import docx
         import openpyxl

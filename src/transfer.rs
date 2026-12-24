@@ -4,6 +4,8 @@ mod copy;
 pub(crate) mod edit;
 mod filtered;
 mod publish;
+mod spans;
+pub(crate) use spans::SpanWrite;
 pub(crate) mod structured;
 use crate::{
     budget::Budget,
@@ -476,21 +478,65 @@ fn text_settings(req: &Request, head: &[u8]) -> Result<(Encoding, bool)> {
     Ok((enc, marker))
 }
 
+/// An incomplete final scalar may span consecutive reads. Reject all
+/// malformed sequences, including an incomplete scalar at the real EOF.
+fn utf8_window(bytes: &[u8], last: bool) -> Option<&str> {
+    match simdutf8::compat::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(e) if !last && e.error_len().is_none() => {
+            simdutf8::basic::from_utf8(&bytes[..e.valid_up_to()]).ok()
+        }
+        Err(_) => None,
+    }
+}
+
+/// Copy validated UTF-8 without transcoding it into a second full buffer.
+fn copy_utf8(
+    input: &mut impl Read,
+    out: &mut impl Write,
+    invalid: impl Fn() -> Fault,
+) -> Result<u64> {
+    let mut buf = vec![0; crate::source::SCAN_BLOCK];
+    let mut carried = 0;
+    let mut total = 0;
+    loop {
+        let n = match input.read(&mut buf[carried..]) {
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            r => r?,
+        };
+        let used = carried + n;
+        let text = utf8_window(&buf[..used], n == 0).ok_or_else(&invalid)?;
+        if memchr::memchr(0, text.as_bytes()).is_some() {
+            return Err(invalid());
+        }
+        if n == 0 {
+            return Ok(total);
+        }
+        out.write_all(text.as_bytes())?;
+        let complete = text.len();
+        total += complete as u64;
+        carried = used - complete;
+        if carried != 0 {
+            buf.copy_within(complete..used, 0);
+        }
+    }
+}
+
 /// Validate during the copy. In particular, a short trailing code unit in a
 /// UTF-16 log must not be silently combined with the first appended byte.
 fn copy_text(input: &mut impl Read, out: &mut impl Write, enc: Encoding) -> Result<u64> {
     use encoding_rs::DecoderResult;
-    let codec = match enc {
-        Encoding::Utf8 => encoding_rs::UTF_8,
-        Encoding::Utf16Le => encoding_rs::UTF_16LE,
-        Encoding::Utf16Be => encoding_rs::UTF_16BE,
-        _ => enc.legacy().expect("legacy codec"),
-    };
     let invalid = || {
         Fault::data(format!(
             "Existing bytes are not {} text. Check encoding or append raw bytes.",
             enc.name()
         ))
+    };
+    let codec = match enc {
+        Encoding::Utf8 => return copy_utf8(input, out, invalid),
+        Encoding::Utf16Le => encoding_rs::UTF_16LE,
+        Encoding::Utf16Be => encoding_rs::UTF_16BE,
+        _ => enc.legacy().expect("legacy codec"),
     };
     let mut decoder = codec.new_decoder_without_bom_handling();
     let mut buf = vec![0u8; crate::source::BLOCK];
@@ -520,5 +566,79 @@ fn copy_text(input: &mut impl Read, out: &mut impl Write, enc: Encoding) -> Resu
         }
         out.write_all(&buf[..n])?;
         total += n as u64;
+    }
+}
+
+#[cfg(test)]
+mod text_copy_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[derive(Default)]
+    struct Meter(Vec<u8>, usize);
+    impl Write for Meter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            self.1 += 1;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    struct Pieces<'a>(&'a [u8], usize, bool);
+    impl Read for Pieces<'_> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.2 {
+                self.2 = false;
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let n = self.1.min(out.len());
+            self.0.read(&mut out[..n])
+        }
+    }
+
+    #[test]
+    fn append_checks_utf8_across_partial_reads_and_preserves_bom_and_crlf() {
+        let raw = "\u{feff}Aé中文🐾\r\n".repeat(117);
+        for width in 1..=13 {
+            let mut out = Vec::new();
+            let size = copy_text(
+                &mut Pieces(raw.as_bytes(), width, true),
+                &mut out,
+                Encoding::Utf8,
+            )
+            .unwrap();
+            assert_eq!(size, raw.len() as u64);
+            assert_eq!(out, raw.as_bytes());
+            for bytes in [
+                &b"A\0B"[..],
+                b"A\xf0\x9f\x90",
+                b"\xed\xa0\x80",
+                b"A\xe0\n",
+                b"\x80",
+                b"\xc0\x80",
+            ] {
+                assert_eq!(
+                    copy_text(
+                        &mut Pieces(bytes, width, false),
+                        &mut io::sink(),
+                        Encoding::Utf8
+                    )
+                    .unwrap_err()
+                    .code,
+                    "INVALID_DATA"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn utf8_append_does_not_decode_and_rewrite_every_small_block() {
+        let raw = vec![b'x'; 4 * crate::source::SCAN_BLOCK];
+        let mut out = Meter::default();
+        copy_text(&mut Cursor::new(&raw), &mut out, Encoding::Utf8).unwrap();
+        assert_eq!(out.0, raw);
+        assert_eq!(out.1, 4);
     }
 }

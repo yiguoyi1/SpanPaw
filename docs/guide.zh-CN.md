@@ -1,60 +1,35 @@
-# SpanPaw 0.7.1 使用指南
+# SpanPaw 使用指南
 
 [English](guide.md) · [项目首页](../README.md) · [常用工具实测](tool-comparison.zh-CN.md)
 
-`spanpaw` 将文件、目录和标准流交给同一套 Rust 代码处理。CLI 每次执行一个操作。MCP 在一个常驻进程中逐条处理请求。运行时无需模型密钥、外部服务或 Python 环境。
+SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按命令运行，MCP 复用常驻进程。基础读写无需模型密钥、外部服务或 Python。
 
-**版本说明**　以下示例使用 [v0.7.1](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1)。升级后运行 `spanpaw --version` 确认显示 `spanpaw 0.7.1`。更新 MCP 客户端的程序路径或重装 MCPB，重启服务。需要写入时先看[修改和恢复](#guarded-edits)。
+| 先检查 `spanpaw --version` | 可用入口 |
+| --- | --- |
+| [v0.7.1 公开预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
+| v0.8.0-dev.1 开发版 | 另有[流水线与原文核验](pipeline.zh-CN.md)、可选的只读并发。当前帮助有 16 个模板 |
 
 ## Agent 首次使用
 
-运行 `spanpaw help --agent` 获得 15 条命令模板。便携包用 `.\spanpaw.exe help --agent`。替换路径、字段和值，先看 `inspect`。`more` 时保留选择条件，将 `next` 原样交给 `--cursor`。`partial` 仅表示已确认的部分，不能据此判断没有结果。单个命令的完整参数见 `spanpaw help read` 等帮助页。
+在便携目录打开 PowerShell。先读命令速查，再按任务查看一条完整帮助。接入客户端时只需运行最后一行，它会打印配置，包含本机路径。
 
-<a id="v070-checks"></a>
+```powershell
+.\spanpaw.exe help --agent
+.\spanpaw.exe help read
+.\spanpaw.exe mcp --root examples --print-config --client codex
+```
 
-## v0.7.0 的 15 个修复怎么核对
+CLI 从当前目录解析路径，可用 `--root DIR` 限定范围。MCP 从授权目录解析路径。上面的配置中，`examples/traffic.xlsx` 对应 `traffic.xlsx`。配置更新后请重启服务。请先阅读[修改和恢复](#guarded-edits)，再授权写入。
 
-先看 `state` 和 `exact`。遗漏信息描述的是当前选择中需要人工复查的位置。`partial` 的计数只表示已确认的命中，CLI 返回 5。搜索得到 0 条时也要检查这些字段。
+每次先看 `state`。`more` 时保持选择不变，把 `next` 原样传给 `--cursor`。`partial` 只能说明已确认的部分。只有检查了目标范围、未读内容和 `exact`，才能断言没有匹配。更多[实操示例](agent-use.md)。
 
-| 报告 | 读取或写入时的变化 |
-| --- | --- |
-| [#6](https://github.com/yiguoyi1/SpanPaw/issues/6) | **PDF 编码**　优先使用 `ToUnicode`。遇到带 `ActualText` 的标记内容时采用替代文字，避免把同一批字形重复拼入。替代文字不能直接当作可编辑的绘制指令。 |
-| [#7](https://github.com/yiguoyi1/SpanPaw/issues/7) | **PDF 位置**　根据文字位置、方向和字宽处理跨文字块的空格与换行。上下行的 `12` 和 `34` 保持分开，同一行的 `RESULT 12` 和 `48` 能连续搜索。Word 在汉字和英文或数字之间加入的小幅排版间距不会自动变成空格，真实空格仍保留。间距判断依赖字体和坐标，复杂分栏仍应对照页面。 |
-| [#8](https://github.com/yiguoyi1/SpanPaw/issues/8) | **PDF 表单**　读取可见字段的文本、选项和支持的勾选状态，缺值时尝试外观流。`form_fields` 记录读到的字段数。密码字段不输出明文。遇到不能解释的可见域，检查 `form_omissions.pages`。暂不填写表单。 |
-| [#9](https://github.com/yiguoyi1/SpanPaw/issues/9) | **Word 符号**　识别常见 Symbol、Wingdings 系列符号。无法映射的符号保留 U+FFFC 占位，段号见 `symbol_omissions.paragraphs`。 |
-| [#10](https://github.com/yiguoyi1/SpanPaw/issues/10) | **Word 拼音**　保留注音的底字，跳过读音。“长沙”可以按原词检索。 |
-| [#11](https://github.com/yiguoyi1/SpanPaw/issues/11) | **Excel 数字**　对保存为冗长小数或科学计数法的浮点值使用可还原的短十进制表示。`rate = 0.07` 和 `rate <= 0.07` 都能匹配 `7.0000000000000007E-2`。纯整数字面值和 CSV、JSON 的十进制比较规则保留。 |
-| [#12](https://github.com/yiguoyi1/SpanPaw/issues/12) | **Excel 图表页**　`read book.xlsx --view sheets` 区分 `kind: worksheet` 和 `kind: chartsheet`。默认读写第一张可见的数据工作表。图表页只能列出，不能选单元格。 |
-| [#13](https://github.com/yiguoyi1/SpanPaw/issues/13) | **Excel 共享公式**　按目标单元格平移相对引用，保留绝对引用。只读填充区域中的一格也能取到公式。计算结果仍取自保存的缓存，改动后在表格软件中重算。 |
-| [#14](https://github.com/yiguoyi1/SpanPaw/issues/14) | **PPT 公式**　读取受支持的 Office 数学公式，跳过重复的兼容图层。`math_omissions.slides` 列出需要查看原式的幻灯片号。 |
-| [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP 成员名**　无明确标记时尝试解码旧版中文成员名。`name_encoding_inferred: true` 表示存在推断。已确认 GBK 时，用 `search pack.zip --view entries --encoding gbk --contains 报告 --count` 核对。配合 `--member` 时，`--encoding` 针对成员内容。 |
-| [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **无 BOM 的 UTF-16**　默认文本搜索遇到空字节会提示核对编码。已知字节序时加 `--encoding utf-16le` 或 `utf-16be`。若原件确为含空字节的 UTF-8，可明确指定 `--encoding utf-8`。 |
-| [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK 表格**　CSV、TSV 字段解码失败时提示检查编码。确认后加 `--encoding gbk`，`--as csv` 只指定格式。 |
-| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **短横线**　`--contains "--- FAIL"` 和 `--text "-5"` 可直接传值。字面文本与开关同名时，用 `--text=--dry-run`，另传 `--dry-run` 才会预览。 |
-| [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **标准输出**　`write - --from input.txt --lines 1 --encoding gbk --receipt` 先检查回执预算。预算不足时不会输出数据字节。管道已接收的数据无法撤回，遇到其他错误先检查接收端。 |
-| [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　根据识别框距离拼接相邻汉字，保留英文单词间隔和较宽的栏间距。`实验报告编号 73122` 中的汉字可以连读。结果仍受图像清晰度和已安装语言影响。 |
-
-## 核对文档里的单位、编号和公式
-
-v0.7.1 也保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
-
-- **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
-- **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。
-- **Excel** · 以工作表中看到的 `A_x0001_B` 查询。共享字符串、内联字符串和缓存的字符串公式结果按文本元素还原一次。`_x005F_x0001_` 表示字面文本 `_x0001_`。公式表达式原样保留。
-- **Word** · 排版制表位不产生正文字符。正文里的 Tab、行首 Tab 和定位制表符会保留。搜索 Tab 只匹配实际包含该字符的段落。
-- **Word 公式** · 正文中的原生公式（OMML）保留 `37.5±0.08 mg/L`、`p<0.001` 等文字。普通分式和上下标按 `(12)/(34)`、`(x)^(2)`、`(A)_(9)` 展开，不求值。矩阵、无分数线的堆叠等暂不支持的结构会让该条公式显示为占位符 U+FFFC，避免把两边的数字拼起来。
-
-正文项的 `math_omitted:true` 提醒你核对原公式。`math_omissions.total` 统计当前选区从续读起点往后受影响的段落数，`math_omissions.paragraphs` 最多列出前 8 个段号。同段多处遗漏只计一次。搜索没有命中时也要看这个字段。受影响的搜索计数返回 `state=partial`、`exact=false`（CLI 退出码 5），只能报告已匹配的段数。用 `read 文件.docx --paragraphs 4` 核对第 4 段的上下文，公式本身请在原文中查看。
-
-## 从 AgentIO 0.3.1 迁移
-
-程序名由 `aio` 改为 `spanpaw`，Windows 使用 `spanpaw.exe`。在新程序所在目录执行 `.\spanpaw.exe mcp --root examples --print-config --client codex`，把 `examples` 换成获准读取的目录。用生成的 `spanpaw` 配置替换该项目原来的 `agentio` 条目，保留其他服务。若原来限制了工具范围，生成配置时也要传入相同的 `--tools` 参数。重新检查写入权限后再重启客户端。`io_read`、`io_query` 等工具名保持不变。
-
-同一根目录下，源文件和选择未变化时，`.\spanpaw.exe next page2.aio` 仍可读取 0.3.1 的书签。新书签使用 `spanpaw_page` 标识，建议保存为 `page2.spanpaw`。旧版程序无法读取新格式。遇到 `STALE_CURSOR` 时从原选择重新开始。
+按参数查命令可跳到[命令与参数速查](#option-reference)。
 
 ## 五分钟试用
 
 在包含 `spanpaw.exe` 和 `examples` 的目录打开 PowerShell。下文所有路径默认相对于当前目录。
+
+在 Windows 源码仓库中，先用 `cargo build --release --locked` 构建，将示例里的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。macOS 和 Linux 默认的构建路径为 `./target/release/spanpaw`。直接使用 `spanpaw` 命令需要在 `PATH` 上有可信的程序。
 
 ```powershell
 .\spanpaw.exe --version
@@ -71,6 +46,8 @@ v0.7.1 也保留了 v0.6.1 的以下修复。请重新读取此前受影响的�
 </p>
 
 命中项的 `at.line` 为 4。查看 `items` 中的 `value` 即可获取上下文。需要将这些行交给另一个程序时，可直接从源文件复制，保留原始换行。
+
+以下操作会新建目录和文件。只读试用到此即可。
 
 ```powershell
 $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
@@ -148,18 +125,76 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 - Windows 默认使用系统 OCR 和 PDF 渲染。可设置 `SPANPAW_OCR_LANG` 为已安装的语言，如 `zh-Hans-CN`。语言包缺失时请先安装或选择其他语言。
 - 也可以使用本机 Tesseract。把 `SPANPAW_TESSERACT` 设为可信的本地程序绝对路径。PDF 还需将 `SPANPAW_PDFTOPPM` 指向 Poppler 的 pdftoppm。按已安装的语言包设置 `SPANPAW_OCR_LANG`，如 `chi_sim+eng`，必要时设置 `TESSDATA_PREFIX`。这些程序与数据不随包分发。请在启动服务之前配置。MCP 请求不能选择本地可执行文件。
 
-以仓库根目录为 MCP 读取根目录。下面每行是一组独立的 `tools/call` 参数。
+### 用 MCP 读同一批样例
 
-```jsonl
-{"name":"io_read","arguments":{"resource":"examples/traffic.jsonl","full":true,"compact":true}}
-{"name":"io_read","arguments":{"resource":"examples/incident.pdf","pages":"2"}}
-{"name":"io_read","arguments":{"resource":"examples/incident.docx","paragraphs":"8-10"}}
-{"name":"io_read","arguments":{"resource":"examples/brand/spanpaw-cover.png","view":"image"}}
-{"name":"io_search","arguments":{"resource":["examples/incident.docx","examples/incident.pdf","examples/incident.pptx","examples/traffic.xlsx","examples/traffic.jsonl"],"contains":"web","locations":true,"compact":true}}
-{"name":"io_read","arguments":{"resource":"examples/incident.zip","member":"reports/traffic.xlsx","cells":"A22:D22"}}
-{"name":"io_read","arguments":{"resource":"examples/incident.pptx","slides":"3"}}
-{"name":"io_read","arguments":{"resource":"examples/brand/spanpaw-cover.png","max_edge":480}}
+以下沿用开头的 `--root examples` 配置。每个代码块是一组独立的 `tools/call` 参数，按任务选用。如果客户端授权的是整个便携目录，给各个文件路径加上 `examples/` 前缀。ZIP 成员名保持不变。
+
+<details>
+<summary><strong>展开 8 个请求和预期结果</strong></summary>
+
+只找位置。在五个文件里一共命中 13 处，先逐项检查状态。
+
+```json
+{
+  "name": "io_search",
+  "arguments": {
+    "resource": [
+      "incident.docx",
+      "incident.pdf",
+      "incident.pptx",
+      "traffic.xlsx",
+      "traffic.jsonl"
+    ],
+    "contains": "web",
+    "locations": true,
+    "compact": true
+  }
+}
 ```
+
+读完整日志。核对 1,286 字节和 24 条记录。
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.jsonl","full":true,"compact":true}}
+```
+
+读 PDF 第 2 页，检查请求 20。
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.pdf","pages":"2"}}
+```
+
+读 Word 表格中的三个段落。预期为 `api`、`3`、`0, 4, 8`。
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.docx","paragraphs":"8-10"}}
+```
+
+读幻灯片第 3 页，核对原日志行号。
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.pptx","slides":"3"}}
+```
+
+在 ZIP 中核对第 22 行。`member` 从压缩包内部开始计路径。
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.zip","member":"reports/traffic.xlsx","cells":"A22:D22"}}
+```
+
+需要看图时先取预览。检查 480 × 160 的图片块。
+
+```json
+{"name":"io_read","arguments":{"resource":"brand/spanpaw-cover.png","max_edge":480}}
+```
+
+只有在获准发送原图时才用这一项。图像块保留原始文件字节。
+
+```json
+{"name":"io_read","arguments":{"resource":"brand/spanpaw-cover.png","view":"image"}}
+```
+
+</details>
 
 ### 跨文件定位，再读取原文
 
@@ -182,7 +217,7 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 - **PPTX** 使用演示文稿中的顺序，页码包含隐藏页。`--slides` 选择一页或连续区间。只取幻灯片文字及表格，不复原视觉布局、图表和备注。逻辑位置不提供原始字节范围。XLSX 和 PPTX 源文件及单个 XML 部件各限 32 MiB，累计 XML 最多 64 MiB。
 - **ZIP** 先列出成员，查看 `readable`。搜索归档本身时匹配名称，指定 `--member` 后只解析该项。支持未加密、非链接的普通存储或 Deflate 成员。JAR、WHL、EPUB 只作为 ZIP 容器。只展开一层，不将路径写到磁盘。`.gz` 的 `inspect` 返回成员名，`query` 或 `search` 自动选择内容。查询成员内部的格式、读取展开后的原始字节时，请显式带上该名称。
 - **坐标和限额** 指定成员后，位置以该成员的解压字节为准。不能用作外层文件偏移。无 `--member` 的 `--full` 或 `--bytes` 读取原压缩文件。ZIP 最多 32,768 项。压缩文件和单个展开成员各限 32 MiB。扫描限额计入外层读取和成员展开。直接复制整个归档请用 `write --from`。
-- **重复读取** 常驻 MCP 会重新打开文件，逐字节确认源内容后才复用解析结果。会话最多保留 8 项，共 4 MiB 源字节和估计 8 MiB 解析数据。启动前设置 `SPANPAW_NO_CACHE=1` 可关闭解析缓存。它与日志的定位索引分开。
+- **重复提取文档** 常驻 MCP 会重新打开文件，逐字节确认源内容后才复用文档解析结果。会话最多保留 8 项，共 4 MiB 源字节和估计 8 MiB 解析数据。启动前设置 `SPANPAW_NO_CACHE=1` 可关闭解析缓存。它与日志的定位索引分开。
 
 ### 无表头表格和分隔符
 
@@ -236,7 +271,7 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 - 对 JSON 用 `===`、`!==` 区分类型。`--where 'ok === false'` 只匹配布尔值。MCP 可直接传 `{"field":"ok","op":"===","value":false}`。允许的比较值是字符串、数字、布尔值和 `null`，等值数字使用十进制比较。
 - 默认按字面键名查找，包括点号和斜杠。使用 `--pointers` 后，以 `/` 开头的条件、选列、分组和回执字段按 JSON Pointer 解释。`/a~1b/0/~0ok` 依次取键 `a/b`、下标 0 和键 `~ok`。选列结果以请求的字段名为键。
 - 完整的首次扫描在所选非空范围里找不到筛选字段，或匹配行里始终没有请求的输出字段时，返回 `FIELD_NOT_FOUND`。允许个别行缺字段，空范围和不完整的扫描无法证明字段不存在。
-- `query file.json` 默认查询根数组。`--array /targets` 指定数组位置并自动选择 JSON 格式。`--rows` 从 1 起算，指向原数组中筛选前的位置。普通 JSON 先完整验证，文档上限 32 MiB，单个查询对象上限 8 MiB。翻页要重新解析文档。流式大数据可使用 JSONL。
+- `query file.json` 默认查询根数组。`--array /targets` 指定数组位置并自动选择 JSON 格式。`--rows` 从 1 起算，指向原数组中筛选前的位置。普通 JSON 先完整验证，文档上限 32 MiB，单个查询对象上限 8 MiB。CLI 翻页和未命中缓存的 MCP 请求会重新解析文档。同一 MCP 会话签发且仍有效的续读标记可复用已校验的数组边界。流式大数据可使用 JSONL。
 - `read --path /targets/1 --offsets` 给出节点在原编码中的字节范围，含字符串引号，不含外围空白、字节序标记或数组分隔符。重复键以最后一个为准。
 
 ### 从文件尾找日志
@@ -272,7 +307,7 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 - 已知位置时，`--rows 2-3` 复制 CSV、TSV 或 JSONL 的完整逻辑记录。`--path` 复制任意 JSON 节点，保留缩进、数字和转义写法。也可用 `--array /targets --where 'name = server'` 复制唯一的 JSON 数组对象。
 - 这些选择器均要求本地文件来源和新文件目标。`--if-source-version` 约束来源，`--expect-bytes` 校验输出长度，`--max-input-bytes` 限制复制的字节数，`--max-scan-bytes` 限制扫描工作量。检查 `committed` 和 `bytes_written`。条件不满足、扫描触顶或回执放不进预算时，不会提交副本。
 
-**复核原文交付。** 在仓库或便携包根目录运行 `python -B tools/check_handoff.py .\spanpaw.exe`，脚本会在临时目录生成一条 1 MiB、多行、含中文和引号的 CSV 记录。它分别用 CLI、已授权的 MCP 和 Python 保存原始字节，检查回执未包含日志标记，并验证零条命中、多条命中、来源变化、已有目标和回执预算不足。加 `--tokens --rounds 31` 可复测 [参数与回执成本](../examples/handoff-v0.6.0.json)，需要 tiktoken。该测试只检查合成样例中的标记。`--report-fields` 不对文件做脱敏。
+**复核原文交付。** 在 Windows 便携包根目录运行 `python -B tools/check_handoff.py .\spanpaw.exe`。源码仓库中请将程序路径换为实际构建的文件。脚本会在临时目录生成一条 1 MiB、多行、含中文和引号的 CSV 记录。它分别用 CLI、已授权的 MCP 和 Python 保存原始字节，检查回执未包含日志标记，并验证零条命中、多条命中、来源变化、已有目标和回执预算不足。加 `--tokens --rounds 31` 可复测 [参数与回执成本](../examples/handoff-v0.6.0.json)，需要 tiktoken。该测试只检查合成样例中的标记。`--report-fields` 不对文件做脱敏。
 
 ## 直接复制命中的原文
 
@@ -353,14 +388,14 @@ assert subprocess.check_output(["./spanpaw.exe", "write", "-", "--from", "captur
 
 ## 改一处配置，再用同一张回执恢复
 
-以下 PowerShell 示例使用 v0.7.1 便携包。从源码构建时，先执行 `cargo build --release --locked`，把 `$sp` 设为 `'.\target\release\spanpaw.exe'`。每次试验使用新的 `scratch.json` 和 `scratch.bak` 文件名。
+使用便携包，或在采用 Cargo 默认构建目录的源码仓库中先执行 `cargo build --release --locked`。每次试验使用新的 `scratch.json` 和 `scratch.bak` 文件名。
 
 ### 1. 用副本预览
 
 键名 `reports/daily` 中的斜杠在 JSON Pointer 里写成 `~1`。这次只把它的字符串值从 `"artifacts"` 改成 `"archived"`。复制步骤会新建试验文件，预览步骤不会生成备份或改动副本。
 
 ```powershell
-$sp = '.\spanpaw.exe'
+$sp = if (Test-Path -LiteralPath '.\Cargo.toml') { '.\target\release\spanpaw.exe' } else { '.\spanpaw.exe' }
 $copy = & $sp write scratch.json --from examples/settings.json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$copy.committed) { throw 'Choose an unused file name' }
 
@@ -506,6 +541,12 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 ## MCP 接入
 
+### MCP 客户端先看什么
+
+- 首次连接先读取服务器说明和工具列表。按启用的工具操作，路径均相对于授权目录。普通调用优先。只读 MCP 默认有五个工具，`sample` 和 `next` 由 CLI 提供。
+- 同一组独立文件用 `io_inspect`、`io_read` 或 `io_search` 的 `resource` 数组。核对每项状态。请求后续页时传单个文件和相应的 `cursor`。
+- 开发版的 `io_pipeline` 只在明确列入 `--tools` 后出现。还要列出计划需要的操作并满足各自的授权条件。失败时先看 `failed` 和 `committed`，已提交的文件仍保留。
+
 **已经用桌面包接入？** 它只读取安装时选择的目录。如果客户端使用 `mcpServers` 配置，可以让 SpanPaw 在本地生成。在包含 `spanpaw.exe` 和 `examples` 的目录运行下面这条命令。
 
 ```powershell
@@ -524,7 +565,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 可从便携包运行 `python -B tools/check_skill.py .\spanpaw.exe`。脚本在一次性工作目录中，通过实际 MCP 调用执行技能里的 JSON 示例，核对分页、修改副本和恢复结果。只想预览时可以说“`$query-local-files` 在 examples 的 incident.zip 里预览把 Requests!C22 改成数字 200，告诉我原值和需要重算的公式数，先别保存”。需要编辑授权才能运行预览。
 
-**v0.7.1 便携包的编辑检查。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
+**在便携包中检查编辑。** 在解压目录执行 `python -B tools/check_codex.py . --exercise-edits`。本机 Codex CLI 会在临时项目中创建日志副本，预览并修改第 21 条记录，核对越界、计划不符和旧版本三种拒绝结果，最后恢复 1,286 字节的原文。测试只给临时输出目录授权，不改日常客户端配置，也不调用模型。
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
@@ -534,15 +575,45 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 {"name":"io_query","arguments":{"resource":"traffic.jsonl","where":["/http/status >= 500"],"pointers":true,"count_by":"service","limit":2,"compact":true}}
 ```
 
-若需要新建文件，先创建 `examples/out`，再把 `--write-root out` 加入上述命令，重新生成配置并重启服务。
-
-MCP 路径始终相对于读取根目录，不能使用 `-`。仅指定 `--write-root` 时，`io_write` 只能在该目录内新建。内联内容解码后最多 64 KiB，大文件请使用 `from`。一次 `tools/call` 的参数示例如下。
+只读配置即可运行以上查询。预期 6 次错误，`api` 3 次，`worker` 2 次，另 1 次在 `other` 中。下面的 `io_read` 用 `range` 指定第 3–5 行。
 
 ```json
 {"name":"io_read","arguments":{"resource":"build.log","view":"lines","range":{"first":3,"last":5},"max_bytes":512}}
 ```
 
+这三行应包含第 4 行的 `error[E0308]`。MCP 要求路径相对于读取根，不能用 `-`。
+
 优先读取 `structuredContent`。兼容文本块包含同样的紧凑 JSON。预算只计算一份 SpanPaw 响应，MCP 包装和重复文本会另外占用上下文。`io_query` 接受 `"where":[{"field":"ms","op":">=","value":200}],"select":["service","ms"]`。
+
+### 在指定目录新建副本
+
+下面是独立的配置示例。确认允许写入后，先准备一个空的 `examples/out` 目录。命令只打印配置。将它合并到客户端，重启服务并确认列出了 `io_query` 和 `io_write`。当前配置只能在 `out` 下新建。
+
+```powershell
+.\spanpaw.exe mcp --root examples --write-root out --tools query,write --print-config
+```
+
+只交付失败记录时，一次调用就够。回执应有 `matches=1`、`committed=true`、`bytes_written=380`。副本保留所有字段。
+
+```json
+{"name":"io_write","arguments":{"resource":"out/failed.txt","from":"jobs.csv","where":["status = failed"],"report_fields":["job","code"]}}
+```
+
+如果需要先审阅再导出，可用 `offsets:true` 只查编号和原始位置。下面的样例命中 `run=a18`，第 2 条记录跨两行，范围 `[34, 91)`。
+
+```json
+{"name":"io_query","arguments":{"resource":"events.csv","where":["stage = build"],"select":["run"],"offsets":true,"max_bytes":512}}
+```
+
+批准保存这条完整记录后，把 `<query.version>` 换成刚才 `structuredContent.version` 的值。区间和长度也应从当次结果取得。以下数字只适用于随包的 `events.csv`。
+
+```json
+{"name":"io_write","arguments":{"resource":"out/selected.csv","from":"events.csv","bytes":"34:91","if_source_version":"<query.version>","expect_bytes":57}}
+```
+
+预期保存 57 字节，不含表头。若收到 `VERSION_CONFLICT`，重新查询并核对选区，不能只更新版本号。
+
+内联输入解码后最多 64 KiB。较大的文件用 `from` 在本地复制。
 
 ### 仅在指定目录允许修改
 
@@ -552,42 +623,35 @@ MCP 路径始终相对于读取根目录，不能使用 `-`。仅指定 `--write
 .\spanpaw.exe mcp --root examples --write-root out --allow-edit --tools inspect,edit --print-config
 ```
 
+这是一套单独的编辑配置。启用后只能调用 `io_inspect` 和 `io_edit`。前面的导出流程需要使用上面的新建配置。预览样例会显示原值，请先确认可以查看。
+
 ```json
 {"name":"io_edit","arguments":{"resource":"jobs.csv","where":["job = build-cli"],"field":"status","text":"reviewed","output":"out/reviewed.csv","dry_run":true,"show_changes":true}}
 ```
 
+应看到第 2 条记录的 `failed` 改为 `reviewed`，`bytes_written=0`。此时没有创建 `out/reviewed.csv`。只要求预览时，到此停止。
+
 在客户端核对预览后，保留 `resource`、`output`、条件和新值，移除 `dry_run`、`show_changes`，将回执的 `plan` 原样传入 `if_plan`。`resource` 可以在读根内，另存路径和备份路径必须在写根内。要改原件，原件也必须在写根内。一次请求仅编辑一个文件。批量修改在 `edits` 中直接传数组。内联编辑参数的字符串合计最多 64 KiB，记录更新限制替换值。MCPB 仍默认只读。
-
-有新建权限时，可直接完成一次筛选和本地摘录。`resource` 仍相对于读取根目录。
-
-```json
-{"name":"io_write","arguments":{"resource":"out/failed.txt","from":"jobs.csv","where":["status = failed"],"report_fields":["job","code"]}}
-```
-
-给 `io_read`、`io_search` 或 `io_query` 加上 `"offsets":true`，即可取得行或记录的原始字节范围。例如先只查询运行编号，再将返回的区间、版本号和长度分别传给 `io_write` 的 `bytes`、`if_source_version` 和 `expect_bytes`。
-
-```json
-{"name":"io_query","arguments":{"resource":"events.csv","where":["stage = build"],"select":["run"],"offsets":true,"max_bytes":512}}
-```
 
 **重复读取。** 对至少 1 MiB 的文件，常驻服务可以在内存中记住已验证的行或记录位置。后续按范围读取时，可直接跳到附近。索引只存坐标，不保存原文。每次操作仍重新打开来源并检查版本。物理行、CSV、TSV、JSONL 和不同编码分别记录。最多保留 8 份索引，每份最多 2048 个位置，坐标合计上限 256 KiB。退出服务后清空。
 
 首次扫描仍要读数据。再次搜索也可能需要扫描整个文件。单次 CLI、标准流、游标续读和指定 `max_scan_bytes` 的读取不使用这份索引。按行传输需提供 `if_source_version` 才能复用。已知字节范围时，可以直接使用 `bytes`。
 
-<details>
-<summary>对照 CLI 命令和 MCP 工具</summary>
+[命令与参数速查](#option-reference) 同时列出 CLI、MCP 和授权条件。
 
-- `inspect` → `io_inspect`　检查资源、视图和版本
-- `read` / `sample` → `io_read`　读取指定范围或样本
-- `search` → `io_search`　查找字面字符串
-- `query` → `io_query`　筛选和统计 XLSX、CSV、TSV、JSONL 和 JSON 对象数组
-- `diff` → `io_diff`　按行或字节位置比较
-- `write` → `io_write`　新建文件、目录或复制原文，另行授权后可追加或替换
-- `edit` → `io_edit`　预览并修改一个文件，或保存修改后的副本
+### 大日志还在扫，先读一份配置
 
-遇到 `state=more` 时，把 `next` 作为 `cursor` 传回。`partial` 表示结果不完整。MCP 的外层消息会额外占用上下文。
+开发版的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-RPC 的 `id` 对应回复。在便携目录运行下面的命令。
 
-</details>
+```powershell
+.\spanpaw.exe mcp --root examples --tools inspect,read,search,query,pipeline --parallel-reads --print-config
+```
+
+命令会打印启动配置。去掉 `--print-config` 就会启动标准流服务。客户端可以先对 `build.log` 发出精确计数的 `io_search`，随即给 `io_read` 发送 `{"resource":"settings.json","full":true}`。两条回复谁先到都可以。有依赖关系的调用请先等到前一步结果。
+
+- 普通任务运行期间，可额外执行一个单路径的简单 `io_inspect` 或 `io_read`。读取使用 `full`、`lines` 或 `bytes`，回复上限不超过 64 KiB。小回复也可能需要长时间扫描，无法保证一定先返回。
+- 查询、搜索、多文件批次、文档解析、流水线仍由原来的工作线程依次执行。该线程处理一条请求时最多再排队一条，排满会暂停接收后续输入。回复按完整 JSON 行写出。输入正常结束时，会处理完已接收的请求。
+- 默认配置保留顺序。这个选项不能与 `--write-root` 或 `--allow-edit` 同用。每条流水线内部仍按步骤执行。没有额外的取消接口，也不提供多个请求共用的文件快照。[实测及原始结果](benchmarks.md#overlap)
 
 ## 状态和恢复
 
@@ -602,3 +666,202 @@ MCP 路径始终相对于读取根目录，不能使用 `-`。仅指定 `--write
 预算不足时，部分输出和未知提交的回执会优先保留状态、已写字节数或提交信息。若连最小回执都放不下，CLI 在标准错误提示，仍保留退出码 5 或 6。管道可能已经收到数据，先核对再重试。MCP 对失败、部分结果和未知提交设置 `isError`。
 
 仅对受信任的本地根目录启用访问。路径检查会拒绝越界、链接、Windows 重解析点、设备名和备用数据流。版本依据文件身份、长度和修改时间，保留这些元数据的改动可能无法检测。路径校验不能代替操作系统隔离。将文件内容视为不可信数据。远程地址返回 `UNSUPPORTED`。旧版 `.doc`、`.xls` 和 `.ppt`仍支持字节读取、比较和复制。
+
+<a id="option-reference"></a>
+
+## 命令与参数速查
+
+命令表来自本版可执行程序的帮助，字段名来自 MCP 工具清单。只列出程序接受的选项。文件格式、视图、权限和参数组合仍会限制实际用法。先运行 `spanpaw help 命令名`，例如 `spanpaw help query`。
+
+- CLI 向操作传入路径，MCP 用相对于根目录的 `resource`。对比时另传 `other`。独立文件可以在 inspect、read、search 中传入 1–64 个路径。
+- MCP 没有单独的 sample 或 next 工具。只读一部分可用 `io_read` 和 `limit`。继续上一个请求时，给原工具传回 `cursor`。`range` 是部分视图可用的 MCP 范围写法。
+- 表中“—”表示没有对应的同名 MCP 请求字段。服务启动选项由客户端配置。创建、编辑和计划各自检查工具列表及授权。
+- 开发版增加 pipeline 和 `mcp --parallel-reads`。CLI 的 `--file`、`--stdin` 用于提交计划，MCP 的 `io_pipeline` 直接接收 `steps` 和可选的 `return`。[查看步骤与限制](pipeline.zh-CN.md)
+- `inspect` 无 `--compact`。发现字段时先核对 `truncated`。只需一项时用 `read --path` 或按位置选择。做多项修改时使用一组 `edits`，坐标全部基于原件。
+
+<!-- spanpaw:options -->
+
+| 要做的事 | CLI | MCP |
+| --- | --- | --- |
+| 识别格式、编码、字段和可用视图 | `inspect` | `io_inspect` |
+| 抽看前几条，判断后续怎么读 | `sample` | — |
+| 按行、页、单元格、路径或字节读取，也能分页读完 | `read` | `io_read` |
+| 搜索原文，取位置、上下文、首个命中或总数 | `search` | `io_search` |
+| 按条件筛行、选列、统计和排名 | `query` | `io_query` |
+| 按行或字节比较，保留变化位置和两侧值 | `diff` | `io_diff` |
+| 新建文件或目录，原样导出，受保护地追加或替换 | `write` | `io_write` |
+| 预览、局部修改、另存和备份 | `edit` | `io_edit` |
+| 从书签继续。MCP 用原调用的 cursor | `next` | — |
+| 复用原始片段并核验导出，仅开发版 | `pipeline` | `io_pipeline` |
+| 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
+| 查看具体命令。用 help --agent 获取速查 | `help` | — |
+
+### 发现与读取
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--root` | 全局 | — | 限制本地路径范围。MCP 启动时必填 |
+| `--as` | inspect, sample, read, search, query, write, edit | `as` | 显式指定格式。query 只接受 csv、tsv、jsonl、json |
+| `--encoding` | inspect, sample, read, search, query, diff, write, edit | `encoding` | 指定文本编码。无 BOM 的 UTF-16 需要指定字节序 |
+| `--delimiter` | inspect, sample, read, search, query, write, edit | `delimiter` | CSV 或 TSV 的单字符分隔符 |
+| `--no-header` | inspect, sample, read, search, query, write, edit | `no_header` | 把第一行当作数据，字段名从 col1 开始 |
+| `--member` | inspect, sample, read, search, query, write, edit | `member` | 选一个 ZIP 成员或 gzip 名称，位置相对于解压内容 |
+| `--sheet` | inspect, sample, read, search, query, write, edit | `sheet` | 按工作表名选择。默认读取第一张可见数据表 |
+| `--fields` | inspect | `fields` | 发现列名、JSON 路径和类型。核对覆盖范围 |
+| `--sample-rows` | inspect | `sample_rows` | JSONL 字段发现抽样 1–1000 行，默认 32 |
+| `--edit-hints` | inspect | `edit_hints` | 在允许编辑时查看适用的修改预览模板 |
+| `--view` | sample, read, search, query, diff | `view` | 切换视图，例如 entries、sheets 或 bytes。取值随操作变化 |
+| `--full` | read | `full` | 按页读完整原文。文本拼接，二进制逐页解码 Base64 |
+| `--max-edge` | read | `max_edge` | 预览图长边上限 1–8192 像素，移除元数据 |
+| `--ocr` | read | `ocr` | 显式启用本地图片或 PDF 识别。每次最多 8 页 |
+
+### 位置与筛选
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--bytes` | sample, read, diff, write, edit | `bytes` | 字节区间从 0 起，START:END 不含终点 |
+| `--lines` | sample, read, search, diff, write, edit | `lines` | 行号从 1 起，区间两端都包含 |
+| `--rows` | sample, read, search, query, write | `rows` | 按记录号选择。表头、嵌入换行和工作表行号会影响位置 |
+| `--pages` | read, edit | `pages` | 按 PDF 页选择，页码从 1 起 |
+| `--paragraphs` | read, edit | `paragraphs` | 按 Word 正文段落选择，段号从 1 起 |
+| `--slides` | read, search, edit | `slides` | 按演示顺序选择幻灯片，从 1 起 |
+| `--cells` | read, search, edit | `cells` | Excel 单元格或矩形区域，例如 C22 或 A22:D22 |
+| `--path` | sample, read, write, edit | `path` | 用 JSON Pointer 定位值。键名里的斜杠写成 ~1 |
+| `--array` | query, write, edit | `array` | 指向要筛选的对象数组，默认根数组 |
+| `--pointers` | query, write, edit | `pointers` | 将 JSON 字段名按指针解释，点号仍是字面字符 |
+| `--contains` | search, write | `contains` | 查找字面文本 |
+| `--where` | query, write, edit | `where` | 筛选条件同时成立。JSON 的 === 区分值类型 |
+| `--select` | query | `select` | 仅返回指定字段。CLI 用逗号分隔，MCP 传数组 |
+| `--count` | search, query | `count` | 只统计匹配项。先核对 exact |
+| `--count-by` | query | `count_by` | 按出现次数排名。核对 missing 和 other |
+| `--first` | search, query | `first` | 首个匹配即返回，不能证明唯一 |
+| `--reverse` | read, search | `reverse` | 按物理行倒序，从末尾第 1 行开始 |
+| `--snippet` | search | `snippet` | 保留首个命中附近的指定字符数 |
+| `--context` | search | `context` | 搭配 first，返回前后各 1–50 行 |
+
+### 回应、分页与预算
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--offsets` | sample, read, search, query | `offsets` | 可用时附原文区间，行和记录包含结束符 |
+| `--locations` | search, query | `locations` | 只要位置，省略值 |
+| `--packed` | diff | `packed` | 按各自偏移量合并稀疏字节差异，避免填入间隙 |
+| `--compact` | sample, read, search, query, diff | `compact` | 省略重复说明，保留定位与续读信息 |
+| `--limit` | sample, read, search, query, diff, next | `limit` | 限制每页条数或显示组数。默认值取决于操作 |
+| `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | 限制单份 JSON 回复的 UTF-8 字节，包含末尾换行 |
+| `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | 按 o200k_base 限制一份回复。协议封装另计 |
+| `--max-scan-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_scan_bytes` | 限制扫描量。检查 partial 或操作错误 |
+| `--cursor` | sample, read, search, query, diff | `cursor` | 沿用相同选择条件，把上次的 next 传回 |
+| `--save-next` | sample, read, search, query, diff, next | — | 将续读信息写入受信任的书签文件 |
+
+### 保存与修改
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--kind` | write | `kind` | 新建文件或目录，默认文件 |
+| `--mode` | write | `mode` | 默认 create。append 和 replace 需要修改授权及保护条件 |
+| `--from` | write | `from` | 指定复制来源。可选择原文范围或完整匹配记录 |
+| `--include-header` | write | `include_header` | 导出 CSV 或 TSV 记录时带原表头 |
+| `--report-fields` | write | `report_fields` | 唯一命中时限制回执字段，副本仍含全部字段 |
+| `--all-matches` | write | `all_matches` | 明确复制全部匹配项，至少要有一条 |
+| `--text` | write, edit | `text` | 按字面值提供文本，包括字符串单元格 |
+| `--json` | write, edit | `json` | JSON 源文本，可表示数字、矩阵或图片操作。MCP 传字符串 |
+| `--base64` | write, edit | `base64` | 提供标准带填充 Base64 编码的原始字节 |
+| `--bom` | write | `bom` | 新建或替换文本文件时添加 Unicode 字节序标记 |
+| `--field` | edit | `field` | 配合 where 修改 CSV 或 TSV 中的指定列 |
+| `--old` | edit | `old` | 指定非空原文，默认只允许一处 |
+| `--new` | edit | `new` | 替换 old 的内容。空字符串移除匹配文本 |
+| `--insert` | edit | `insert` | 在行区间或 Word 段落之前或之后插入 |
+| `--delete` | edit | `delete` | 删除行、字节或清空单元格 |
+| `--edits` | edit | `edits` | 同一原件的多处变更。通常最多 64 项，纯字节区间最多 4096 项 |
+| `--output` | edit | `output` | 另存到未占用的新路径，保留原件 |
+| `--receipt` | write | — | 原始字节写向标准输出时，成功回执发到标准错误 |
+
+### 写入保护
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--dry-run` | write, edit | `dry_run` | 只预览，保留返回的 plan 供审批 |
+| `--show-changes` | edit | `show_changes` | 仅预览时返回前后值片段，可能含敏感信息 |
+| `--if-plan` | write, edit | `if_plan` | 按已审批的 plan 提交，保持路径和参数不变 |
+| `--if-version` | write, edit | `if_version` | 要求被改文件仍符合已知版本 |
+| `--if-source-version` | write | `if_source_version` | 复制前核对来源版本，防止复用过期位置 |
+| `--expect-bytes` | write, edit | `expect_bytes` | 要求最终字节数与预期一致 |
+| `--expect-matches` | write, edit | `expect_matches` | 限定匹配总数，默认要求唯一 |
+| `--backup` | write, edit | `backup` | 修改前把原件保存在未占用的路径 |
+| `--max-input-bytes` | write, edit | `max_input_bytes` | 限制写入输入或编码后的修改内容，区别于回执上限 |
+
+### 流水线与 MCP 服务
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--file` | pipeline | — | 从授权根内的文件读取已检查的计划 |
+| `--stdin` | pipeline | — | 从标准输入读取计划。与 file 二选一 |
+| `--max-ranges` | pipeline | `max_ranges` | 计划内不连续区间总数，默认 262144，上限 1048576 |
+| `--write-root` | mcp | — | 允许在已存在的授权子目录中创建文件 |
+| `--allow-edit` | mcp | — | 配合 write-root 启用受保护的修改 |
+| `--tools` | mcp | — | 仅公开逗号分隔的工具名单，流水线需显式选择 |
+| `--structured-only` | mcp | — | 客户端能读取 structuredContent 时省去重复 JSON 文本 |
+| `--parallel-reads` | mcp | — | 只读服务允许独立的小型读取并发返回。按请求 ID 匹配 |
+| `--print-config` | mcp | — | 打印含本机路径的配置，不修改客户端 |
+| `--client` | mcp | — | 选择配置格式，支持 codex、vscode、claude |
+
+### 帮助
+
+| CLI 参数 | 适用命令 | MCP 字段 | 用法 |
+| --- | --- | --- | --- |
+| `--help` | 全局 | — | 显示所选命令的完整帮助 |
+| `--version` | spanpaw | — | 打印当前程序版本 |
+| `--agent` | help | — | 只在 help 后使用，打印适合 Agent 的短示例 |
+
+<!-- /spanpaw:options -->
+
+## 开发版性能与缓存
+
+**开发版性能提示** 读取普通 JSON 数组的后续页时，复用原来的 MCP 会话和返回的 `next`。对 128 KiB 至 32 MiB 的本地 UTF-8 JSON，第一页校验完整文档。服务最多记住 64 个已发出的续读标记及其数组边界、文件版本和系统变更时间，不保留数组内容。续读时重新打开文件并核对请求。无筛选的小页会参考前面记录的大小预读，遇到长记录再按需扩展。标记未知或被淘汰、换进程、其他编码、压缩包成员、聚合查询、带 `max_scan_bytes` 或无法获取变更时间时，仍走常规读取和游标校验。`SPANPAW_NO_CACHE=1` 可关闭这项优化。版本过期会导致游标失效。
+
+批量读取可提交 1 至 64 个路径。满足条件且至少 8 个文件的批次使用最多 8 个工作线程准备有限大小的结果，再按请求顺序组装。注意总预算和每个文件的状态。密集的 UTF-8 JSONL 计数和导出可用最多 4 个线程，在 4 MiB 窗口中处理完整记录。标准流、提前返回和不确定的记录走常规读取。MCP 默认按顺序处理各次请求。[只读服务可同时接收一项独立的小读取](#大日志还在扫先读一份配置)。
+
+同一文件有多处变更时，把互不重叠的操作放进 `edits` 或 `--edits -`。审核后按计划提交会暂存完整结果。备份可以在最终内容复核时同步写出。使用 `if_version` 时，如果每处替换都保持原来的字节宽度，程序会核对这些区间，全部相同就跳过暂存。真正发生修改时仍在目标目录写完整副本，追加也一样。
+
+<a id="v070-checks"></a>
+
+## v0.7.0 的 15 个修复怎么核对
+
+先看 `state` 和 `exact`。遗漏信息描述的是当前选择中需要人工复查的位置。`partial` 的计数只表示已确认的命中，CLI 返回 5。搜索得到 0 条时也要检查这些字段。
+
+| 报告 | 读取或写入时的变化 |
+| --- | --- |
+| [#6](https://github.com/yiguoyi1/SpanPaw/issues/6) | **PDF 编码**　优先使用 `ToUnicode`。遇到带 `ActualText` 的标记内容时采用替代文字，避免把同一批字形重复拼入。替代文字不能直接当作可编辑的绘制指令。 |
+| [#7](https://github.com/yiguoyi1/SpanPaw/issues/7) | **PDF 位置**　根据文字位置、方向和字宽处理跨文字块的空格与换行。上下行的 `12` 和 `34` 保持分开，同一行的 `RESULT 12` 和 `48` 能连续搜索。Word 在汉字和英文或数字之间加入的小幅排版间距不会自动变成空格，真实空格仍保留。间距判断依赖字体和坐标，复杂分栏仍应对照页面。 |
+| [#8](https://github.com/yiguoyi1/SpanPaw/issues/8) | **PDF 表单**　读取可见字段的文本、选项和支持的勾选状态，缺值时尝试外观流。`form_fields` 记录读到的字段数。密码字段不输出明文。遇到不能解释的可见域，检查 `form_omissions.pages`。暂不填写表单。 |
+| [#9](https://github.com/yiguoyi1/SpanPaw/issues/9) | **Word 符号**　识别常见 Symbol、Wingdings 系列符号。无法映射的符号保留 U+FFFC 占位，段号见 `symbol_omissions.paragraphs`。 |
+| [#10](https://github.com/yiguoyi1/SpanPaw/issues/10) | **Word 拼音**　保留注音的底字，跳过读音。“长沙”可以按原词检索。 |
+| [#11](https://github.com/yiguoyi1/SpanPaw/issues/11) | **Excel 数字**　对保存为冗长小数或科学计数法的浮点值使用可还原的短十进制表示。`rate = 0.07` 和 `rate <= 0.07` 都能匹配 `7.0000000000000007E-2`。纯整数字面值和 CSV、JSON 的十进制比较规则保留。 |
+| [#12](https://github.com/yiguoyi1/SpanPaw/issues/12) | **Excel 图表页**　`read book.xlsx --view sheets` 区分 `kind: worksheet` 和 `kind: chartsheet`。默认读写第一张可见的数据工作表。图表页只能列出，不能选单元格。 |
+| [#13](https://github.com/yiguoyi1/SpanPaw/issues/13) | **Excel 共享公式**　按目标单元格平移相对引用，保留绝对引用。只读填充区域中的一格也能取到公式。计算结果仍取自保存的缓存，改动后在表格软件中重算。 |
+| [#14](https://github.com/yiguoyi1/SpanPaw/issues/14) | **PPT 公式**　读取受支持的 Office 数学公式，跳过重复的兼容图层。`math_omissions.slides` 列出需要查看原式的幻灯片号。 |
+| [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP 成员名**　无明确标记时尝试解码旧版中文成员名。`name_encoding_inferred: true` 表示存在推断。已确认 GBK 时，用 `search pack.zip --view entries --encoding gbk --contains 报告 --count` 核对。配合 `--member` 时，`--encoding` 针对成员内容。 |
+| [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **无 BOM 的 UTF-16**　默认文本搜索遇到空字节会提示核对编码。已知字节序时加 `--encoding utf-16le` 或 `utf-16be`。若原件确为含空字节的 UTF-8，可明确指定 `--encoding utf-8`。 |
+| [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK 表格**　CSV、TSV 字段解码失败时提示检查编码。确认后加 `--encoding gbk`，`--as csv` 只指定格式。 |
+| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **短横线**　`--contains "--- FAIL"` 和 `--text "-5"` 可直接传值。字面文本与开关同名时，用 `--text=--dry-run`，另传 `--dry-run` 才会预览。 |
+| [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **标准输出**　`write - --from input.txt --lines 1 --encoding gbk --receipt` 先检查回执预算。预算不足时不会输出数据字节。管道已接收的数据无法撤回，遇到其他错误先检查接收端。 |
+| [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　根据识别框距离拼接相邻汉字，保留英文单词间隔和较宽的栏间距。`实验报告编号 73122` 中的汉字可以连读。结果仍受图像清晰度和已安装语言影响。 |
+
+## 核对文档里的单位、编号和公式
+
+v0.7.1 也保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
+
+- **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
+- **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。
+- **Excel** · 以工作表中看到的 `A_x0001_B` 查询。共享字符串、内联字符串和缓存的字符串公式结果按文本元素还原一次。`_x005F_x0001_` 表示字面文本 `_x0001_`。公式表达式原样保留。
+- **Word** · 排版制表位不产生正文字符。正文里的 Tab、行首 Tab 和定位制表符会保留。搜索 Tab 只匹配实际包含该字符的段落。
+- **Word 公式** · 正文中的原生公式（OMML）保留 `37.5±0.08 mg/L`、`p<0.001` 等文字。普通分式和上下标按 `(12)/(34)`、`(x)^(2)`、`(A)_(9)` 展开，不求值。矩阵、无分数线的堆叠等暂不支持的结构会让该条公式显示为占位符 U+FFFC，避免把两边的数字拼起来。
+
+正文项的 `math_omitted:true` 提醒你核对原公式。`math_omissions.total` 统计当前选区从续读起点往后受影响的段落数，`math_omissions.paragraphs` 最多列出前 8 个段号。同段多处遗漏只计一次。搜索没有命中时也要看这个字段。受影响的搜索计数返回 `state=partial`、`exact=false`（CLI 退出码 5），只能报告已匹配的段数。用 `read 文件.docx --paragraphs 4` 核对第 4 段的上下文，公式本身请在原文中查看。
+
+## 从 AgentIO 0.3.1 迁移
+
+程序名由 `aio` 改为 `spanpaw`，Windows 使用 `spanpaw.exe`。在新程序所在目录执行 `.\spanpaw.exe mcp --root examples --print-config --client codex`，把 `examples` 换成获准读取的目录。用生成的 `spanpaw` 配置替换该项目原来的 `agentio` 条目，保留其他服务。若原来限制了工具范围，生成配置时也要传入相同的 `--tools` 参数。重新检查写入权限后再重启客户端。`io_read`、`io_query` 等工具名保持不变。
+
+同一根目录下，源文件和选择未变化时，`.\spanpaw.exe next page2.aio` 仍可读取 0.3.1 的书签。新书签使用 `spanpaw_page` 标识，建议保存为 `page2.spanpaw`。旧版程序无法读取新格式。遇到 `STALE_CURSOR` 时从原选择重新开始。

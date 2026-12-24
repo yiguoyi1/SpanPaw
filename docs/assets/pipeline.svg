@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="244" viewBox="0 0 920 244" role="img" aria-labelledby="title desc">
+<title id="title">Filter, export and verify in one call</title><desc id="desc">Local JSONL · 256 MiB · Filter by status / Original bytes · 128 MiB · 8,192 source spans / Verified receipt · 189 tokens · Source bytes match</desc>
+<style>
+svg{--paper:#fff9ef;--ink:#50352d;--note:#735348;--line:#e6ccae;--card:#fffefa;
+    --rose:#ffe3eb;--berry:#8f3353;--pink:#e57596;--sky:#e0efff;--blue:#23547f;
+    --denim:#659ed2;--honey:#ffedba;--amber:#80500e;--rail:#f1e8df;
+    font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif}
+path{stroke-linejoin:round;stroke-linecap:round}
+@media(prefers-color-scheme:dark){
+svg{--paper:#272029;--ink:#ffede4;--note:#ecd3c6;--line:#6c535c;--card:#372b34;
+    --rose:#5a3045;--berry:#ffd1df;--pink:#ffa0bc;--sky:#223f5e;--blue:#d2eaff;
+    --denim:#97c7fd;--honey:#543818;--amber:#ffdd91;--rail:#53404b}}
+</style>
+<rect x="1" y="1" width="918" height="242" rx="22" fill="var(--paper)" stroke="var(--line)" stroke-width="1.5"/>
+<text x="460" y="39" font-size="25" fill="var(--ink)" font-weight="700" text-anchor="middle">Filter, export and verify in one call</text>
+<rect x="18" y="58" width="268" height="138" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<rect x="35" y="74" width="50" height="50" rx="14" fill="var(--sky)"/>
+<path d="M49 84 h15 l8 8 v22 h-23 z M64 84 v9 h8" fill="none" stroke="var(--blue)" stroke-width="2.2"/>
+<path d="M55 99 h11" fill="none" stroke="var(--blue)" stroke-width="2.3"/>
+<path d="M55 105 h11" fill="none" stroke="var(--blue)" stroke-width="2.3"/>
+<text x="97" y="106" font-size="20" fill="var(--blue)" font-weight="600" text-anchor="start">Local JSONL</text>
+<text x="39" y="152" font-size="31" fill="var(--ink)" font-weight="700" text-anchor="start">256 MiB</text>
+<text x="39" y="179" font-size="18" fill="var(--note)" font-weight="500" text-anchor="start">Filter by status</text>
+<path d="M295 127 h21 m-7 -7 l7 7 -7 7" fill="none" stroke="var(--note)" stroke-width="2.8"/>
+<rect x="326" y="58" width="268" height="138" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<rect x="343" y="74" width="50" height="50" rx="14" fill="var(--rose)"/>
+<rect x="354" y="85" width="28" height="6" rx="3" fill="var(--berry)"/>
+<rect x="354" y="96" width="28" height="6" rx="3" fill="var(--pink)"/>
+<rect x="354" y="107" width="28" height="6" rx="3" fill="var(--berry)"/>
+<text x="405" y="106" font-size="20" fill="var(--berry)" font-weight="600" text-anchor="start">Original bytes</text>
+<text x="347" y="152" font-size="31" fill="var(--ink)" font-weight="700" text-anchor="start">128 MiB</text>
+<text x="347" y="179" font-size="18" fill="var(--note)" font-weight="500" text-anchor="start">8,192 source spans</text>
+<path d="M603 127 h21 m-7 -7 l7 7 -7 7" fill="none" stroke="var(--note)" stroke-width="2.8"/>
+<rect x="634" y="58" width="268" height="138" rx="16" fill="var(--card)" stroke="var(--line)" stroke-width="1.5"/>
+<rect x="651" y="74" width="50" height="50" rx="14" fill="var(--honey)"/>
+<path d="M662 100 l10 10 18 -22" fill="none" stroke="var(--amber)" stroke-width="4.5"/>
+<text x="713" y="106" font-size="20" fill="var(--amber)" font-weight="600" text-anchor="start">Verified receipt</text>
+<text x="655" y="152" font-size="31" fill="var(--ink)" font-weight="700" text-anchor="start">189 tokens</text>
+<text x="655" y="179" font-size="18" fill="var(--note)" font-weight="500" text-anchor="start">Source bytes match</text>
+<text x="460" y="227" font-size="17" fill="var(--note)" font-weight="500" text-anchor="middle">Median CLI reply · 6 runs · o200k_base</text>
+</svg>

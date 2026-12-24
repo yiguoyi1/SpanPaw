@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "id": "errors", "op": "query", "resource": "examples/traffic.jsonl",
+      "pointers": true, "where": ["/http/status >= 500"],
+      "expect_count": 6, "return": "ref"
+    },
+    {
+      "id": "export", "op": "write", "resource": "failed.jsonl",
+      "from_ref": "errors"
+    },
+    {
+      "id": "verify", "op": "diff", "resource": "failed.jsonl",
+      "from_ref": "errors", "expect_equal": true
+    }
+  ],
+  "return": ["export", "verify"]
+}

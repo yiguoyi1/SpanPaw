@@ -36,8 +36,8 @@ pub(super) fn base(fmt: Format, extra: &str) -> Parts {
     parts
 }
 
-fn check(data: &[u8], fmt: Format, pkg: &mut Package) -> Result<()> {
-    let mut zip = crate::archive::open_zip(data)?;
+fn check(fmt: Format, pkg: &mut Package) -> Result<()> {
+    let zip = &mut pkg.archive;
     let mut names = HashSet::new();
     let blocked = || {
         Fault::unsupported(
@@ -130,9 +130,11 @@ fn check(data: &[u8], fmt: Format, pkg: &mut Package) -> Result<()> {
     }
     Ok(())
 }
-fn pack(raw: Option<&[u8]>, mut parts: Parts) -> Result<Vec<u8>> {
+fn pack(pkg: Option<Package<'_>>, mut parts: Parts) -> Result<Vec<u8>> {
     if parts.is_empty() {
-        return raw.map(<[u8]>::to_vec).ok_or_else(bad);
+        return pkg
+            .map(|p| p.archive.into_inner().into_inner().to_vec())
+            .ok_or_else(bad);
     }
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     let mut total = 0usize;
@@ -148,8 +150,8 @@ fn pack(raw: Option<&[u8]>, mut parts: Parts) -> Result<Vec<u8>> {
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
-    if let Some(bytes) = raw {
-        let mut src = crate::archive::open_zip(bytes)?;
+    if let Some(package) = pkg {
+        let mut src = package.archive;
         out.set_raw_comment(src.comment().into());
         for i in 0..src.len() {
             let file = src.by_index_raw(i).map_err(|_| bad())?;
@@ -180,8 +182,8 @@ pub(crate) fn run(
     report: &mut Report,
 ) -> Result<Vec<u8>> {
     let mut pkg = raw.map(Package::new).transpose()?;
-    if let (Some(data), Some(pkg)) = (raw, &mut pkg) {
-        check(data, fmt, pkg)?;
+    if let Some(pkg) = &mut pkg {
+        check(fmt, pkg)?;
     }
     let parts = match fmt {
         Format::Word => text::word(pkg.as_mut(), job, report)?,
@@ -192,5 +194,5 @@ pub(crate) fn run(
     if let Job::Edit(steps) = job {
         report.check(steps)?;
     }
-    pack(raw, parts)
+    pack(pkg, parts)
 }

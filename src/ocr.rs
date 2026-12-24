@@ -102,7 +102,7 @@ pub fn read(
     if len > MAX_DOCUMENT as u64 {
         return Err(Fault::limit("OCR input exceeds 32 MiB."));
     }
-    let bytes = input.bytes(len as usize, true)?;
+    let bytes = input.bytes(len as usize)?;
     let pdf = bytes.starts_with(b"%PDF-");
     let count = if pdf {
         crate::document::pdf_page_count(&bytes)?

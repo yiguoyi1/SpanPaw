@@ -25,6 +25,7 @@ examples/bench-v0.1.0.jsonl binary -eol
 *.bin binary
 *.py text eol=lf
 *.csv text eol=lf
+*.tsv text eol=lf
 examples/windows-jobs.csv binary -eol
 *.log text eol=lf
 *.txt text eol=lf

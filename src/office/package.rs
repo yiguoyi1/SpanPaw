@@ -12,7 +12,9 @@ use std::{
 };
 
 pub(super) struct Package<'a> {
-    archive: zip::ZipArchive<Cursor<&'a [u8]>>,
+    // Reuse this validated index for raw entry checks and passthrough.
+    // Expanded parts must still go through part() and its shared allowance.
+    pub(super) archive: zip::ZipArchive<Cursor<&'a [u8]>>,
     remaining: usize,
 }
 impl<'a> Package<'a> {

@@ -1,10 +1,10 @@
 [package]
 name = "spanpaw"
-version = "0.7.1"
+version = "0.8.0-dev.1"
 license-file = "LICENSE"
 edition = "2021"
 rust-version = "1.85"
-description = "Bounded, source-aware local I/O for AI agents over CLI and MCP"
+description = "Search local files, cite exact positions and preview edits with token budgets for AI agents via CLI and MCP"
 repository = "https://github.com/yiguoyi1/SpanPaw"
 publish = false
 

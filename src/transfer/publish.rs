@@ -30,18 +30,18 @@ impl<'a> Location<'a> {
         if name.is_empty() || name == "-" {
             return Err(Fault::arg("Expected a local file path."));
         }
-        let path = scope.resolve(name, true)?;
-        let parent = scope.open_dir(path.parent().ok_or_else(Fault::denied)?)?;
-        if create && path.try_exists()? {
+        let (path, parent, exists) = scope.destination(name)?;
+        if create && exists {
             return Err(Fault::exists());
+        }
+        if !create && !exists {
+            return Err(Fault::conflict());
         }
         Ok(Self { name, path, parent })
     }
     fn confirm(&self, scope: &Scope) -> Result<()> {
-        let current = scope.resolve(self.name, true)?;
-        if current != self.path
-            || scope::identity(&self.parent)? != scope::identity(&scope.open_dir(self.dir()?)?)?
-        {
+        let (current, parent, _) = scope.destination(self.name)?;
+        if current != self.path || scope::identity(&self.parent)? != scope::identity(&parent)? {
             return Err(Fault::denied());
         }
         Ok(())
@@ -104,9 +104,54 @@ pub(super) struct Stage {
     pub(super) source_digest: Option<[u8; 32]>,
     // Non-overlapping, equal-width ranges can prove equality without hashing.
     compared: Option<bool>,
-    written: u64,
+    pub(super) written: u64,
     exact_size: Option<u64>,
 }
+impl Stage {
+    fn new(
+        temp: Option<NamedTempFile>,
+        hashing: bool,
+        exact_size: Option<u64>,
+        compared: Option<bool>,
+    ) -> Self {
+        Self {
+            temp,
+            written: 0,
+            digest: hashing.then(Sha256::new),
+            compared,
+            source_digest: None,
+            exact_size,
+        }
+    }
+
+    /// A reviewed edit can fork this state at the first byte it changes.
+    pub(super) fn plan_digest(&self) -> Sha256 {
+        self.digest
+            .clone()
+            .expect("a reviewed stage always hashes its output")
+    }
+
+    /// Validate the exact stream sent to the temporary backup. Do this
+    /// under the same update lock as a plain content recheck, and never
+    /// install a copy that failed to match the reviewed original.
+    fn backup(
+        old: &mut Original,
+        temp: NamedTempFile,
+        expected: Option<[u8; 32]>,
+    ) -> Result<NamedTempFile> {
+        let mut out = Self::new(Some(temp), expected.is_some(), Some(old.stamp.len), None);
+        old.file.rewind()?;
+        copy::exact(&mut &old.file, &mut out, old.stamp.len)?;
+        out.flush()?;
+        if out.written != old.stamp.len
+            || out.digest.map(|h| <[u8; 32]>::from(h.finalize())) != expected
+        {
+            return Err(Fault::conflict());
+        }
+        Ok(out.temp.expect("backup stage"))
+    }
+}
+
 impl Write for Stage {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let n = match &mut self.temp {
@@ -132,6 +177,16 @@ struct Staged {
     stamp: Stamp,
 }
 impl Staged {
+    fn observed(scope: &Scope, path: &mut TempPath, id: [u8; 16]) -> Result<Stamp> {
+        let stamp = scope.publication_stamp(path)?;
+        if stamp.file_id() != id {
+            // The name now belongs to another file. Dropping the old
+            // TempPath must not remove the newly observed replacement.
+            path.disable_cleanup(true);
+            return Err(Fault::conflict());
+        }
+        Ok(stamp)
+    }
     fn close(
         scope: &Scope,
         temp: NamedTempFile,
@@ -144,16 +199,16 @@ impl Staged {
             temp.as_file().sync_all()?;
         }
         // The final modification time becomes visible on Windows after close.
-        let path = temp.into_temp_path();
-        let (file, stamp) = scope.open_stamped(&path)?;
-        if scope::identity(&file)? != id || stamp.len != expected {
+        let mut path = temp.into_temp_path();
+        let stamp = Self::observed(scope, &mut path, id)?;
+        if stamp.len != expected {
             return Err(Fault::conflict());
         }
         Ok(Self { path, stamp })
     }
-    fn install(self, scope: &Scope, dst: &Location, overwrite: bool) -> Result<()> {
+    fn install(mut self, scope: &Scope, dst: &Location, overwrite: bool) -> Result<()> {
         dst.confirm(scope)?;
-        if scope.open_stamped(&self.path)?.1 != self.stamp {
+        if Self::observed(scope, &mut self.path, self.stamp.file_id())? != self.stamp {
             return Err(Fault::conflict());
         }
         if overwrite {
@@ -164,8 +219,8 @@ impl Staged {
                 .map_err(|e| Fault::from(e.error))?;
         }
         if !scope
-            .open_stamped(&dst.path)
-            .is_ok_and(|(_, stamp)| stamp == self.stamp)
+            .publication_stamp(&dst.path)
+            .is_ok_and(|stamp| stamp == self.stamp)
         {
             return Err(Fault::unknown());
         }
@@ -256,9 +311,6 @@ impl<'a> Destination<'a> {
             let path = if output.is_some() {
                 scope.resolve(req.resource(), false)?
             } else {
-                if !dst.path.try_exists()? {
-                    return Err(Fault::conflict());
-                }
                 dst.path.clone()
             };
             let (file, stamp) = scope.open_stamped(&path)?;
@@ -342,18 +394,12 @@ impl<'a> Destination<'a> {
             || compared.is_none()
                 && existing.is_some_and(|old| exact_size.is_none_or(|n| n == old.stamp.len))
                 && self.req.s("mode") != Some("append");
-        Ok(Stage {
-            temp: if self.dry || compared == Some(false) {
-                None
-            } else {
-                Some(self.dst.temp(existing)?)
-            },
-            written: 0,
-            digest: hashing.then(Sha256::new),
-            compared,
-            source_digest: None,
-            exact_size,
-        })
+        let temp = if self.dry || compared == Some(false) {
+            None
+        } else {
+            Some(self.dst.temp(existing)?)
+        };
+        Ok(Stage::new(temp, hashing, exact_size, compared))
     }
     pub(super) fn original(&mut self) -> Result<(&mut File, u64)> {
         let old = self.old.as_mut().ok_or_else(Fault::conflict)?;
@@ -388,11 +434,23 @@ impl<'a> Destination<'a> {
         Ok(())
     }
     pub(super) fn finish(
+        self,
+        out: Stage,
+        receipt: Value,
+        budget: Budget,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<Value> {
+        self.finish_checked(out, receipt, budget, verify, &|_| Ok(()))
+    }
+    /// A caller returning several receipts can check its enclosing budget
+    /// while even a planned backup is still reversible.
+    pub(super) fn finish_checked(
         mut self,
         mut out: Stage,
         mut receipt: Value,
         budget: Budget,
         verify: impl FnOnce() -> Result<()>,
+        accept: &dyn Fn(&Value) -> Result<()>,
     ) -> Result<Value> {
         out.flush()?;
         let req = self.req;
@@ -505,6 +563,9 @@ impl<'a> Destination<'a> {
         }
         // A budget refusal is still reversible here, including the backup.
         ensure_budget(budget, &receipt)?;
+        if self.backup.is_none() {
+            accept(&receipt)?;
+        }
         let _lock = if let Some(old) = self.old.as_ref().filter(|_| replacing) {
             let lock = platform::lock(&self.dst.path)?;
             if scope::version(&lock)? != old.stamp.version() {
@@ -516,21 +577,26 @@ impl<'a> Destination<'a> {
             None
         };
         verify()?;
-        self.check()?;
-        if let Some(old) = &mut self.old {
-            if req.s("if_plan").is_some() && Some(old.digest()?) != before {
-                return Err(Fault::conflict());
-            }
+        // A backup or a second full digest creates a separate interval
+        // before the final check. Ordinary creates go straight to install.
+        // Do not reuse a path check across a copy or a callback.
+        if self.backup.is_some() || self.old.is_some() && req.s("if_plan").is_some() {
+            self.check()?;
         }
         if let (Some(backup), Some(old)) = (&self.backup, &mut self.old) {
-            let mut file = backup.temp(Some(old))?;
-            old.file.rewind()?;
-            copy::exact(&mut &old.file, &mut file, old.stamp.len)?;
+            let expected = if req.s("if_plan").is_some() {
+                Some(before.ok_or_else(Fault::conflict)?)
+            } else {
+                None
+            };
+            let file = backup.temp(Some(old))?;
+            let file = Stage::backup(old, file, expected)?;
             let copy = Staged::close(self.scope, file, old.stamp.len, Some(old))?;
             // A backup has a new file identity. Return that exact version so
             // undo can guard both inputs without trusting a later inspection.
             receipt["backup_version"] = copy.stamp.version().into();
             ensure_budget(budget, &receipt)?;
+            accept(&receipt)?;
             self.check()?;
             copy.install(self.scope, backup, false).map_err(|mut e| {
                 if e.code == "COMMIT_UNKNOWN" {
@@ -538,9 +604,17 @@ impl<'a> Destination<'a> {
                 }
                 e
             })?;
+        } else if let Some(old) = &mut self.old {
+            if req.s("if_plan").is_some() && Some(old.digest()?) != before {
+                return Err(Fault::conflict());
+            }
         }
         // Once created, never delete a backup on a later commit failure.
-        self.check()
+        // install re-resolves the destination and checks the held parent
+        // immediately before publication. Check the original here as well.
+        self.old
+            .as_ref()
+            .map_or(Ok(()), |old| old.check(self.scope))
             .and_then(|()| staged.install(self.scope, &self.dst, replacing))
             .map_err(|mut e| {
                 if let Some(b) = self.backup {
@@ -549,5 +623,87 @@ impl<'a> Destination<'a> {
                 e
             })?;
         Ok(receipt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_an_unpublished_copy_checks_length_and_keeps_cleanup() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let file = NamedTempFile::new_in(tmp.path()).unwrap();
+        let name = file.path().to_owned();
+        let mut output = file;
+        output.write_all(b"checked").unwrap();
+        let staged = Staged::close(&scope, output, 7, None).unwrap();
+        assert_eq!(fs::read(&name).unwrap(), b"checked");
+        drop(staged);
+        assert!(!name.exists());
+
+        let file = NamedTempFile::new_in(tmp.path()).unwrap();
+        let name = file.path().to_owned();
+        assert!(Staged::close(&scope, file, 7, None).is_err());
+        assert!(!name.exists());
+    }
+
+    #[test]
+    fn a_replaced_stage_is_neither_published_nor_unlinked() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let dst = Location::open(&scope, "result.bin", true).unwrap();
+        let mut temp = dst.temp(None).unwrap();
+        temp.write_all(b"first").unwrap();
+        let staged = Staged::close(&scope, temp, 5, None).unwrap();
+        let name = staged.path.to_path_buf();
+        let parked = tmp.path().join("parked.bin");
+        fs::rename(&name, &parked).unwrap();
+        fs::write(&name, b"other").unwrap();
+        let failure = staged.install(&scope, &dst, false).unwrap_err();
+        assert_eq!(failure.code, "VERSION_CONFLICT");
+        assert!(!dst.path.exists());
+        assert_eq!(fs::read(parked).unwrap(), b"first");
+        assert_eq!(fs::read(name).unwrap(), b"other");
+    }
+
+    #[test]
+    fn backup_digest_covers_the_bytes_sent_to_the_temporary_copy() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let path = tmp.path().join("file.bin");
+        let mut bytes = vec![b'x'; 256 * 1024 + 3];
+        fs::write(&path, &bytes).unwrap();
+        let (file, stamp) = scope.open_stamped(&path).unwrap();
+        let mut old = Original { path, file, stamp };
+        let temp = NamedTempFile::new_in(tmp.path()).unwrap();
+        let wanted = Sha256::digest(&bytes).into();
+        let copy = Stage::backup(&mut old, temp, Some(wanted)).unwrap();
+        assert_eq!(fs::read(copy.path()).unwrap(), bytes);
+        let temp = NamedTempFile::new_in(tmp.path()).unwrap();
+        let stale = temp.path().to_owned();
+        *bytes.last_mut().unwrap() = b'y';
+        let wrong = Sha256::digest(&bytes).into();
+        assert_eq!(
+            Stage::backup(&mut old, temp, Some(wrong)).unwrap_err().code,
+            "VERSION_CONFLICT"
+        );
+        assert!(!stale.exists());
     }
 }

@@ -95,12 +95,12 @@ async def exercise(program, root, writable):
 
 async def structured(program, root):
     env = {k: os.environ[k] for k in ("TEMP", "TMP", "TMPDIR") if k in os.environ}
-    args = ["mcp", "--root", str(root), "--tools", "inspect,query,write",
+    args = ["mcp", "--root", str(root), "--tools", "inspect,query,write,pipeline",
             "--write-root", "out", "--structured-only"]
     server = StdioServerParameters(command=str(program), args=args, env=env)
     async with Client(server, read_timeout_seconds=15) as client:
         listing = await client.list_tools()
-        assert {t.name for t in listing.tools} == {"io_inspect", "io_query", "io_write"}
+        assert {t.name for t in listing.tools} == {"io_inspect", "io_query", "io_write", "io_pipeline"}
 
         async def call(name, options, error=False):
             reply = await client.call_tool(name, options)
@@ -125,7 +125,24 @@ async def structured(program, root):
         expected = b"".join(data[r["start"]:r["end"]] for r in ranges)
         assert receipt["matches"] == 3 and receipt["bytes_written"] == len(expected)
         assert (root / write["resource"]).read_bytes() == expected
-        print(f"MCP {client.protocol_version} verified one-copy results and disjoint record export")
+        steps = [
+            {**opts, "id": "pick", "op": "query", "return": "ref"},
+            {"id": "save", "op": "write", "resource": "out/evidence.jsonl", "from_ref": "pick"},
+            {"id": "check", "op": "query", "resource": "out/evidence.jsonl",
+             "count": True, "expect_count": "pick"},
+        ]
+        proof = await call("io_pipeline", {"steps": steps})
+        assert proof["committed"] == ["save"] and set(proof["results"]) == {"check"}
+        assert proof["results"]["check"]["count"] == 3
+        assert (root / "out/evidence.jsonl").read_bytes() == expected
+        # A failed check after a committed creation is visible as a tool error.
+        steps[1]["resource"] = steps[2]["resource"] = "out/published.jsonl"
+        steps[2]["expect_count"] = 4
+        failure = await call("io_pipeline", {"steps": steps}, error=True)
+        assert failure["state"] == "partial" and failure["error"]["code"] == "MATCH_COUNT"
+        assert failure["failed"] == "check" and failure["committed"] == ["save"]
+        assert (root / "out/published.jsonl").read_bytes() == expected
+        print(f"MCP {client.protocol_version} verified disjoint exports and pipeline outcomes")
 
 
 async def edits(program, root):
@@ -161,6 +178,26 @@ async def edits(program, root):
         print(f"MCP {client.protocol_version} verified scoped edits, plan conflict and saved CSV")
 
 
+async def concurrent_reads(program, root):
+    env = {k: os.environ[k] for k in ("TEMP", "TMP", "TMPDIR") if k in os.environ}
+    server = StdioServerParameters(command=str(program), env=env, args=[
+        "mcp", "--root", str(root), "--parallel-reads", "--tools", "inspect,read,search"])
+    async with Client(server, read_timeout_seconds=15) as client:
+        assert {t.name for t in (await client.list_tools()).tools} == {"io_read", "io_inspect", "io_search"}
+        for _ in range(4):
+            scan, read, meta = await asyncio.gather(
+                client.call_tool("io_search", {"resource": "build.log", "contains": "ERROR", "count": True}),
+                client.call_tool("io_read", {"resource": "jobs.csv", "full": True}),
+                client.call_tool("io_inspect", {"resource": "jobs.csv"}))
+            for result in (scan, read, meta):
+                assert not result.is_error
+                assert json.loads(result.content[0].text) == result.structured_content
+            assert scan.structured_content["count"] == 1
+            assert read.structured_content["text"].encode() == (root / "jobs.csv").read_bytes()
+            assert meta.structured_content["version"] == read.structured_content["version"]
+        print(f"MCP {client.protocol_version} verified concurrent read-only calls")
+
+
 async def main(binary):
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as temp:
         root = Path(temp).resolve()
@@ -172,6 +209,7 @@ async def main(binary):
             shutil.copyfile(EXAMPLES / filename, root / filename)
         (root / "out").mkdir()
         await exercise(binary, root, False)
+        await concurrent_reads(binary, root)
         await exercise(binary, root, True)
         await structured(binary, root)
         await edits(binary, root)

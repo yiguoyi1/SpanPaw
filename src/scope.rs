@@ -11,10 +11,35 @@ pub struct Scope {
     root: PathBuf,
     writable: Option<PathBuf>,
     pub mcp: bool,
+    pub batch_worker: bool,
     pub allow_edit: bool,
     pub checkpoints: crate::checkpoints::Cache,
+    pub arrays: Option<crate::query::document::ArrayCache>,
     pub extraction: crate::extraction::Cache,
     root_id: [u8; 16],
+}
+
+/// Validation only, never an execution capability. On Windows the directory
+/// handle denies delete sharing for the lifetime of a single preflight. On
+/// Unix an open directory can be renamed, so recheck its name for every path.
+pub(crate) struct Preflight<'a> {
+    pub(crate) scope: &'a Scope,
+    #[cfg(windows)]
+    _root: File,
+}
+impl Preflight<'_> {
+    pub(crate) fn check(&self, name: &str, write: bool) -> Result<()> {
+        #[cfg(not(windows))]
+        let _root = self.scope.anchor()?;
+        self.scope.resolve_checked(name, write).map(drop)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Entry {
+    Directory,
+    File,
+    Absent,
 }
 
 fn check_local(name: &str) -> Result<()> {
@@ -93,7 +118,15 @@ fn local_dir(p: &Path) -> Result<()> {
     Ok(())
 }
 
-fn checked_open(p: &Path, dir: bool, root: &Path) -> Result<(File, Metadata)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Content,
+    Directory,
+    Publication,
+}
+
+fn checked_open(p: &Path, access: Access, root: &Path) -> Result<(File, Metadata)> {
+    let dir = access == Access::Directory;
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(windows)]
@@ -107,6 +140,10 @@ fn checked_open(p: &Path, dir: bool, root: &Path) -> Result<(File, Metadata)> {
             // Hold the parent in place during create and publish, including on Windows.
             opts.access_mode(FILE_READ_ATTRIBUTES)
                 .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        } else if access == Access::Publication {
+            // This handle is only used for identity, time, size and containment.
+            // Readers and checks of readable sources still request data access.
+            opts.access_mode(FILE_READ_ATTRIBUTES);
         }
     }
     #[cfg(unix)]
@@ -175,8 +212,8 @@ fn checked_open(p: &Path, dir: bool, root: &Path) -> Result<(File, Metadata)> {
     Ok((f, m))
 }
 
-fn file_open(p: &Path, dir: bool, root: &Path) -> Result<File> {
-    checked_open(p, dir, root).map(|(f, _)| f)
+fn file_open(p: &Path, access: Access, root: &Path) -> Result<File> {
+    checked_open(p, access, root).map(|(f, _)| f)
 }
 
 pub fn identity(f: &File) -> Result<[u8; 16]> {
@@ -223,6 +260,33 @@ pub(crate) fn member_tag(outer: &str, name: &str, bytes: &[u8]) -> String {
         .finalize();
     URL_SAFE_NO_PAD.encode(&digest[..16])
 }
+// Version already includes identity, length and mtime. Additionally check the
+// metadata change time so that restoring an old mtime won't revive cached positions or evidence.
+#[cfg(unix)]
+pub(crate) fn change_time(file: &File) -> Option<(i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = file.metadata().ok()?;
+    Some((m.ctime(), m.ctime_nsec()))
+}
+#[cfg(windows)]
+pub(crate) fn change_time(file: &File) -> Option<(i64, i64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+    };
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: the handle is live; the class, output type and its size agree.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    (ok != 0 && info.ChangeTime != 0).then_some((info.ChangeTime, 0))
+}
+
 #[derive(PartialEq, Eq)]
 pub(crate) struct Stamp {
     id: [u8; 16],
@@ -236,6 +300,9 @@ impl Stamp {
             len: m.len(),
             modified: m.modified()?,
         })
+    }
+    pub(crate) fn file_id(&self) -> [u8; 16] {
+        self.id
     }
     pub fn version(&self) -> String {
         // Keep the existing v1 version tokens and saved cursors compatible.
@@ -279,16 +346,17 @@ impl Scope {
                 return Err(Fault::denied());
             }
         }
-        let root_id = identity(&file_open(&root, true, &root)?)?;
+        let root_id = identity(&file_open(&root, Access::Directory, &root)?)?;
+        let caching = mcp && std::env::var_os("SPANPAW_NO_CACHE").is_none();
         let mut scope = Self {
             root,
             writable: None,
             mcp,
+            batch_worker: false,
             allow_edit: !mcp,
             checkpoints: Default::default(),
-            extraction: crate::extraction::Cache::new(
-                mcp && std::env::var_os("SPANPAW_NO_CACHE").is_none(),
-            ),
+            arrays: caching.then(Default::default),
+            extraction: crate::extraction::Cache::new(caching),
             root_id,
         };
         scope.writable = if !mcp {
@@ -331,24 +399,63 @@ impl Scope {
         }
         Ok(())
     }
+    fn anchor(&self) -> Result<File> {
+        let root = self.open_dir(&self.root)?;
+        if identity(&root)? != self.root_id {
+            return Err(Fault::denied());
+        }
+        Ok(root)
+    }
+    pub(crate) fn preflight(&self) -> Result<Preflight<'_>> {
+        Ok(Preflight {
+            scope: self,
+            #[cfg(windows)]
+            _root: self.anchor()?,
+        })
+    }
     /// Only a destination's final path component may be missing.
     pub fn resolve(&self, name: &str, write: bool) -> Result<PathBuf> {
-        let (path, _) = self.resolve_parts(name, write)?;
-        if !write {
+        let _root = self.anchor()?;
+        self.resolve_checked(name, write)
+    }
+    fn resolve_checked(&self, name: &str, write: bool) -> Result<PathBuf> {
+        let (path, _) = self.walk(name, write)?;
+        if write {
+            let parent = path.parent().ok_or_else(Fault::denied)?;
+            let resolved = fs::canonicalize(parent)?;
+            if !resolved.starts_with(&self.root) || !self.can_create(&resolved) {
+                return Err(Fault::denied());
+            }
+        } else {
             self.check(&path)?;
         }
         Ok(path)
     }
-    // Used only by Resource. Both possible opens perform containment
-    // checks on the live handle before exposing any file data.
-    pub(crate) fn resolve_input(&self, name: &str) -> Result<(PathBuf, bool)> {
-        self.resolve_parts(name, false)
+    /// Keep the parent that proved containment. Its live canonical path must
+    /// be within the (possibly narrower) canonical write grant. The presence
+    /// bit is for early errors only, never permission to overwrite a file.
+    pub(crate) fn destination(&self, name: &str) -> Result<(PathBuf, File, bool)> {
+        let root = self.anchor()?;
+        let (path, entry) = self.walk(name, true)?;
+        let dir = path.parent().ok_or_else(Fault::denied)?;
+        let grant = self.writable.as_deref().ok_or_else(Fault::denied)?;
+        let parent = if dir == self.root && grant == self.root {
+            root
+        } else {
+            file_open(dir, Access::Directory, grant)?
+        };
+        Ok((path, parent, entry != Entry::Absent))
     }
-    fn resolve_parts(&self, name: &str, write: bool) -> Result<(PathBuf, bool)> {
+    // Resource opens the file or directory and checks the actual handle.
+    pub(crate) fn resolve_input(&self, name: &str) -> Result<(PathBuf, bool)> {
+        let _root = self.anchor()?;
+        let (path, entry) = self.walk(name, false)?;
+        Ok((path, entry == Entry::Directory))
+    }
+    // Called only under a checked, live root. Check every component and
+    // retain the result of the final lookup for both reads and writes.
+    fn walk(&self, name: &str, write: bool) -> Result<(PathBuf, Entry)> {
         check_local(name)?;
-        if identity(&file_open(&self.root, true, &self.root)?)? != self.root_id {
-            return Err(Fault::denied());
-        }
         let input = Path::new(name);
         let relative = if input.is_absolute() {
             if self.mcp {
@@ -368,7 +475,7 @@ impl Scope {
             input
         };
         let mut path = self.root.clone();
-        let mut is_directory = true;
+        let mut entry = Entry::Directory;
         let mut parts = relative.components().peekable();
         while let Some(part) = parts.next() {
             match part {
@@ -379,49 +486,58 @@ impl Scope {
             let last = parts.peek().is_none();
             match fs::symlink_metadata(&path) {
                 Ok(m) => {
-                    is_directory = m.is_dir();
-                    if is_link(&m) || !is_directory && (!m.is_file() || !last) {
+                    if is_link(&m) {
                         return Err(Fault::denied());
                     }
+                    entry = if m.is_dir() {
+                        Entry::Directory
+                    } else if m.is_file() && last {
+                        Entry::File
+                    } else {
+                        return Err(Fault::denied());
+                    };
                 }
-                Err(e) if write && last && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if write && last && e.kind() == std::io::ErrorKind::NotFound => {
+                    entry = Entry::Absent;
+                }
                 Err(e) => return Err(e.into()),
             }
         }
-        if write {
-            if !self.can_create(&path) || path == self.root {
-                return Err(Fault::denied());
-            }
-            let parent = path.parent().ok_or_else(Fault::denied)?;
-            self.check(parent)?;
-            if !self.can_create(&fs::canonicalize(parent)?) {
-                return Err(Fault::denied());
-            }
+        if write && (!self.can_create(&path) || path == self.root) {
+            return Err(Fault::denied());
         }
-        Ok((path, is_directory))
+        Ok((path, entry))
     }
     // Use the metadata already obtained from the checked live handle.
     pub fn open_stamped(&self, p: &Path) -> Result<(File, Stamp)> {
-        let (file, meta) = checked_open(p, false, &self.root)?;
+        let (file, meta) = checked_open(p, Access::Content, &self.root)?;
         let stamp = Stamp::read(&file, &meta)?;
         Ok((file, stamp))
     }
-    pub fn for_inspection(&self) -> Self {
+    /// Only for new siblings and their final names. This does not grant a
+    /// content handle and must not be used to validate a readable input.
+    pub(crate) fn publication_stamp(&self, p: &Path) -> Result<Stamp> {
+        let (file, meta) = checked_open(p, Access::Publication, &self.root)?;
+        Stamp::read(&file, &meta)
+    }
+    pub fn for_batch_worker(&self) -> Self {
         Self {
             root: self.root.clone(),
             writable: self.writable.clone(),
             mcp: self.mcp,
+            batch_worker: true,
             allow_edit: self.allow_edit,
             root_id: self.root_id,
             checkpoints: Default::default(),
+            arrays: None,
             extraction: crate::extraction::Cache::new(false),
         }
     }
     pub fn open_file(&self, p: &Path) -> Result<File> {
-        file_open(p, false, &self.root)
+        file_open(p, Access::Content, &self.root)
     }
     pub fn open_dir(&self, p: &Path) -> Result<File> {
-        file_open(p, true, &self.root)
+        file_open(p, Access::Directory, &self.root)
     }
     pub fn relative(&self, p: &Path) -> Result<String> {
         let path = p.strip_prefix(&self.root).map_err(|_| Fault::denied())?;
@@ -442,6 +558,64 @@ impl Scope {
 mod stamp_tests {
     use super::*;
     use std::io::Write;
+    #[cfg(windows)]
+    #[test]
+    fn publication_metadata_never_needs_a_content_reader() {
+        use std::io::Read;
+        let root = std::env::var_os("TEST_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = tempfile::tempdir_in(root).unwrap();
+        fs::write(dir.path().join("stage.bin"), b"value").unwrap();
+        let scope = Scope::open(dir.path(), false, None).unwrap();
+        let path = scope.resolve("stage.bin", false).unwrap();
+        let (mut handle, meta) = checked_open(&path, Access::Publication, &scope.root).unwrap();
+        let stamp = Stamp::read(&handle, &meta).unwrap();
+        assert_eq!(
+            stamp.version(),
+            scope.open_stamped(&path).unwrap().1.version()
+        );
+        assert_eq!(
+            handle.read(&mut [0]).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    fn a_second_request_must_see_a_replaced_root_and_keep_the_write_grant() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("in"), b"1").unwrap();
+        let scope = Scope::open(&root, true, Some("out")).unwrap();
+        {
+            let verified = scope.preflight().unwrap();
+            verified.check("in", false).unwrap();
+            verified.check("out/data", true).unwrap();
+            assert!(verified.check("data", true).is_err());
+        }
+        let (_, parent, exists) = scope.destination("out/data").unwrap();
+        assert!(!exists);
+        drop(parent);
+        assert!(scope.destination("data").is_err());
+        fs::write(root.join("out/data"), b"present").unwrap();
+        assert!(scope.destination("out/data").unwrap().2);
+        fs::rename(&root, tmp.path().join("old")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("in"), b"2").unwrap();
+        assert!(scope.resolve_input("in").is_err());
+        assert!(scope.destination("out/data").is_err());
+        assert!(scope
+            .preflight()
+            .and_then(|p| p.check("in", false))
+            .is_err());
+    }
+
     #[test]
     fn comparisons_retain_the_wire_version_and_detect_replaced_names() {
         let root = std::env::var_os("TEST_TMPDIR")

@@ -173,7 +173,7 @@ fn scan(
             return Ok(true);
         }
         if let (Some(buckets), Some(col)) = (&mut counts.groups, group) {
-            buckets.add(row.get(col).cloned())?;
+            buckets.add(row.get(col))?;
         } else {
             counts.total += 1;
         }

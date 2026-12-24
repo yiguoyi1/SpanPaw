@@ -8,12 +8,13 @@ use ::image::{
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
     DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Limits,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 use std::io::Cursor;
 
 #[cfg(windows)]
 mod windows_jpeg;
+#[cfg(windows)]
+pub(crate) use windows_jpeg::preview_session;
 
 const MAX_ALLOC: u64 = 256 * 1024 * 1024;
 
@@ -188,15 +189,8 @@ fn render(data: &[u8], edge: u32, mut out: Value, budget: Budget) -> Result<Payl
         out["width"] = image.width().into();
         out["height"] = image.height().into();
         out["image_bytes"] = encoded.len().into();
-        if encoded.len() <= budget.base64_input_limit() {
-            out["data_b64"] = STANDARD.encode(&encoded).into();
-            match budget.try_pack(out) {
-                Ok(payload) => return Ok(payload),
-                Err(mut value) => {
-                    value.as_object_mut().unwrap().remove("data_b64");
-                    out = value;
-                }
-            }
+        if let Some(payload) = budget.pack_image(&out, &encoded) {
+            return Ok(payload);
         }
         if side == floor {
             return Err(Fault::budget());

@@ -1,4 +1,342 @@
-# SpanPaw v0.7.1 · 性能复验 / Reproduce the benchmarks
+# SpanPaw · 性能复验 / Reproduce the benchmarks
+
+[中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Pipeline](#pipeline) · [Paging & batches](#pages) · [Parallel reads](#overlap) · [Editing](#edits) · [Routes](#routes) · [Scaling](#scaling) · [Previews](#preview-cost)
+
+## 当前接入开销 / Current interface costs
+
+[读数与内容指纹](../examples/agent-interface-v0.8.0-dev.1.json)来自本次 v0.8.0-dev.1 的帮助、Skill 和实际 MCP 工具清单。下文的八组性能数据保留各自的测试构建信息。两份开发构建版本号相同，帮助文案不同。
+
+[Interface measurements](../examples/agent-interface-v0.8.0-dev.1.json) describe the current v0.8.0-dev.1 brief, skill and live MCP schemas. The eight benchmark reports below retain the fingerprint of their own test binary. The two development builds have different help text.
+
+| 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
+| --- | ---: | ---: |
+| `help --agent` | 404 | — |
+| `skills/query-local-files/SKILL.md` | 543 | — |
+| `llms.txt` | 701 | — |
+| `--tools read` | 649 | 58 |
+| `--tools query` | 576 | 44 |
+| 默认只读 / Default read-only | 2396 | 58 |
+| `--write-root out` | 3076 | 68 |
+| `--write-root out --allow-edit` | 4020 | 88 |
+| `--write-root out --tools query,diff,write,pipeline` | 2168 | 66 |
+
+MCP 各行统计 `tools/list` 的紧凑 UTF-8 JSON `tools` 数组。会话说明另计。未包含协议封装、调用结果或客户端添加的内容。前三行分别统计完整文本，包括末尾换行。
+
+Each MCP row counts the compact UTF-8 JSON array in `tools/list`. Instructions have their own column. The protocol envelope, calls, results and client-side formatting are excluded. The first three rows count the entire text, including the final line ending.
+
+同一快照另测了两种配置中单个 `io_pipeline` 定义的大小，下面只统计该工具对象。它包含在完整工具清单中，不要重复相加。实际是否重复发送取决于客户端。
+
+The same snapshot also measures the single `io_pipeline` object under two profiles. It is already included when counting the entire tool array. How often it is transmitted depends on the client.
+
+| 启动选项 / Server options | 字节 / Bytes | o200k_base |
+| --- | ---: | ---: |
+| `--tools search,pipeline --structured-only` | 1399 | 386 |
+| `--write-root out --tools query,search,write,diff,pipeline --structured-only` | 2196 | 592 |
+
+```sh
+python -B tools/check_entrypoints.py ./target/release/spanpaw --tokens
+```
+
+默认模式用字节数和 SHA-256 检查文本与清单。加 `--tokens` 时用 tiktoken 重新计数，`--measure` 仅把新测量打印到标准输出。请先审核差异再更新快照。
+
+By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to recount with tiktoken or `--measure` to print a candidate snapshot for review.
+
+## v0.8.0-dev.1 · 开发版 / Development build
+
+以下八组数据来自同一份 Windows x64 程序，SHA-256 为 `d9af2d062776b564d1578ab61cbd3a221818be4d6d66a00411ad7778d5329083`。合成样例与项目封面、文件系统热缓存、本地磁盘。每轮校验通过才收录。CLI 含进程启动，已初始化的 MCP 含本地往返。除非另有说明，时间为毫秒中位数，1 MiB = 1,048,576 字节。逻辑 I/O 含文件缓存、标准流和运行库，不能推算物理磁盘流量。工作集是整个进程的峰值，CPU 时间会受系统时钟粒度影响。
+
+All eight reports use the same Windows x64 executable. Synthetic fixtures and the project cover, warm filesystem cache, local storage. Each method must pass independent checks. CLI includes process launch. Resident MCP includes local request and response handling after initialization. Unless noted, time is median elapsed milliseconds. Peak working set covers the process lifetime. Windows process counters include pipes, cached I/O and runtime activity. CPU time has coarse resolution. Treat the raw samples as observations on one host.
+
+Python 3.12.14 · jq 1.8.2 · ripgrep 15.2.0 · tiktoken 0.14.0 (`o200k_base`) · openpyxl 3.1.5 · python-docx 1.2.0 · XlsxWriter 3.2.9.
+
+<a id="pipeline"></a>
+
+### 筛选、交付和核验 / Selection, delivery and verification
+
+[完整测量 / Raw measurements](../examples/pipelines-v0.8.0-dev.1.json) · [计算脚本 / Harness](../tools/compare_pipelines.py) · [运行示例](pipeline.zh-CN.md) · [Run a plan](pipeline.md)
+
+每行 256 字节，16 条命中 1 条。JSONL 保留空格和超过双精度连续整数范围的 ID。文本为 LF 日志。小样本 64 行，8 MiB 为 32,768 行。每组预热 3 轮，固定种子交错 21 轮。每次在计时外把全部输出逐字节跟独立生成的期望结果比较。各方法交付相同字节，写入保护、同步和附带元数据的成本有所不同。
+
+Each 256-byte row has a one-in-16 match rate. The JSONL contains whitespace and IDs above 2^53. The log fixture uses LF. Three warmups, then 21 interleaved rounds per case. The harness compares every output byte with an independently built answer outside the timer. The same output bytes can involve different validation, synchronization and publication guarantees.
+
+- `single` 仅导出。 `checked` 再从输出计数。 `nested` 通过 `/http/status` 筛选再计数。 `log` 筛选 `ERROR` 再计数。 `two` 和 `log_two` 导出两份并互比。后两项要证明两份相同。原文核验另见下方 256 MiB 组。
+- `single` exports once. `checked` also reopens the export and counts rows. `nested` uses `/http/status` and recounts. `log` matches `ERROR` and recounts. `two` and `log_two` compare two outputs with each other. The 256 MiB case below verifies the original spans.
+- 直接调用先执行一次 `write --all-matches`。需要两份时用 `if_source_version` 复制小文件，再做差异比较。MCP 两列均用同一常驻进程。Python 常驻组直接在进程内执行，无 RPC。rg + Python 由 rg 选行，已载入的 Python 复制并核对。jq 使用 `-bRr` 和 `fromjson`，保留命中行的原始写法。
+- Direct calls use a single filtered write. A second copy uses the first output’s version as a guard and then compares the files. Both MCP variants share a server. Warm Python runs in process. The rg + Python row uses rg to filter and resident Python to copy and compare. jq selects raw LF lines using `-bRr` and `fromjson`.
+
+| Input | Task | CLI plan | CLI direct | Python CLI | Warm Python | External CLI | MCP direct → plan (ms) | Tokens direct → plan |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 KiB | `single` | 9.9 | 9.8 | 31.2 | 0.4 | jq 8.2 | 1.1 → 1.4 | 124 → 158 |
+| 16 KiB | `checked` | 9.9 | 18.0 | 31.4 | 1.2 | jq 16.2 | 1.4 → 1.5 | 191 → 136 |
+| 16 KiB | `two` | 10.9 | 28.2 | 39.5 | 2.4 | — | 2.4 → 2.6 | 328 → 175 |
+| 16 KiB | `log` | 9.8 | 17.4 | 32.0 | 1.1 | rg 14.0 | 1.3 → 1.5 | 184 → 134 |
+| 16 KiB | `nested` | 9.8 | 17.7 | 30.5 | 1.1 | jq 16.1 | 1.3 → 1.5 | 194 → 142 |
+| 8 MiB | `single` | 15.4 | 14.7 | 94.2 | 62.8 | jq 241.4 | 5.5 → 6.1 | 123 → 157 |
+| 8 MiB | `checked` | 61.4 | 62.0 | 144.5 | 115.7 | jq 296.0 | 18.8 → 19.0 | 189 → 136 |
+| 8 MiB | `two` | 67.8 | 107.9 | 196.8 | 156.3 | — | 32.0 → 20.7 | 325 → 175 |
+| 8 MiB | `log` | 21.7 | 21.5 | 55.1 | 19.4 | rg 17.6 | 7.4 → 7.9 | 186 → 136 |
+| 8 MiB | `nested` | 33.4 | 32.0 | 118.5 | 88.8 | jq 277.4 | 12.9 → 12.8 | 198 → 144 |
+| 64 MiB | `log_two` | 36.9 | 48.3 | 164.7 | 127.7 | rg + Python 57.3 | 25.8 → 23.9 | 313 → 166 |
+
+#### 模型可见内容 / Model-facing payload
+
+8 MiB 输入，最后一行 64 MiB。下表各栏取各自中位数。每轮先将所有调用的 `{name, arguments}` 紧凑 JSON 与 `structuredContent` 紧凑 JSON（含末尾换行）分开分词，再汇总。版本字符串会变，故两列中位数之和偶尔相差一个 token。未计入 JSON-RPC 信封、模型推理、提示和客户端包装。每个真实客户端的总费用和耗时仍待独立测量。
+
+8 MiB inputs, with 64 MiB on the last row. Count compact tool names and arguments, plus compact structured results with a trailing newline. Columns are independent medians. Varying version strings can make the sum of the medians differ from the median total. These figures exclude JSON-RPC envelopes, client wrappers, prompts, inference and billing. They measure fixed tool sequences. They cannot establish model task success rates.
+
+| Task | Calls | Request tokens | Reply tokens | Total tokens | Process read MiB | Process write MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `single` | 1 → 1 | 33 → 58 | 90 → 99 | 123 → 157 | 8.0 → 8.0 | 0.5 → 0.5 |
+| `checked` | 2 → 1 | 56 → 82 | 133 → 54 | 189 → 136 | 8.5 → 8.5 | 0.5 → 0.5 |
+| `two` | 3 → 1 | 101 → 104 | 224 → 71 | 325 → 175 | 9.5 → 9.0 | 1.0 → 1.0 |
+| `log` | 2 → 1 | 54 → 80 | 132 → 56 | 186 → 136 | 8.5 → 8.5 | 0.5 → 0.5 |
+| `nested` | 2 → 1 | 63 → 89 | 135 → 55 | 198 → 144 | 8.5 → 8.5 | 0.5 → 0.5 |
+| `log_two` | 3 → 1 | 92 → 96 | 222 → 70 | 313 → 166 | 76.0 → 72.0 | 8.0 → 8.0 |
+
+`--tools query,search,write,diff,pipeline --write-root out --structured-only` 下，额外的 `io_pipeline` 定义为 592 token。若整个会话只发一次，按每个 `two` 省 150 token 计算，需要 4 次。若每轮重发定义，应重新计算。该计时快照保留了当时的帮助文本计数。当前入口成本见本文开头。
+
+The extra `io_pipeline` schema costs 592 tokens under those grants. At 150 tokens saved per `two` task, 4 uses cover a single schema transmission. Repeated schema transmission changes the economics.
+
+#### 回读原件 / Verify against the original
+
+256 MiB JSONL，16 KiB 一行，CRLF，隔行命中。三种命令都要交付 128 MiB，逐段与原件比对。共 6 轮，轮换顺序。程序内版本与字节核对计时，外部 SHA-256 复验另计。SpanPaw 记录 8,192 段，在首次筛选时暂存结果，核验时再读源文件。Python 分别重做筛选和保留紧凑整数偏移。CLI 回复上限 256 token，实测 184–194，中位数 189。
+
+Each fresh process selects every other 16 KiB CRLF record, writes 128 MiB and verifies bytes against the 256 MiB source. Six runs with rotating order. Source checks and byte comparison are timed. The harness verifies SHA-256 separately. SpanPaw stages during selection and reopens 8,192 original ranges. Python either repeats the predicate or reuses packed integer offsets. Receipt tokens include the final newline.
+
+| Method | ms | Min–max ms | CPU ms | Peak MiB | Read MiB | Write MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `pipeline` | 175.7 | 170.7–177.6 | 164.1 | 9.9 | 512.0 | 128.0 |
+| `python` | 948.2 | 931.6–969.1 | 906.3 | 11.9 | 640.4 | 128.0 |
+| `python_offsets` | 550.1 | 542.6–554.5 | 523.4 | 12.2 | 640.4 | 128.0 |
+
+<a id="pages"></a>
+
+### 分页和多文件 / Paging and file groups
+
+[分页数据 / Pages](../examples/json-pages-v0.8.0-dev.1.json) · [分页脚本](../tools/compare_json_pages.py) · [批量数据 / File groups](../examples/file-groups-v0.8.0-dev.1.json) · [批量脚本](../tools/compare_file_groups.py)
+
+**普通 JSON。** 30 MiB 文件有 30,720 条记录。令 `array:"/rows"`，只取 `id,status`。每条分页序列新开一个已初始化的服务，含首页首次读入。预热 2 组，交错 15 组。每一页核对字段、行号、游标终止情况和版本，偏移组另核对左闭右开区间。Python 首次加载后保留解析对象，每次核对文件状态。SpanPaw 首次完整验证，之后按本会话签发的游标和文件版本从对应位置继续。续页统计合并了 1,485 或 1,785 次调用。
+
+**Ordinary JSON.** Project `id,status` from `/rows` in a 30 MiB document with 30,720 entries. Each sequence starts with a freshly initialized server. Timing includes first load. Two warmup sequences and 15 interleaved trials. Check every value, row, cursor termination, version and requested half-open byte range. Python retains the full parsed tree and checks file metadata per call. SpanPaw validates once and resumes at a server-issued cursor after checking the file. Later page percentiles pool the individual calls after page one.
+
+| Pages × rows | Method | Total ms | First ms | Later p50 | Later p95 | Later p99 | Peak MiB | Read MiB | Write MiB | CPU ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 × 1 | `python_cached` | 75.75 | 70.83 | 0.04 | 0.11 | 0.20 | 101.9 | 30.0 | 0.02 | 78.13 |
+| 100 × 1 | `spanpaw` | 45.04 | 22.89 | 0.20 | 0.42 | 0.56 | 37.9 | 30.4 | 0.02 | 46.88 |
+| 100 × 1 | `spanpaw_offsets` | 42.10 | 20.77 | 0.19 | 0.39 | 0.56 | 37.9 | 30.4 | 0.03 | 31.25 |
+| 100 × 20 | `python_cached` | 81.13 | 73.44 | 0.06 | 0.14 | 0.25 | 101.9 | 30.0 | 0.11 | 78.13 |
+| 100 × 20 | `spanpaw` | 49.07 | 22.42 | 0.23 | 0.44 | 0.56 | 37.9 | 32.3 | 0.12 | 46.88 |
+| 100 × 20 | `spanpaw_offsets` | 45.99 | 20.71 | 0.23 | 0.48 | 0.72 | 37.9 | 32.3 | 0.17 | 46.88 |
+| 120 × 256 | `python_cached` | 123.95 | 74.10 | 0.41 | 0.55 | 0.73 | 101.9 | 30.0 | 1.61 | 109.38 |
+| 120 × 256 | `spanpaw` | 103.20 | 21.12 | 0.67 | 0.86 | 1.06 | 37.9 | 60.2 | 1.61 | 78.13 |
+| 120 × 256 | `spanpaw_offsets` | 111.44 | 21.52 | 0.74 | 0.91 | 1.14 | 37.9 | 60.2 | 2.53 | 93.75 |
+
+读取完整数组时，首轮验证和后续窗口都计入 I/O。若应用反复访问同一个小对象且内存充足，保留 Python 对象的续页开销更低。新进程、未知游标、版本不符、显式扫描限制等均不会直接使用快速续页。
+
+The full pass includes initial validation and subsequent window reads. Retaining a Python object pays off on repeated access if memory allows. A different server, unknown cursor, stale version or explicit scan cap prevents direct resumption from the cached boundary.
+
+**一次请求多个路径。** 一组读完 64 份带 CRLF 和 Unicode 的 1 KiB 文件，另一组在 16 份 4 MiB 日志逐份数包含 `ERROR` 的行，共 7,680 行。预热 3 轮，正式 101 轮。核对所有文件的文本或计数，含零命中。Python 直接返回路径和值。SpanPaw 同时返回每个文件的状态和版本。rg 使用 `-F -c --include-zero`。读取和写入列单位为 MiB，四舍五入为 0.00 时请查原始字节。
+
+**One request, many paths.** Read 64 complete 1 KiB Unicode/CRLF files or count matching lines in 16 logs of 4 MiB each. Three warmups and 101 shuffled trials. Verify each path, including zero counts and lines containing two hits. Python returns names and values, SpanPaw includes file state and version metadata. rg uses fixed-string line counts. CPU is the mean per task to reduce timer quantization. Rounded 0.00 MiB entries may include small transfers.
+
+| Task | Method | p50 ms | p95 ms | p99 ms | Peak MiB | Read MiB | Write MiB | Mean CPU ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| read | `python_cli` | 35.25 | 39.09 | 41.21 | 12.5 | 0.45 | 0.06 | 26.9 |
+| read | `spanpaw_cli` | 13.57 | 15.32 | 15.82 | 8.7 | 0.06 | 0.07 | 24.6 |
+| read | `spanpaw_mcp` | 4.70 | 5.91 | 6.22 | 9.3 | 0.06 | 0.07 | 16.1 |
+| read | `python_stdio` | 3.76 | 4.47 | 5.38 | 12.3 | 0.06 | 0.06 | 4.5 |
+| search | `python_cli` | 118.43 | 129.10 | 135.36 | 11.4 | 64.39 | 0.00 | 109.2 |
+| search | `spanpaw_cli` | 12.74 | 14.43 | 14.73 | 10.2 | 64.00 | 0.00 | 27.7 |
+| search | `rg_cli` | 12.82 | 14.59 | 15.26 | 7.1 | 64.00 | 0.00 | 31.6 |
+| search | `spanpaw_mcp` | 4.15 | 4.78 | 5.23 | 10.8 | 64.00 | 0.00 | 27.2 |
+| search | `python_stdio` | 89.91 | 102.20 | 114.15 | 11.5 | 64.00 | 0.00 | 89.9 |
+
+<a id="overlap"></a>
+
+### 扫描期间的第二个请求 / Independent reads during a scan
+
+[逐次计时 / Timings](../examples/overlap-v0.8.0-dev.1.json) · [脚本 / Harness](../tools/compare_overlap.py)
+
+**测试内容。** 客户端把两条请求连续写入同一条管道，先对 128 MiB 日志精确计数，再读一份 1 KiB 的 UTF-8 配置。两条消息发完才开始收回复。计时从发送前开始，到客户端逐条解析完回复为止。每个客户端预热 3 轮，正式 101 轮，固定种子打乱方法顺序。逐次核对请求 ID、配置中的中文和 CRLF，以及 524,288 行中 32,768 行包含 `ERROR`。一行出现两次仍只算一行。
+
+**Method.** A client writes two requests together, scan first and config second. Time runs from before sending through parsing each response. Three warmups and 101 measured pairs per method, in seeded shuffled order. Verify both IDs, the full 1 KiB UTF-8 config including CRLF, and 32,768 matching lines out of 524,288 in the 128 MiB log. Each matching line contains `ERROR` twice. All times are milliseconds. “First” counts trials where the config arrived before the count.
+
+| Method | First | Config p50 | p95 | p99 | Scan p50 | p95 | p99 | Both p50 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `spanpaw_serial` | 0/101 | 23.88 | 26.02 | 26.51 | 23.69 | 25.83 | 26.34 | 23.88 | 26.02 | 26.51 |
+| `spanpaw_parallel` | 101/101 | 0.42 | 0.62 | 0.76 | 24.06 | 26.10 | 28.17 | 24.06 | 26.10 | 28.17 |
+| `python_thread` | 101/101 | 0.28 | 0.90 | 1.16 | 179.59 | 194.65 | 202.40 | 179.59 | 194.65 | 202.40 |
+| `python_rg` | 101/101 | 0.35 | 0.52 | 0.56 | 59.65 | 63.38 | 64.18 | 59.65 | 63.38 | 64.18 |
+
+**边界。** SpanPaw 使用 `--structured-only`，另校验版本、完成状态和计数精确性。常驻 Python 程序用线程池执行计数，主线程读配置。其一按行扫描，其二每次启动一次 `rg -F -c`。Python 只回传请求值。两条请求相互独立，结果顺序可以变化。默认串行列仅供解释等待时间。若客户端每次都等待回复才发送下一条，无法利用重叠执行。
+
+**Scope.** SpanPaw uses `--structured-only` and also checks versions, completion and exactness. Both resident Python peers return only requested values. They read the config in the main thread while one worker either iterates lines or starts a new ripgrep process per scan. The sequential default illustrates queueing. This experiment measures independent calls already in flight. It says nothing about model inference time or clients that issue calls one at a time.
+
+<a id="edits"></a>
+
+### 写入和修改 / Editing and publication
+
+[逐轮数据 / Raw samples](../examples/edits-v0.8.0-dev.1.json) · [脚本 / Harness](../tools/compare_edits.py)
+
+**1 GiB 日志。** 中间覆盖 10 字节或末尾追加一行 100 字节。3 轮交错，重置和全文件哈希检查在计时外。Win32 原位写，`_sync` 含刷新。Python 另测刷新临时结果再替换。SpanPaw 采用完整暂存。版本提交不含另行查询版本的时间，预览加提交用独立调用，备份也校验原文。最后一次源内容核对与备份复制可共用读流。整个文件仍需写入。进程读写字节含回执。
+
+**1 GiB log.** Overwrite 10 bytes in the middle or append a 100-byte line. Three shuffled rounds. Reset and hash verification outside the timer. Win32 writes directly, with a flush for `_sync`. Python also has a staged, flushed variant. SpanPaw stages a full file. Known-version calls exclude version lookup. Plans use a separate preview and commit. The final source check can share the read pass that makes the backup. A backup still writes another copy. Process transfer bytes include receipts.
+
+| Operation | Strategy | Median ms | Read B | Write B |
+| --- | --- | ---: | ---: | ---: |
+| edit | `win32` | 0.09 | 0 | 10 |
+| edit | `win32_sync` | 3.67 | 0 | 10 |
+| edit | `py_sync` | 13.56 | 0 | 10 |
+| edit | `py_stage_sync` | 1202.93 | 1073741824 | 1073741824 |
+| edit | `sp_version` | 1298.97 | 1073742165 | 1073742540 |
+| edit | `sp_plan` | 3108.88 | 3221226108 | 1073743460 |
+| edit | `sp_backup` | 1849.49 | 2147484028 | 2147484534 |
+| edit | `sp_backup_plan` | 3524.74 | 3221226186 | 2147485552 |
+| edit | `sp_output` | 404.41 | 1073742155 | 1073742540 |
+| append | `win32` | 0.24 | 0 | 100 |
+| append | `win32_sync` | 3.47 | 0 | 100 |
+| append | `py_sync` | 3.51 | 0 | 100 |
+| append | `py_stage_sync` | 1206.46 | 1073741824 | 1073741924 |
+| append | `sp_version` | 1032.39 | 1073742236 | 1073742748 |
+| append | `sp_plan` | 2501.21 | 3221226270 | 1073743668 |
+| append | `sp_backup` | 1871.22 | 2147484099 | 2147484742 |
+| append | `sp_backup_plan` | 2948.82 | 3221226348 | 2147485760 |
+| append | `sp_raw` | 959.39 | 1073742270 | 1073742706 |
+
+**文档。** 每项预热 1 轮，正式 7 轮。相同输入。核对 1,000 处定位替换和 1,000 个文本标记、125,000 条 JSON 中最后一项、Excel 单元格、Word 段落和 ZIP 单一成员。独立检查覆盖样例中的公式、指定样式和其他成员。Python 侧按类型选用标准库、openpyxl 或 python-docx。JSON 的 jq 另测为 812.48 毫秒，含进程启动、刷盘和替换。
+
+**Documents.** One warmup and seven shuffled runs per task. The same fixtures test 1,000 positional changes, 1,000 literal replacements, the last of 125,000 JSON records, a spreadsheet cell, a Word paragraph and a ZIP member. Independent checks cover the selected formulas, styles and other members. Python uses the standard library, openpyxl or python-docx as appropriate. jq on JSON took 812.48 ms including launch, flush and replacement.
+
+| Task | Known version | Inspect + commit | Preview + commit | Python staged | CLI commit | New file MCP | New file Python |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `offsets` | 10.19 | 13.84 | 25.51 | 16.65 | — | — | — |
+| `literal` | 8.81 | 12.25 | 24.18 | 16.72 | 19.12 | 6.40 | 7.76 |
+| `json` | 58.95 | 63.04 | 124.37 | 189.43 | 65.77 | 50.06 | 161.87 |
+| `xlsx` | 84.17 | 90.77 | 157.30 | 403.40 | 92.40 | 77.36 | 388.68 |
+| `docx` | 11.49 | 16.94 | 23.13 | 51.60 | 20.48 | 11.87 | 30.23 |
+| `zip` | 14.52 | 18.95 | 27.80 | 114.40 | 23.93 | 9.25 | 94.62 |
+
+`offsets/sp_pipeline` 额外创建备份并确认内容有差异，共 37.68 毫秒，含预览和按计划提交两次请求。测试程序再独立比较完整内容与原备份。Python 原位写这 1,000 处用 11.71 毫秒，失败处理和发布保证不同。
+
+`offsets/sp_pipeline` includes a separate preview followed by a guarded commit with a backup and a difference assertion, 37.68 ms across both calls. The harness independently checks the complete edited file and original backup. In-place Python took 11.71 ms for 1,000 writes, with different failure and publication semantics.
+
+<a id="routes"></a>
+
+### 流水线入口和批量搜索 / Pipeline availability and batch search
+
+[原始记录 / Samples](../examples/routes-v0.8.0-dev.1.json) · [脚本 / Harness](../tools/compare_routes.py)
+
+| Count matching lines | Direct, off | Direct, on | Plan | Batch, off / on | ripgrep CLI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 KiB · A | 0.290 | 0.277 | 0.340 | — | 6.727 |
+| 4 MiB · A | 0.961 | 0.934 | 0.994 | — | 8.998 |
+| 16 × 4 MiB · A | 16.301 | 16.098 | 15.662 | 4.019 / 4.097 | 12.683 |
+| 16 × 4 MiB · B | 15.749 | 15.436 | 15.306 | 3.969 / 3.988 | 12.775 |
+| 4 MiB · B | 0.951 | 0.813 | 0.898 | — | 8.390 |
+| 1 KiB · B | 0.298 | 0.226 | 0.319 | — | 6.753 |
+
+A 先启动开放流水线的服务。B 改为先启动仅搜索的服务，并把三种输入的顺序倒过来。每项预热 4 轮，交错执行 101 轮，毫秒中位数。两个服务的搜索工具定义、文件版本、命中数和同类调用 token 一致。16 份日志共命中 7,680 行，包含一个零命中文件。ripgrep 含启动，仅核对数量。MCP 只读，启用 `--structured-only`。只开放搜索时增加流水线需 386 token。这个定义比可写配置短。表中的启用只改变工具清单，直调和批量没有经过计划解释。
+
+A starts the pipeline-enabled server first. B reverses server and fixture order. Four warmups and 101 interleaved runs per input. Check the search descriptor, counts, versions and direct request plus response cost across servers. Count 7,680 matching lines over 16 logs, including a zero-hit file. ripgrep includes startup and returns counts. Read-only MCP uses structured results. The additional search-only plan descriptor costs 386 tokens. Direct and batch calls use their original handlers in both profiles. The plan requests all step results and runs in order.
+
+<a id="scaling"></a>
+
+### 接收文件、分组和多处修改 / Delivery, grouping and bulk edits
+
+[规模测试原始记录 / Scaling samples](../examples/scaling-v0.8.0-dev.1.json) · [生成及核验脚本 / Harness](../tools/compare_scaling.py) · [交付原始记录 / Delivery samples](../examples/pipelines-v0.8.0-dev.1.json)
+
+**回执之后还要等多久？** 每格是从同一起点量到回执及测试端读完所有输出的两个中位数。8 MiB JSONL，21 轮。测试端不在两次计时之间读取进程计数器。最后才比较字节并清理临时输出。时间包含缓存和系统调度的影响，不能解释为物理磁盘落盘时长。
+
+**Time to reply / time through consumption.** Both clocks start together. Over 21 rounds the harness reopens and reads every output before collecting process counters or comparing bytes. The second time includes the first independent read, even for jobs with their own internal checks. Neither measure establishes power-loss durability.
+
+| 8 MiB JSONL | Separate CLI | CLI plan | Separate MCP | MCP plan | Warm Python |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Export | 14.71 / 56.56 | 15.43 / 59.70 | 5.54 / 18.67 | 6.14 / 18.77 | 62.78 / 110.55 |
+| Export and recount | 61.97 / 62.14 | 61.36 / 61.51 | 18.81 / 18.97 | 19.03 / 19.15 | 115.71 / 115.87 |
+| Export twice and compare | 107.89 / 108.16 | 67.80 / 68.05 | 32.00 / 32.23 | 20.75 / 20.98 | 156.29 / 156.52 |
+
+**另一组工作负载。** 以下使用独立的固定种子，预热 2 轮，交错 11 轮。DuckDB 版本为 `v2.0.1 (Cyanoptera) 8d78114e90`。启动 CLI 的时间计入耗时，常驻 Python 直接执行标准库操作，MCP 包含调用及本机往返。脚本对照独立生成的计数或原始字节。全程保留原件，临时输出在计时后核验。
+
+**Scaling.** These cases use two warmups and 11 rounds in seeded random order. CLI includes startup. Warm Python runs in process. MCP includes a local round trip. Each implementation must match independently computed counts or an exact byte sequence.
+
+| Group by service | SpanPaw CLI | SpanPaw MCP | Warm Python | DuckDB CLI | jq CLI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 128-column CSV | 14.70 | 6.06 | 192.21 | 107.94 | — |
+| JSONL | 12.14 | 3.58 | 49.62 | 54.27 | 187.94 |
+| JSON array | 18.83 | 10.30 | 19.30 | 54.66 | 183.28 |
+
+32,768 条请求，状态码为 503 或 200。按服务汇总所有 5xx。CSV 为 128 列，首尾字段参与计算，中间有带引号的 CRLF。DuckDB 明确指定首行和字符串类型或 JSON 列，jq 使用一次 reduce，Python 使用 csv 或 json。CSV、JSONL 和数组编码大小不同，仅同一行横向比较。
+
+The group tests select 16,384 of 32,768 records and count eight service names. The 128-column CSV contains quoted CRLFs in unused fields. DuckDB receives the schema. jq reduces the JSON stream. Python uses csv and json. Compare methods within each row because input sizes differ across formats.
+
+| 8 MiB log | SpanPaw CLI | rg CLI | Warm Python | Direct MCP | MCP plan |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 in 2 lines | 11.63 | 12.91 | 59.11 | 3.12 | 3.53 |
+| 1 in 256 lines | 10.85 | 11.00 | 54.99 | 1.89 | 2.23 |
+
+每条 32 字节，含 CRLF，所有命中行均有两个 ERROR。核验命中行数 131,072 和 1,024。ripgrep 使用固定字符串计数，Python 逐行判断。最后一列就是一条搜索计划，用于隔离单步调用开销。
+
+Each of 262,144 CRLF lines occupies 32 bytes. A match contains ERROR twice but counts once. Verify 131,072 and 1,024 matching lines. The last column wraps just one count in a plan.
+
+| New JSON copy | SpanPaw CLI | SpanPaw MCP | Warm Python | jq CLI |
+| --- | ---: | ---: | ---: | ---: |
+| 1 change | 40.39 / 50.63 | 30.23 / 37.95 | 143.84 / 158.18 | 711.43 / 724.94 |
+| 64 changes | 40.30 / 56.27 | 32.02 / 39.28 | 139.48 / 155.56 | 712.73 / 726.61 |
+
+在 15,750,010 字节的紧凑数组外层对象中，选择 1 或 64 处状态值并一次写入新文件。输入均有 125,000 条记录，数值等长，输出无末尾换行。表中为回执 / 测试端读完。Python 在一次解析后统一序列化，jq 使用一次赋值。SpanPaw 使用多个原文区间，保留未选字节。对照工具直接写独占的新文件，不能从这一组数据推断就地覆盖或崩溃恢复时的表现。
+
+One or 64 changes target the same 125,000-record compact object containing an array. Each output is a new file with no final newline. Python parses once, jq assigns all paths together, and SpanPaw splices the original ranges. All must keep the input hash and deliver identical bytes. Pairs show reply / consumption. The comparison tools write directly to exclusive new files. Staging, failure recovery and durability differ.
+
+<a id="preview-cost"></a>
+
+### 图片预览和尺寸 / Previews and dimensions
+
+[原始计时、像素及摘要 / Timings, pixels and digests](../examples/previews-v0.8.0-dev.1.json) · [图像测试脚本 / Image harness](../tools/compare_previews.py)
+
+| 480 px preview | MCP, cache off | WIC | Pillow | MCP, same request |
+| --- | ---: | ---: | ---: | ---: |
+| 2 MP JPEG | 11.64 | 4.17 | 12.67 | 0.44 |
+| 12 MP JPEG | 25.66 | 13.81 | 27.63 | 0.78 |
+| 12 MP JPEG 4∶4∶4 | 91.16 | 74.49 | 82.44 | 86.22 |
+| 2 MP PNG | 21.47 | 36.38 | 33.81 | 1.86 |
+| Cover PNG | 15.23 | 24.23 | 29.86 | 1.11 |
+
+| Dimensions only | SpanPaw MCP | WIC |
+| --- | ---: | ---: |
+| 1 JPEG | 0.30 | 0.16 |
+| 64 JPEGs | 4.52 | 3.00 |
+
+480 px 是最长边。无应用缓存时，21 轮，各自以 JPEG 或 PNG 返回。Windows WIC 与 SpanPaw 用常驻进程，包含 Base64 和管道。Pillow 为进程内计时。重复预览为 19 轮，使用相同输入和参数，超过 4 MiB 的原图不进入内容缓存。尺寸读取为 81 轮，WIC 只传回尺寸，SpanPaw 还包含状态和版本。
+
+At a 480 px maximum edge, the first three columns measure 21 rounds without an application preview cache. WIC and SpanPaw include Base64 and pipes. Pillow runs in process. A separate 19-round repeat profile uses identical inputs and settings. The content cache bypasses sources above 4 MiB. Dimensions alone use 81 rounds. WIC returns just sizes while SpanPaw includes version and status.
+
+质量检查使用 Pillow 的定向校正与 Lanczos 参考图，记录平均绝对误差和峰值信噪比。每个实现还需保持自身输出摘要稳定。不同编码器和滤镜带来的画质差异不等于原文丢失，预览是派生图。需要原始文件字节时使用 `read --full --as binary`。
+
+For each encoder, compare dimensions, metadata removal, mean absolute error and PSNR against an oriented Pillow Lanczos reference. Check each encoder's digest across runs. Encoders and filters differ. Use `read --full --as binary` for the source bytes.
+
+### 本地复验 / Local reproduction
+
+在可信目录执行，先用 `--mib 8 --runs 1` 试验再决定是否运行完整日志组。**整套日志测试累计写入数十 GiB**。用 `--temp-dir DIR` 给脚本指定临时目录。保留 Python 断言。下列命令使用便携包，jq 和 ripgrep 在 PATH 中。规模测试还需要 DuckDB，图片测试需 Pillow、NumPy 和 Windows .NET Framework C# 编译器。分词需要 tiktoken 和 o200k_base，文档需要以上三个文档库。
+
+Use a trusted directory, Python 3.11+ with assertions, the Windows portable kit, jq and ripgrep on PATH and the libraries listed above. For the scaling suite put DuckDB on PATH. The preview suite uses Pillow 13.0.0, NumPy 2.3.5 and the Windows .NET Framework C# compiler. Specify a scratch directory with `--temp-dir DIR`. Try the small edit case first. **The full log suite writes tens of GiB** across all runs. Capture stdout from the edit harness for its JSON report.
+
+```powershell
+$sp = '.\spanpaw.exe'
+python -B tools/compare_pipelines.py $sp --rg rg --jq jq --tokens --rows 64 32768 --bulk-mib 64 --large-mib 256 --large-runs 6 --rounds 21 --warm 3 --output pipelines-local.json
+python -B tools/compare_json_pages.py $sp --mib 30 --rounds 15 --warm 2 --output pages-local.json
+python -B tools/compare_file_groups.py $sp --rg rg --mib 4 --rounds 101 --warm 3 --output groups-local.json
+python -B tools/compare_overlap.py $sp --mib 128 --warm 3 --rounds 101 --rg rg --output overlap-local.json
+python -B tools/compare_routes.py $sp --rg rg --tokens --rounds 101 --warm 4 --output routes-local.json
+python -B tools/compare_scaling.py $sp --rg rg --duckdb duckdb --jq jq --rounds 11 --output scaling-local.json
+python -B tools/compare_previews.py $sp --rounds 21
+python -B tools/compare_edits.py $sp --mib 8 --runs 1 --pipeline
+# Optional large run
+python -B tools/compare_edits.py $sp --mib 1024 --runs 3 --documents --pipeline --rounds 7 --jq jq
+```
+
+---
+
+## v0.7.1 · 已发布版本 / Published preview
 
 [中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Edit data](../examples/edits-v0.7.1.json) · [Preview data](../examples/previews-v0.7.1.json)
 

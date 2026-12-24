@@ -78,7 +78,7 @@ fn load(input: &mut Input, req: &Request) -> Result<Vec<u8>> {
     if len > MAX_DOCUMENT as u64 {
         return Err(oversized());
     }
-    let data = input.bytes(len as usize, true)?;
+    let data = input.bytes(len as usize)?;
     if data.len() != len as usize {
         return Err(Fault::conflict());
     }
@@ -132,10 +132,15 @@ fn supported(file: &zip::read::ZipFile<'_, Cursor<&[u8]>>, safe: bool) -> bool {
             CompressionMethod::Deflated | CompressionMethod::Stored
         )
 }
-fn decode(reader: impl Read, cap: usize) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+fn decode(reader: impl Read, cap: usize, size: Option<usize>) -> Result<Vec<u8>> {
+    // ZIP metadata was checked against both the scan and document caps.
+    // It is still a claim. Read one further byte to detect over-expansion
+    // and force the CRC check on exact matches. gzip can concatenate
+    // multiple streams, so it has no trustworthy aggregate size hint.
+    let limit = size.unwrap_or(cap).min(cap);
+    let mut bytes = Vec::with_capacity(size.map_or(0, |_| limit + 1));
     reader
-        .take(cap as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| bad())?;
     if bytes.len() > cap {
@@ -144,6 +149,9 @@ fn decode(reader: impl Read, cap: usize) -> Result<Vec<u8>> {
         } else {
             Fault::scan()
         });
+    }
+    if size.is_some_and(|n| n != bytes.len()) {
+        return Err(bad());
     }
     Ok(bytes)
 }
@@ -163,11 +171,51 @@ pub(crate) fn extract(req: &Request, data: &[u8], name: &str) -> Result<Vec<u8>>
         .unwrap_or(u64::MAX)
         .saturating_sub(data.len() as u64)
         .min(MAX_DOCUMENT as u64) as usize;
-    let bytes = if let Some(expected) = gzip_name(req.resource()) {
+    with_member(req.resource(), data, name, cap, |reader, size| {
+        decode(reader, cap, size)
+    })
+}
+
+/// A read needs the member contents. After an edit they are already in
+/// memory, so compare the resulting stream in bounded chunks instead.
+/// An exact match requires the final read through EOF (including the CRC).
+pub(crate) fn matches_member(
+    resource: &str,
+    data: &[u8],
+    name: &str,
+    expected: &[u8],
+) -> Result<bool> {
+    with_member(resource, data, name, MAX_DOCUMENT, |reader, size| {
+        if size.is_some_and(|n| n != expected.len()) {
+            return Ok(false);
+        }
+        let mut remaining = expected;
+        let mut block = vec![0; expected.len().clamp(1, crate::source::BLOCK)];
+        loop {
+            let n = reader.read(&mut block).map_err(|_| bad())?;
+            if n == 0 {
+                return Ok(remaining.is_empty());
+            }
+            let Some(rest) = remaining.strip_prefix(&block[..n]) else {
+                return Ok(false);
+            };
+            remaining = rest;
+        }
+    })
+}
+
+fn with_member<T>(
+    resource: &str,
+    data: &[u8],
+    name: &str,
+    cap: usize,
+    consume: impl FnOnce(&mut dyn Read, Option<usize>) -> Result<T>,
+) -> Result<T> {
+    if let Some(expected) = gzip_name(resource) {
         if name != expected {
             return Err(missing());
         }
-        decode(MultiGzDecoder::new(data), cap)?
+        consume(&mut MultiGzDecoder::new(data), None)
     } else {
         let mut package = open_zip(data)?;
         let names = Names::new(&mut package, None, Some(name))?;
@@ -187,14 +235,9 @@ pub(crate) fn extract(req: &Request, data: &[u8], name: &str) -> Result<Vec<u8>>
             }
             file.size()
         };
-        let file = package.by_index(index).map_err(|_| bad())?;
-        let bytes = decode(file, cap)?;
-        if bytes.len() as u64 != size {
-            return Err(bad());
-        }
-        bytes
-    };
-    Ok(bytes)
+        let mut file = package.by_index(index).map_err(|_| bad())?;
+        consume(&mut file, Some(size as usize))
+    }
 }
 
 pub fn listing(req: &Request, requested: Option<&str>) -> bool {
@@ -278,5 +321,65 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
         page.count_result(total, !names.inferred)
     } else {
         page.collect(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn declared_size_bounds_inflation_and_avoids_capacity_doubling() {
+        let raw = vec![b'x'; 7 * crate::source::BLOCK + 10];
+        let mut oversized = raw.as_slice();
+        let err = decode(&mut oversized, MAX_DOCUMENT, Some(18)).unwrap_err();
+        assert_eq!(err.code, bad().code);
+        assert_eq!(oversized.len(), raw.len() - 19);
+        let data = decode(raw.as_slice(), MAX_DOCUMENT, Some(raw.len())).unwrap();
+        assert_eq!(data, raw);
+        assert!(data.capacity() <= raw.len() + 1);
+        let short = decode(raw.as_slice(), MAX_DOCUMENT, Some(raw.len() + 1)).unwrap_err();
+        assert_eq!(short.code, bad().code);
+        let scan = decode(raw.as_slice(), 100, None).unwrap_err();
+        assert_eq!(scan.code, Fault::scan().code);
+        let exact = decode(raw.as_slice(), raw.len(), None).unwrap();
+        assert_eq!(exact, raw);
+    }
+
+    #[test]
+    fn verification_compares_the_complete_member_and_forces_checksum_at_eof() {
+        let mut raw = vec![b'Z'; crate::source::BLOCK * 3 + 17];
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file(
+                "data",
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(CompressionMethod::Stored),
+            )
+            .unwrap();
+        writer.write_all(&raw).unwrap();
+        let mut archive = writer.finish().unwrap().into_inner();
+        assert!(matches_member("a.zip", &archive, "data", &raw).unwrap());
+        assert!(!matches_member("a.zip", &archive, "data", &raw[..raw.len() - 1]).unwrap());
+        assert!(matches_member("a.zip", &archive, "other", &raw).is_err());
+        raw[crate::source::BLOCK + 3] = b'Y';
+        assert!(!matches_member("a.zip", &archive, "data", &raw).unwrap());
+        raw[crate::source::BLOCK + 3] = b'Z';
+        // Keep the payload intact, but change the central directory CRC.
+        let dir = open_zip(&archive).unwrap().central_directory_start() as usize;
+        archive[dir + 16] ^= 1;
+        assert!(matches_member("a.zip", &archive, "data", &raw).is_err());
+
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&raw).unwrap();
+        let packed = gz.finish().unwrap();
+        assert!(matches_member("data.gz", &packed, "data", &raw).unwrap());
+        assert!(!matches_member("data.gz", &packed, "data", &raw[..raw.len() - 1]).unwrap());
+        assert!(!matches_member("data.gz", &packed, "data", &[]).unwrap());
+        raw.push(0);
+        assert!(!matches_member("data.gz", &packed, "data", &raw).unwrap());
+        raw.pop();
+        assert!(matches_member("data.gz", &packed[..packed.len() - 2], "data", &raw).is_err());
     }
 }

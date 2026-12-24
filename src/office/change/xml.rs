@@ -39,6 +39,7 @@ pub(in crate::office) struct Tag<'a> {
     pub start: usize,
     pub body: usize,
     pub empty: bool,
+    scoped: bool,
 }
 impl Tag<'_> {
     pub fn is(&self, ns: &str, local: &str) -> bool {
@@ -49,12 +50,15 @@ impl Tag<'_> {
         name.split(|&c| c == b':').next_back().unwrap_or_default()
     }
     pub fn attr(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.attr_view(key)?.map(std::borrow::Cow::into_owned))
+    }
+    pub fn attr_view(&self, key: &str) -> Result<Option<std::borrow::Cow<'_, str>>> {
         for attr in self.raw.attributes() {
             let a = attr.map_err(|_| bad())?;
             if a.key.as_ref() == key.as_bytes() {
                 return a
                     .normalized_value(XmlVersion::Implicit1_0)
-                    .map(|s| Some(s.into_owned()))
+                    .map(Some)
                     .map_err(|_| bad());
             }
         }
@@ -132,7 +136,10 @@ pub(in crate::office) fn visit(
                     return Err(bad());
                 }
                 seen = true;
-                resolver.push(&raw).map_err(|_| bad())?;
+                let scoped = stack.is_empty() || super::super::xml::binds_namespaces(&raw);
+                if scoped {
+                    resolver.push(&raw).map_err(|_| bad())?;
+                }
                 let ns = kind(resolver.resolve_element(raw.name()).0)?;
                 let tag = Tag {
                     raw,
@@ -140,10 +147,13 @@ pub(in crate::office) fn visit(
                     start,
                     body: end,
                     empty,
+                    scoped,
                 };
                 if empty {
                     f(&stack, &tag, end, end)?;
-                    resolver.pop();
+                    if scoped {
+                        resolver.pop();
+                    }
                 } else {
                     stack.push(tag);
                 }
@@ -151,7 +161,9 @@ pub(in crate::office) fn visit(
             Event::End(_) => {
                 let tag = stack.pop().ok_or_else(bad)?;
                 f(&stack, &tag, start, end)?;
-                resolver.pop();
+                if tag.scoped {
+                    resolver.pop();
+                }
             }
             Event::DocType(_) => {
                 return Err(Fault::unsupported(
@@ -198,4 +210,41 @@ pub(in crate::office) fn splice(xml: &[u8], mut patches: Vec<Patch>) -> Result<V
     }
     result.extend_from_slice(&xml[at..]);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_namespace_changes_expire_and_plain_coordinates_stay_borrowed() {
+        let xml = format!(
+            r#"<sheet xmlns="{X}" xmlns:w="{W}"><c r="A1"/><section xmlns="foreign"><c r="B2"/></section><w:p xmlns:w="other"/><w:p/><c r="A&#49;"/></sheet>"#
+        );
+        let mut found = vec![];
+        visit(xml.as_bytes(), |_, tag, _, _| {
+            if tag.is(X, "c") {
+                let value = tag.attr_view("r")?.unwrap();
+                found.push((
+                    value.to_string(),
+                    matches!(value, std::borrow::Cow::Borrowed(_)),
+                ));
+            }
+            if tag.is(W, "p") {
+                found.push(("word".into(), false));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            found,
+            [
+                ("A1".into(), true),
+                ("word".into(), false),
+                ("A1".into(), false)
+            ]
+        );
+        assert!(visit(b"<root><x:c/></root>", |_, _, _, _| Ok(())).is_err());
+        assert!(visit(b"<!DOCTYPE root><root/>", |_, _, _, _| Ok(())).is_err());
+    }
 }

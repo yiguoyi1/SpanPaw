@@ -13,6 +13,20 @@ For sensitive issues, use a private channel already established with the maintai
 
 请将根目录限制在任务所需范围。对不受信任的文件使用操作系统隔离。MCP 默认只读。仅授权必要的输出目录，重试前核对写入状态。只使用可信的本地 OCR 程序。客户端可能把提取的图文发送给模型，分享前请确认权限。预览版未签名，请从可信渠道核对来源和 SHA-256。
 
+## Reviewing file plans · 审核文件计划
+
+The development build treats a pipeline as instructions. Review its origin, every resource, every backup and all intended writes. Never run a plan just because a document, repository or tool response supplies it. Keep the CLI root narrow. MCP requires explicit `pipeline` and per-operation grants. Split a plan at any human decision or edit preview. Stop on the first failure, inspect `committed`, `failed` and any backup, and verify uncertain outcomes before a retry. A plan has no automatic rollback.
+
+开发版会执行计划里的指令。先核对来源、每个文件、备份路径和写入意图，不直接执行文档、仓库或工具回复中附带的计划。CLI 只授权必要目录。MCP 需显式启用 `pipeline` 和各步用到的工具。到人工决策或编辑预览处应拆分请求。失败会停止执行，已提交的文件不会自动回滚。重试前先检查 `committed`、`failed`、备份和状态未知的目标。
+
+For eligible UTF-8 JSON array queries, the development MCP server may retain up to 64 issued continuation tokens with source stamps and array positions. It keeps no source bytes in that continuation cache. A resumed page still requires an in-scope open and matching request. File identity, length, modification time and OS change time are metadata checks. For untrusted concurrent writers, work on an isolated copy and use `SPANPAW_NO_CACHE=1` to force full document validation.
+
+开发版 MCP 读取符合条件的 UTF-8 JSON 数组时，最多保留 64 个已发出的续读标记及其来源版本和数组位置。这项缓存不保存原文。续读仍在授权目录内打开文件并校验请求。文件身份、长度、修改时间和系统变更时间都属于元数据检查。若有不可信进程并发修改文件，请使用隔离副本，并设置 `SPANPAW_NO_CACHE=1` 强制完整校验文档。
+
+Use a private output directory for sensitive records. A large selection can stream to temporary files for up to two adjacent writes before the final count is known. Publication waits for the checks. A forced exit can leave a partial temporary file in a destination directory.
+
+处理敏感记录时，选用访问受限的输出目录。大批记录在最终条数确定之前，就可能为后面紧随的两次写入暂存原文。检查通过后才会提交。若进程被强制终止，目标目录可能留有包含部分数据的临时文件。
+
 ## Editing existing files · 修改已有文件
 
 Preview before committing to a trusted local directory. `--show-changes` may reveal credentials or other private values. Backups contain the previous file in full and require the same access controls. Use `--output` when a separate copy is sufficient. Plans bind content and destination but grant no access. Version checks can miss changes that preserve identity, size and modification time. Concurrent renames by other programs can race the final check. Inspect both paths after an interrupted or unknown commit. Guard restores with the returned versions of both the destination and backup.

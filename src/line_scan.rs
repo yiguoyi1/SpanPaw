@@ -7,6 +7,12 @@ use crate::{
 };
 use memchr::{memchr_iter, memmem::Finder, memrchr};
 
+type Visit<'a> = dyn FnMut(u64, &[u8], u64, u64) -> Result<()> + 'a;
+enum Collect<'a> {
+    Count(&'a mut u64),
+    Ranges(&'a mut Visit<'a>),
+}
+
 pub struct LineScan<'a> {
     encoding: Encoding,
     pattern: Option<Finder<'a>>,
@@ -38,6 +44,114 @@ impl<'a> LineScan<'a> {
             pattern,
             parallel,
         }
+    }
+
+    /// An unbounded scan can validate complete UTF-8 blocks once. Pass raw
+    /// adjacent hits together, preserving line numbers and the original BOM.
+    /// Other encodings and patterns that can see a physical terminator use
+    /// the ordinary decoder. Return the line at which it should resume.
+    pub fn matching_prefix(
+        &mut self,
+        input: &mut Input,
+        points: Option<&mut Checkpoints>,
+        mut emit: impl FnMut(u64, &[u8], u64, u64) -> Result<()>,
+    ) -> Result<u64> {
+        self.collect(input, points, Collect::Ranges(&mut emit))
+    }
+
+    pub fn count_prefix(
+        &mut self,
+        input: &mut Input,
+        points: Option<&mut Checkpoints>,
+        total: &mut u64,
+    ) -> Result<u64> {
+        self.collect(input, points, Collect::Count(total))
+    }
+
+    fn collect(
+        &mut self,
+        input: &mut Input,
+        mut points: Option<&mut Checkpoints>,
+        mut output: Collect<'_>,
+    ) -> Result<u64> {
+        let Some(needle) = &self.pattern else {
+            return Ok(0);
+        };
+        if self.encoding != Encoding::Utf8
+            || input.position() != 0
+            || needle.needle().is_empty()
+            || memchr::memchr2(b'\r', b'\n', needle.needle()).is_some()
+        {
+            return Ok(0);
+        }
+        let allow_nul = input.allows_nul();
+        let mut index = 0;
+        let mut split = Vec::new();
+        loop {
+            if input.position() >= 1024 * 1024 {
+                if let Some(scope) = self.parallel.take() {
+                    index = parallel::advance(
+                        scope,
+                        input,
+                        self.encoding,
+                        Some(needle),
+                        index,
+                        u64::MAX,
+                        points.as_deref_mut(),
+                    )?;
+                }
+            }
+            let base = input.position();
+            let data = input.scan_block()?;
+            if data.is_empty() {
+                break;
+            }
+            let data = &data[..data.len().min(crate::source::SCAN_BLOCK)];
+            let (used, rows) = checked_prefix(data, u64::MAX, true, allow_nul);
+            if used > 0 {
+                let hits = match &mut output {
+                    Collect::Count(total) => {
+                        let n = matched_lines(&data[..used], base, needle);
+                        **total += n;
+                        n
+                    }
+                    Collect::Ranges(emit) => {
+                        matching_runs(&data[..used], base, index, needle, emit)?
+                    }
+                };
+                // Many hits in the first block rule out a long empty prefix.
+                if hits > 1 {
+                    self.parallel = None;
+                }
+                input.advance(used);
+                index += rows;
+            } else {
+                // Split line, invalid input or the last line without LF.
+                // Retain the slow reader's size, NUL and UTF-8 diagnostics.
+                if !input.raw_line(&mut split)? {
+                    break;
+                }
+                index += 1;
+                input.check_nul(&split)?;
+                let marker = if base == 0 {
+                    Encoding::marker_len(&split)
+                } else {
+                    0
+                };
+                let line = crate::source::strip_eol(&split[marker..]);
+                crate::source::text(line, index)?;
+                if needle.find(line).is_some() {
+                    match &mut output {
+                        Collect::Count(total) => **total += 1,
+                        Collect::Ranges(emit) => emit(base, &split, index, 1)?,
+                    }
+                }
+            }
+            if let Some(hints) = points.as_deref_mut() {
+                hints.record(index, input.position());
+            }
+        }
+        Ok(index)
     }
 
     pub fn skip(
@@ -95,6 +209,72 @@ impl<'a> LineScan<'a> {
         }
         Ok(index)
     }
+}
+
+/// Counting only needs the end of a matching line. No search for its
+/// start, gap row numbers, range collection or callbacks per hit.
+fn matched_lines(data: &[u8], base: u64, needle: &Finder<'_>) -> u64 {
+    let mut rest = &data[if base == 0 {
+        Encoding::marker_len(data)
+    } else {
+        0
+    }..];
+    let mut hits = 0;
+    while let Some(at) = needle.find(rest) {
+        let tail = &rest[at + needle.needle().len()..];
+        rest = &tail[memchr::memchr(b'\n', tail).expect("terminated line") + 1..];
+        hits += 1;
+    }
+    hits
+}
+
+/// The input ends at a validated LF. Jump past the whole matching line
+/// before looking for another occurrence. A needle cannot cross a newline.
+fn matching_runs(
+    data: &[u8],
+    base: u64,
+    index: u64,
+    needle: &Finder<'_>,
+    emit: &mut impl FnMut(u64, &[u8], u64, u64) -> Result<()>,
+) -> Result<u64> {
+    let mut from = if base == 0 {
+        Encoding::marker_len(data)
+    } else {
+        0
+    };
+    let (mut at, mut first, mut hits) = (0, 0, 0);
+    let mut row = index + 1;
+    let mut first_row = row;
+    while let Some(offset) = needle.find(&data[from..]) {
+        let found = from + offset;
+        if let Some(lf) = memrchr(b'\n', &data[at..found]) {
+            if at != first {
+                emit(
+                    base + first as u64,
+                    &data[first..at],
+                    first_row,
+                    row - first_row,
+                )?;
+            }
+            first = at + lf + 1;
+            row += memchr_iter(b'\n', &data[at..first]).count() as u64;
+            first_row = row;
+        }
+        let end = found + needle.needle().len();
+        at = end + memchr::memchr(b'\n', &data[end..]).expect("terminated line") + 1;
+        from = at;
+        row += 1;
+        hits += 1;
+    }
+    if at != first {
+        emit(
+            base + first as u64,
+            &data[first..at],
+            first_row,
+            row - first_row,
+        )?;
+    }
+    Ok(hits)
 }
 
 /// Skip only complete, equal, validated lines. The next candidate (including
@@ -155,6 +335,10 @@ pub fn raw_prefix(bytes: &[u8], encoding: Encoding, limit: u64) -> (usize, u64) 
 }
 
 fn utf8_prefix(bytes: &[u8], limit: u64, validate: bool) -> (usize, u64) {
+    checked_prefix(bytes, limit, validate, false)
+}
+
+fn checked_prefix(bytes: &[u8], limit: u64, validate: bool, allow_nul: bool) -> (usize, u64) {
     let Some(last) = memrchr(b'\n', bytes) else {
         return (0, 0);
     };
@@ -169,7 +353,11 @@ fn utf8_prefix(bytes: &[u8], limit: u64, validate: bool) -> (usize, u64) {
     if validate {
         // Keep a NUL-bearing line for the decoder. Unmarked UTF-16 often
         // passes UTF-8 validation, including in parallel and pipe scans.
-        let checked = &prefix[..memchr::memchr(0, prefix).unwrap_or(prefix.len())];
+        let checked = if allow_nul {
+            prefix
+        } else {
+            &prefix[..memchr::memchr(0, prefix).unwrap_or(prefix.len())]
+        };
         let valid = match simdutf8::compat::from_utf8(checked) {
             Ok(_) => checked,
             Err(bad) => &checked[..bad.valid_up_to()],
@@ -260,6 +448,60 @@ unsafe fn wide_avx2<const LE: bool>(bytes: &[u8], limit: u64) -> (usize, usize, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matched_runs_preserve_raw_boundaries_across_refills_and_count_each_line_once() {
+        use crate::source::{Input, Scan, BLOCK};
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let mut data = b"\xef\xbb\xbfmatch match\r\nmatch\nskip\n".to_vec();
+        data.resize(BLOCK - 2, b'.');
+        data.extend_from_slice(b"match\nmatch\r\nskipped\nlast match");
+        std::fs::write(tmp.path().join("input"), &data).unwrap();
+        let mut input = Input::open(&scope, "input", Scan::new(None), None).unwrap();
+        let mut lines = LineScan::new(input.encoding().unwrap(), Some("match"), None);
+        let mut hits = vec![];
+        let mut rows = 0;
+        let scanned = lines
+            .matching_prefix(&mut input, None, |start, raw, row, count| {
+                assert_eq!(raw, &data[start as usize..start as usize + raw.len()]);
+                assert_eq!(
+                    row,
+                    1 + data[..start as usize]
+                        .iter()
+                        .filter(|&&x| x == b'\n')
+                        .count() as u64
+                );
+                hits.push((row, count));
+                rows += count;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(hits[0], (1, 2));
+        assert_eq!(rows, 5);
+        assert_eq!(scanned, 7);
+        assert!(input.finished());
+    }
+
+    #[test]
+    fn line_totals_do_not_depend_on_boundaries_of_adjacent_hits() {
+        // Include a BOM at offset zero, a second one inside a line and
+        // multiple overlapping occurrences of a pattern on the same line.
+        let raw = "\u{feff}aaba\nabaaba\r\nababa\n\nother\u{feff}x\n".repeat(70);
+        for key in ["a", "b", "aba", "aa", "ababa", "other", "X", "\u{feff}"] {
+            let needle = Finder::new(key.as_bytes());
+            for (base, text) in [(0, raw.trim_start_matches('\u{feff}')), (31, raw.as_str())] {
+                let got = matched_lines(raw.as_bytes(), base, &needle);
+                let want = text.lines().filter(|line| line.contains(key)).count();
+                assert_eq!(got, want as u64);
+            }
+        }
+    }
 
     #[test]
     fn wide_steps_agree_with_decoding_lines_at_every_alignment() {

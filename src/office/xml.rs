@@ -106,6 +106,13 @@ pub(super) fn walk(
     })
 }
 
+/// Namespace bindings can only change on an element with an xmlns
+/// attribute. A false positive just asks the resolver to parse that tag.
+pub(super) fn binds_namespaces(start: &BytesStart<'_>) -> bool {
+    let attrs = start.attributes_raw();
+    attrs.len() >= 5 && memchr::memmem::find(attrs, b"xmlns").is_some()
+}
+
 /// A worksheet selection can stop after the requested range or first match.
 /// All other readers validate the complete XML part through `walk`.
 pub(super) fn walk_until(
@@ -126,7 +133,7 @@ pub(super) fn walk_until(
                 if depth > 256 {
                     return Err(Fault::limit("Office XML exceeds 256 levels."));
                 }
-                if depth == 1 || memchr::memmem::find(start.attributes_raw(), b"xmlns").is_some() {
+                if depth == 1 || binds_namespaces(&start) {
                     resolver.push(&start).map_err(|_| bad())?;
                     scopes.push(depth);
                 }

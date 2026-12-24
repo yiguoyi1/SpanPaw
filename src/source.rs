@@ -14,13 +14,21 @@ use std::{
 };
 
 pub const BLOCK: usize = 64 * 1024;
-const SCAN_BLOCK: usize = 4 * BLOCK;
+pub(crate) const SCAN_BLOCK: usize = 4 * BLOCK;
 pub const MAX_RECORD: usize = 8 * 1024 * 1024;
 pub const MAX_DOCUMENT: usize = 32 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Scan(Rc<Cell<u64>>);
 impl Scan {
+    pub(crate) fn remaining(&self) -> u64 {
+        self.0.get()
+    }
+    pub(crate) fn charge(&self, bytes: u64) -> Result<()> {
+        self.0
+            .set(self.0.get().checked_sub(bytes).ok_or_else(Fault::scan)?);
+        Ok(())
+    }
     pub fn new(limit: Option<u64>) -> Self {
         Self(Rc::new(Cell::new(limit.unwrap_or(u64::MAX))))
     }
@@ -38,6 +46,9 @@ pub struct Input {
     pub version: Option<String>,
     pub len: Option<u64>,
     scan: Scan,
+    // A handle may only be needed for a version check. Allocate on the
+    // first physical read, within the file, window and remaining scan caps.
+    block_size: usize,
     data: Vec<u8>,
     raw_start: Option<usize>,
     raw_prefix: Vec<u8>,
@@ -99,7 +110,8 @@ impl<'a> Resource<'a> {
             version,
             len,
             scan,
-            data: vec![0; len.unwrap_or(capacity as u64).min(capacity as u64) as usize],
+            block_size: len.unwrap_or(capacity as u64).min(capacity as u64) as usize,
+            data: Vec::new(),
             raw_start: None,
             raw_prefix: Vec::new(),
             pos: 0,
@@ -163,6 +175,13 @@ impl Input {
         let file = scope.open_file(self.path.as_ref()?).ok()?;
         (scope::version(&file).ok()? == *self.version.as_ref()?).then_some(file)
     }
+    pub(crate) fn can_scan_all(&self) -> bool {
+        self.len.is_some_and(|n| {
+            n.saturating_sub(self.pos)
+                .saturating_sub((self.end - self.start) as u64)
+                <= self.scan.remaining()
+        })
+    }
     pub fn finished(&self) -> bool {
         self.eof && self.start == self.end || self.len.is_some_and(|n| n <= self.pos)
     }
@@ -211,10 +230,32 @@ impl Input {
         Ok(())
     }
     pub fn fill(&mut self) -> Result<&[u8]> {
+        self.fill_up_to(u64::MAX)
+    }
+    pub(crate) fn fill_up_to(&mut self, limit: u64) -> Result<&[u8]> {
         if self.start == self.end && !self.finished() {
-            self.load(0, self.data.len())?;
+            self.load(0, limit.min(self.block_size as u64) as usize)?;
         }
         Ok(&self.data[self.start..self.end])
+    }
+    /// Keep an unfinished token contiguous across reads. The caller supplies
+    /// a verified file boundary, so a window may end before the file does.
+    pub(crate) fn window(&mut self, min: usize, end: u64) -> Result<&[u8]> {
+        debug_assert!(self.file().is_some() && self.raw_start.is_none());
+        debug_assert!(self.pos <= end && self.len.is_some_and(|size| end <= size));
+        let available = (end - self.pos) as usize;
+        let target = min.min(available);
+        if self.end - self.start < target {
+            self.data.copy_within(self.start..self.end, 0);
+            self.end -= self.start;
+            self.start = 0;
+            let limit = target.max(BLOCK).min(available);
+            self.block_size = self.block_size.max(limit);
+            while self.end < target {
+                self.load(self.end, limit)?;
+            }
+        }
+        Ok(&self.data[self.start..self.end.min(self.start + available)])
     }
     /// Both files share one scan allowance. Only prefetch within the requested
     /// block and keep enough bytes for the other file until one side ends.
@@ -257,12 +298,12 @@ impl Input {
     /// Grow only once a sequential line scan has gone past its first block.
     /// Probes, short reads, streams and tight scan caps keep the small buffer.
     pub fn scan_block(&mut self) -> Result<&[u8]> {
-        if self.data.len() == BLOCK
+        if self.block_size == BLOCK
             && self.pos >= BLOCK as u64
             && self.len.is_some_and(|n| n - self.pos >= SCAN_BLOCK as u64)
             && self.scan.0.get() >= SCAN_BLOCK as u64
         {
-            self.data.resize(SCAN_BLOCK, 0);
+            self.block_size = SCAN_BLOCK;
         }
         self.fill()
     }
@@ -319,6 +360,9 @@ impl Input {
             .min((limit - prefix) as u64)
             .min(self.len.unwrap_or(u64::MAX) - self.pos - prefix as u64)
             as usize;
+        if self.data.len() < prefix + max {
+            self.data.resize(prefix + max, 0);
+        }
         let n = loop {
             let buf = &mut self.data[prefix..prefix + max];
             let r = match &mut self.handle {
@@ -357,7 +401,7 @@ impl Input {
         ) && !self.eof
             && self.len != Some(self.end as u64)
         {
-            self.load(self.end, self.data.len())?;
+            self.load(self.end, self.block_size)?;
         }
         let enc = Encoding::detect(&self.data[self.start..self.end], self.hint)?;
         self.encoding = Some(enc);
@@ -375,28 +419,121 @@ impl Input {
         self.start += n;
         self.pos += n as u64;
     }
-    /// Copy at most n bytes. A pipe may yield fewer bytes without ending.
-    pub fn bytes(&mut self, n: usize, wait_for_full: bool) -> Result<Vec<u8>> {
+    /// Small consecutive fields share the buffered reader, including when
+    /// a marker straddles a block. The caller has checked the file length.
+    pub(crate) fn header<const N: usize>(&mut self) -> Result<[u8; N]> {
+        let mut bytes = [0; N];
+        let mut dst = &mut bytes[..];
+        while !dst.is_empty() {
+            let block = self.fill()?;
+            if block.is_empty() {
+                return Err(Fault::conflict());
+            }
+            let n = dst.len().min(block.len());
+            dst[..n].copy_from_slice(&block[..n]);
+            self.advance(n);
+            dst = &mut dst[n..];
+        }
+        Ok(bytes)
+    }
+
+    /// Return up to n bytes from the current position, stopping at EOF.
+    pub fn bytes(&mut self, n: usize) -> Result<Vec<u8>> {
         let available = self.len.map_or(BLOCK, |len| {
-            len.saturating_sub(self.pos).min((4 << 20) as u64) as usize
+            let prefetched = (self.end - self.start) as u64;
+            let allowance = self.scan.remaining().saturating_add(prefetched);
+            len.saturating_sub(self.pos)
+                .min(allowance)
+                .min(MAX_DOCUMENT as u64) as usize
         });
-        let mut bytes = Vec::with_capacity(n.min(available));
+        let wanted = n.min(available);
+        if self.start == 0
+            && self.end <= wanted
+            && (wanted == n || self.len == Some(self.pos + wanted as u64))
+            && self.raw_start.is_none()
+            && self.file().is_some()
+        {
+            return self.owned_window(wanted);
+        }
+        let mut bytes = Vec::with_capacity(wanted);
         while bytes.len() < n {
             let buf = self.fill()?;
             let take = buf.len().min(n - bytes.len());
             bytes.extend_from_slice(&buf[..take]);
             self.advance(take);
-            if take == 0 || !wait_for_full {
+            if take == 0 {
                 break;
             }
         }
         Ok(bytes)
     }
-    pub fn decode_line(&self, enc: Encoding, out: &mut Vec<u8>, offset: u64) -> Result<()> {
-        if self.hint.is_none() && enc == Encoding::Utf8 && memchr::memchr(0, out).is_some() {
+    /// Read one bounded range directly into its result vector. Keep any
+    /// prefix used for detection and fill the rest directly from the same
+    /// handle. Never bypass a stream, archive member or a short scan cap.
+    fn owned_window(&mut self, len: usize) -> Result<Vec<u8>> {
+        debug_assert!(self.start == 0 && self.end <= len);
+        let mut bytes = std::mem::take(&mut self.data);
+        bytes.truncate(self.end);
+        let ready = self.end;
+        self.end = 0;
+        let base = self.pos;
+        self.pos += ready as u64;
+        if ready < len {
+            let remaining = len - ready;
+            bytes.reserve_exact(remaining);
+            let read = self
+                .file()
+                .expect("local document")
+                .take(remaining as u64)
+                .read_to_end(&mut bytes);
+            self.pos = base + bytes.len() as u64;
+            self.scan.charge((bytes.len() - ready) as u64)?;
+            if read? != remaining {
+                return Err(Fault::conflict());
+            }
+        }
+        Ok(bytes)
+    }
+    pub(crate) fn allows_nul(&self) -> bool {
+        self.hint.is_some()
+    }
+    pub(crate) fn check_nul(&self, line: &[u8]) -> Result<()> {
+        if !self.allows_nul() && memchr::memchr(0, line).is_some() {
             return Err(ambiguous_text());
         }
+        Ok(())
+    }
+    pub fn decode_line(&self, enc: Encoding, out: &mut Vec<u8>, offset: u64) -> Result<()> {
+        if enc == Encoding::Utf8 {
+            self.check_nul(out)?;
+        }
         enc.decode(out, offset)
+    }
+    /// A line already in the input buffer needs no copy. Its decoded view
+    /// omits a leading UTF-8 BOM, while capture_record retains the full bytes.
+    /// The normal reader handles split records, other encodings and EOF.
+    pub fn line_view<'a>(&'a mut self, scratch: &'a mut Vec<u8>) -> Result<Option<&'a [u8]>> {
+        if self.encoding()? == Encoding::Utf8 {
+            if self.start == self.end {
+                self.fill()?;
+            }
+            let data = &self.data[self.start..self.end];
+            if let Some(lf) = memchr::memchr(b'\n', data) {
+                if lf >= MAX_RECORD {
+                    return Err(record_limit(self.pos));
+                }
+                self.check_nul(&data[..=lf])?;
+                let start = self.start
+                    + if self.pos == 0 && data.starts_with(b"\xef\xbb\xbf") {
+                        3
+                    } else {
+                        0
+                    };
+                self.advance(lf + 1);
+                return Ok(Some(&self.data[start..self.start]));
+            }
+        }
+        Ok(self.line(scratch)?.then_some(scratch.as_slice()))
     }
     pub fn line(&mut self, out: &mut Vec<u8>) -> Result<bool> {
         let offset = self.pos;
@@ -573,4 +710,181 @@ pub fn bad_text_at_byte(at: u64) -> Fault {
 }
 fn ambiguous_text() -> Fault {
     Fault::data("NUL in unmarked text. For UTF-16 use --encoding utf-16le or --encoding utf-16be. Otherwise specify the encoding or read bytes.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace() -> tempfile::TempDir {
+        tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn tight_scan_only_allocates_the_bytes_it_can_read() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        std::fs::write(tmp.path().join("log"), vec![b'x'; SCAN_BLOCK]).unwrap();
+        let limit = Scan::new(Some(16));
+        let mut input = Resource::resolve(&scope, "log")
+            .unwrap()
+            .buffered(limit.clone(), None, SCAN_BLOCK)
+            .unwrap();
+        input.verify(&scope).unwrap();
+        assert_eq!(
+            input.data.capacity(),
+            0,
+            "metadata probe allocated a scan buffer"
+        );
+        assert_eq!(input.fill().unwrap(), &[b'x'; 16]);
+        assert!(input.data.capacity() <= 16);
+        input.advance(16);
+        assert_eq!(limit.remaining(), 0);
+        assert_eq!(input.fill().unwrap_err().code, Fault::scan().code);
+    }
+
+    #[test]
+    fn a_complete_prefetched_document_is_handed_off_without_a_second_buffer() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        for n in [133, BLOCK, BLOCK * 3 + 17] {
+            let raw: Vec<u8> = (0..n).map(|i| b'a' + (i % 23) as u8).collect();
+            std::fs::write(tmp.path().join("doc"), &raw).unwrap();
+            let scan = Scan::new(Some(n as u64 + 4));
+            let mut input = Input::open(&scope, "doc", scan.clone(), None).unwrap();
+            let first = input.fill().unwrap().as_ptr();
+            let owned = input.bytes(MAX_DOCUMENT + 1).unwrap();
+            if n <= BLOCK {
+                assert_eq!(owned.as_ptr(), first);
+            }
+            assert_eq!(owned, raw);
+            assert_eq!(scan.remaining(), 4);
+            assert_eq!(input.position(), n as u64);
+            assert!(input.finished());
+            input.seek(0).unwrap();
+            assert_eq!(input.bytes(4).unwrap(), raw[..4]);
+            assert_eq!(scan.remaining(), 0);
+            input.verify(&scope).unwrap();
+        }
+    }
+
+    #[test]
+    fn bounded_reads_only_charge_the_requested_window_and_resume_at_its_end() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let data: Vec<u8> = (0..BLOCK * 5).map(|n| (n % 251) as u8).collect();
+        std::fs::write(tmp.path().join("blocks"), &data).unwrap();
+        let quota = (4 * BLOCK) as u64;
+        let scan = Scan::new(Some(quota));
+        let mut input = Input::open(&scope, "blocks", scan.clone(), None).unwrap();
+        let start = 283;
+        input.seek(start as u64).unwrap();
+        assert_eq!(input.bytes(11).unwrap(), data[start..start + 11]);
+        assert_eq!(scan.remaining(), quota - 11);
+        assert_eq!(input.bytes(7).unwrap(), data[start + 11..start + 18]);
+        assert_eq!(input.position(), (start + 18) as u64);
+        input.seek(0).unwrap();
+        // Format detection has already read the first block.
+        input.fill().unwrap();
+        let n = BLOCK + 9;
+        assert_eq!(input.bytes(n).unwrap(), data[..n]);
+        assert_eq!(input.position(), n as u64);
+        assert_eq!(scan.remaining(), quota - (n + 18) as u64);
+        assert_eq!(input.bytes(17).unwrap(), data[n..n + 17]);
+        assert_eq!(scan.remaining(), quota - (n + 35) as u64);
+        input.seek(0).unwrap();
+        input.fill().unwrap();
+        input.seek(BLOCK as u64 - 3).unwrap();
+        assert_eq!(input.header::<6>().unwrap(), data[BLOCK - 3..BLOCK + 3]);
+        assert_eq!(input.position(), (BLOCK + 3) as u64);
+        input.verify(&scope).unwrap();
+    }
+
+    #[test]
+    fn full_blob_reads_reject_short_files_and_preserve_the_scan_cap() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let path = tmp.path().join("bin");
+        std::fs::write(&path, vec![b'x'; 3 * BLOCK]).unwrap();
+        let scan = Scan::new(Some((BLOCK + 11) as u64));
+        let mut limited = Input::open(&scope, "bin", scan.clone(), None).unwrap();
+        assert_eq!(
+            limited.bytes(MAX_DOCUMENT).unwrap_err().code,
+            Fault::scan().code
+        );
+        assert_eq!(limited.position(), (BLOCK + 11) as u64);
+        assert_eq!(scan.remaining(), 0);
+
+        let mut input = Input::open(&scope, "bin", Scan::new(None), None).unwrap();
+        assert_eq!(input.fill().unwrap().len(), BLOCK);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len((BLOCK + 1) as u64)
+            .unwrap();
+        assert_eq!(
+            input.bytes(MAX_DOCUMENT).unwrap_err().code,
+            "VERSION_CONFLICT"
+        );
+    }
+
+    #[test]
+    fn line_view_borrows_utf8_and_keeps_original_evidence_across_refills() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let head = b"\xef\xbb\xbf{\"ok\":true}\r\n";
+        let long = format!("{}\n", "x".repeat(BLOCK + 9));
+        let raw = [head.as_slice(), long.as_bytes(), b"\xef\xbb\xbfnext\nend"].concat();
+        std::fs::write(tmp.path().join("rows"), &raw).unwrap();
+        let limit = Scan::new(Some(raw.len() as u64));
+        let mut input = Input::open(&scope, "rows", limit.clone(), None).unwrap();
+        let mut scratch = Vec::new();
+        let (_, prefix, tail) = input
+            .capture_record(|src| {
+                assert_eq!(src.line_view(&mut scratch)?.unwrap(), &head[3..]);
+                Ok(())
+            })
+            .unwrap();
+        assert!(prefix.is_empty() && scratch.is_empty());
+        assert_eq!(tail, head);
+        let (_, prefix, tail) = input
+            .capture_record(|src| {
+                assert_eq!(src.line_view(&mut scratch)?.unwrap(), long.as_bytes());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!([prefix, tail].concat(), long.as_bytes());
+        assert_eq!(
+            input.line_view(&mut scratch).unwrap().unwrap(),
+            b"\xef\xbb\xbfnext\n"
+        );
+        assert_eq!(input.line_view(&mut scratch).unwrap().unwrap(), b"end");
+        assert!(input.line_view(&mut scratch).unwrap().is_none());
+        assert_eq!(limit.remaining(), 0);
+    }
+
+    #[test]
+    fn line_view_respects_the_explicit_encoding_for_nul() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        std::fs::write(tmp.path().join("rows"), b"x\0y\n").unwrap();
+        let mut scratch = Vec::new();
+        let mut auto = Input::open(&scope, "rows", Scan::new(None), None).unwrap();
+        assert_eq!(
+            auto.line_view(&mut scratch).unwrap_err().code,
+            "INVALID_DATA"
+        );
+        let mut declared =
+            Input::open(&scope, "rows", Scan::new(None), Some(Encoding::Utf8)).unwrap();
+        assert_eq!(
+            declared.line_view(&mut scratch).unwrap().unwrap(),
+            b"x\0y\n"
+        );
+    }
 }

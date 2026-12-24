@@ -1,7 +1,7 @@
 //! Optional native downsampling for large, ordinary JPEG previews on Windows.
 //! Only decode from the checked in-memory input. Explicit edits and OCR use
 //! the full decoder, and the portable path remains available for all previews.
-use ::image::{imageops::FilterType, DynamicImage, RgbImage};
+use ::image::{DynamicImage, RgbImage};
 use windows::{
     core::{Interface, Result},
     Win32::{
@@ -17,12 +17,56 @@ use windows::{
     },
 };
 
-struct Apartment;
+// COM teardown must run before the owning thread exits. Store only a flag
+// in TLS, never a COM object with a thread-exit destructor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lifetime {
+    Call,
+    Idle,
+    Ready,
+}
+
+thread_local! {
+    static LIFETIME: std::cell::Cell<Lifetime> = const { std::cell::Cell::new(Lifetime::Call) };
+}
+
+// A command balances COM on return. A resident worker can balance once on
+// exit. No factory, stream, image or input bytes survive the individual call.
+struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
+
 impl Drop for Apartment {
     fn drop(&mut self) {
-        // SAFETY: the apartment is created only on success, and remains on this thread.
+        // SAFETY: one guard per successful initialization, always on the
+        // initializing thread. The guard is neither Send nor Sync.
         unsafe { CoUninitialize() };
     }
+}
+
+fn enter() -> Result<Option<Apartment>> {
+    let mode = LIFETIME.get();
+    if mode == Lifetime::Ready {
+        return Ok(None);
+    }
+    // SAFETY: each success is paired with a guard below or on session exit.
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    if mode == Lifetime::Idle {
+        LIFETIME.set(Lifetime::Ready);
+        Ok(None)
+    } else {
+        Ok(Some(Apartment(std::marker::PhantomData)))
+    }
+}
+
+pub(crate) fn preview_session() -> impl Drop {
+    struct Session(Lifetime, std::marker::PhantomData<std::rc::Rc<()>>);
+    impl Drop for Session {
+        fn drop(&mut self) {
+            if LIFETIME.replace(self.0) == Lifetime::Ready {
+                drop(Apartment(std::marker::PhantomData));
+            }
+        }
+    }
+    Session(LIFETIME.replace(Lifetime::Idle), std::marker::PhantomData)
 }
 
 // Restrict this fast path to a single baseline, three-channel JPEG. In
@@ -68,13 +112,11 @@ pub(super) fn scaled(
     let ratio = f64::from(edge) / f64::from(longest);
     let scaled = |x| ((f64::from(x) * ratio).round() as u32).max(1);
     let (tw, th) = (scaled(width), scaled(height));
-    // SAFETY: pair successful COM initialization on this thread with Drop.
-    // Keep the input buffer alive past all stream and decoder references.
+    let _apartment = enter()?;
+    // SAFETY: keep the input buffer alive past all stream and decoder references.
     // Only the built-in JPEG decoder receives these bytes. Check its format,
     // dimensions and stride before passing the exact output slice.
     unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let _apartment = Apartment;
         let factory: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let stream = factory.CreateStream()?;
@@ -119,20 +161,153 @@ pub(super) fn scaled(
             3 * w,
             &mut buf,
         )?;
-        if format == GUID_WICPixelFormat24bppBGR {
-            for pixel in buf.chunks_exact_mut(3) {
+        let bgr = format == GUID_WICPixelFormat24bppBGR;
+        Ok(Some(DynamicImage::ImageRgb8(resize_rows(
+            &buf,
+            (w, h),
+            (tw, th),
+            bgr,
+        ))))
+    }
+}
+
+/// Edge-clipped triangle weights for a downsampled axis. Keep the same
+/// f32 centre and normalization order as imageops::FilterType::Triangle.
+fn weights(size: u32, target: u32, index: u32, taps: &mut Vec<f32>) -> usize {
+    let scale = size as f32 / target as f32;
+    let center = (index as f32 + 0.5) * scale;
+    let first = (center - scale).floor() as u32;
+    let stop = ((center + scale).ceil() as u32).min(size);
+    let mut total = 0.0;
+    taps.clear();
+    for pos in first..stop {
+        let distance = (pos as f32 - (center - 0.5)) / scale;
+        let weight = (1.0 - distance.abs()).max(0.0);
+        total += weight;
+        taps.push(weight);
+    }
+    for weight in taps {
+        *weight /= total;
+    }
+    first as usize
+}
+
+/// WIC has already reduced the JPEG. Finish its separable triangle filter
+/// one output row at a time. No RGBA float frame or source-wide channel
+/// conversion is needed. Round only after both passes.
+fn resize_rows(bytes: &[u8], (w, h): (u32, u32), (tw, th): (u32, u32), bgr: bool) -> RgbImage {
+    debug_assert!(tw > 0 && th > 0 && tw <= w && th <= h);
+    let stride = w as usize * 3;
+    let mut taps = Vec::new();
+    let mut horizontal = Vec::with_capacity(2 * (w + tw) as usize);
+    let columns: Vec<_> = (0..tw)
+        .map(|x| {
+            let start = weights(w, tw, x, &mut taps);
+            let offset = horizontal.len();
+            horizontal.extend_from_slice(&taps);
+            (start * 3, offset..horizontal.len())
+        })
+        .collect();
+    let mut row = vec![0.0f32; stride];
+    let mut result = RgbImage::new(tw, th);
+    for (y, out) in result.chunks_exact_mut(3 * tw as usize).enumerate() {
+        let first = weights(h, th, y as u32, &mut taps);
+        row.fill(0.0);
+        for (source, &weight) in bytes[first * stride..].chunks_exact(stride).zip(&taps) {
+            for (sum, &sample) in row.iter_mut().zip(source) {
+                *sum += f32::from(sample) * weight;
+            }
+        }
+        for (pixel, (start, range)) in out.chunks_exact_mut(3).zip(&columns) {
+            let mut rgb = [0.0f32; 3];
+            for (p, &weight) in row[*start..]
+                .chunks_exact(3)
+                .zip(&horizontal[range.clone()])
+            {
+                for c in 0..3 {
+                    rgb[c] += p[c] * weight;
+                }
+            }
+            pixel.copy_from_slice(&rgb.map(|v| v.round() as u8));
+            if bgr {
                 pixel.swap(0, 2);
             }
         }
-        Ok(RgbImage::from_raw(w, h, buf)
-            .map(|img| DynamicImage::ImageRgb8(img).resize_exact(tw, th, FilterType::Triangle)))
     }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ::image::{codecs::jpeg::JpegEncoder, Rgb};
+
+    #[test]
+    fn row_scaler_matches_the_full_float_image_for_both_channel_orders() {
+        use ::image::imageops::FilterType;
+        for (w, h, tw, th) in [
+            (1, 1, 1, 1),
+            (1, 87, 1, 29),
+            (79, 1, 30, 1),
+            (128, 72, 64, 36),
+            (177, 118, 73, 48),
+            (67, 53, 17, 14),
+            (132, 57, 55, 15),
+            (281, 374, 99, 132),
+            (1000, 750, 480, 360),
+        ] {
+            let mut seed = 517883u32;
+            let mut rgb: Vec<u8> = (0..w * h * 3)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed >> 24) as u8
+                })
+                .collect();
+            let oracle = DynamicImage::ImageRgb8(RgbImage::from_raw(w, h, rgb.clone()).unwrap())
+                .resize_exact(tw, th, FilterType::Triangle)
+                .into_rgb8();
+            for bgr in [false, true] {
+                if bgr {
+                    for px in rgb.chunks_exact_mut(3) {
+                        px.swap(0, 2);
+                    }
+                }
+                let got = resize_rows(&rgb, (w, h), (tw, th), bgr);
+                assert_eq!(got.dimensions(), (tw, th));
+                let mismatch = oracle
+                    .as_raw()
+                    .iter()
+                    .zip(got.as_raw())
+                    .position(|(a, b)| a != b);
+                assert_eq!(mismatch, None, "{w}x{h} -> {tw}x{th}, BGR={bgr}");
+            }
+        }
+    }
+
+    #[test]
+    fn mcp_initializes_com_on_demand_and_releases_on_its_own_thread() {
+        assert_eq!(LIFETIME.get(), Lifetime::Call);
+        {
+            let _session = preview_session();
+            assert_eq!(LIFETIME.get(), Lifetime::Idle);
+            assert!(scaled(b"not a JPEG", 1920, 1080, 480).unwrap().is_none());
+            assert_eq!(LIFETIME.get(), Lifetime::Idle);
+            assert!(enter().unwrap().is_none());
+            assert_eq!(LIFETIME.get(), Lifetime::Ready);
+            assert!(enter().unwrap().is_none());
+            std::thread::spawn(|| {
+                assert_eq!(LIFETIME.get(), Lifetime::Call);
+                let _session = preview_session();
+                assert_eq!(LIFETIME.get(), Lifetime::Idle);
+                assert!(enter().unwrap().is_none());
+            })
+            .join()
+            .unwrap();
+            assert_eq!(LIFETIME.get(), Lifetime::Ready);
+        }
+        assert_eq!(LIFETIME.get(), Lifetime::Call);
+        assert!(enter().unwrap().is_some());
+    }
 
     #[test]
     fn preview_preserves_shape_and_channels_and_skips_unsuitable_sources() {

@@ -163,7 +163,7 @@ fn zip_data(src: Option<&[u8]>, name: &str, content: &[u8], replace: bool) -> Re
         out.write_all(content)?;
     }
     let bytes = out.finish().map_err(|_| bad())?.into_inner();
-    archive::open_zip(&bytes)?;
+    // repack reopens the result once to validate both the directory and content.
     Ok(bytes)
 }
 
@@ -188,9 +188,7 @@ fn repack(
     if data.len() > MAX_DOCUMENT {
         return Err(Fault::limit("Resulting archive exceeds 32 MiB."));
     }
-    let mut verify = req.clone();
-    verify.args.remove("max_scan_bytes");
-    if archive::extract(&verify, &data, name)? != content {
+    if !archive::matches_member(req.resource(), &data, name, content)? {
         return Err(bad());
     }
     receipt["member_bytes"] = content.len().into();
@@ -206,20 +204,28 @@ fn describe(req: &Request, name: &str, receipt: &mut Value) {
 pub(super) fn edit(req: &Request, scope: &Scope, budget: Budget, name: &str) -> Result<Value> {
     let (mut dst, outer, original) = Destination::open_member(req, scope, name)?;
     let inner = inner(req, name);
-    let (content, mut receipt) = if structured::is_picture(&inner) {
-        structured::picture_data(&inner, Some(&original))?
+    let original_len = original.len();
+    let typed = if structured::is_picture(&inner) {
+        Some(structured::picture_data(&inner, Some(&original))?)
     } else if let Some(fmt) = structured::edit_format(&inner)? {
-        structured::edit_data(&inner, scope, fmt, &original)?
+        Some(structured::edit_data(&inner, scope, fmt, &original)?)
+    } else {
+        None
+    };
+    let (content, mut receipt) = if let Some((bytes, receipt)) = typed {
+        let changed = bytes != original;
+        drop(original);
+        (changed.then_some(bytes), receipt)
     } else {
         let (file, _) = dst.original()?;
-        super::edit::member(&inner, scope, req.resource(), file, &original)?
+        super::edit::member(&inner, scope, req.resource(), file, original)?
     };
     describe(req, name, &mut receipt);
-    receipt["member_bytes"] = content.len().into();
-    let data = if content == original {
-        outer
+    let data = if let Some(bytes) = content {
+        repack(req, Some(&outer), name, &bytes, true, &mut receipt)?
     } else {
-        repack(req, Some(&outer), name, &content, true, &mut receipt)?
+        receipt["member_bytes"] = original_len.into();
+        outer
     };
     let mut stage = dst.result(Some(data.len() as u64))?;
     stage.write_all(&data)?;

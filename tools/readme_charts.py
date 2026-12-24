@@ -184,16 +184,80 @@ def moved(data, zh, mobile):
     return g.svg()
 
 
+def verified_pipeline(report, zh, mobile):
+    """Follow one real job from raw JSONL to its bounded CLI receipt."""
+    from statistics import median
+
+    case = report["large"]
+    samples = case["samples"]["pipeline"]
+    mib = 1024 ** 2
+    if (not report["verified"] or not samples or not case["ranges"]
+            or case["source_bytes"] % mib or case["selected_bytes"] % mib
+            or not all(0 < row["reply_tokens"] <= 256 for row in samples)):
+        raise ValueError("Missing verified pipeline samples")
+    source = f'{case["source_bytes"] // mib} MiB'
+    output = f'{case["selected_bytes"] // mib} MiB'
+    receipt = f'{median(row["reply_tokens"] for row in samples):g} tokens'
+    count = f'{case["ranges"]:,}'
+    labels = [
+        ("本地 JSONL" if zh else "Local JSONL", source,
+         "按状态码筛选" if zh else "Filter by status", "sky", "blue"),
+        ("原样导出" if zh else "Original bytes", output,
+         f"{count} 段原文" if zh else f"{count} source spans", "rose", "berry"),
+        ("核验回执" if zh else "Verified receipt", receipt,
+         "回读原文，逐字节相符" if zh else "Source bytes match", "honey", "amber"),
+    ]
+    title = "筛选、导出、核验，只需一次调用" if zh else "Filter, export and verify in one call"
+    desc = " / ".join(" · ".join(row[:3]) for row in labels)
+    w, h = (404, 410) if mobile else (920, 244)
+    g = Art(w, h, title, desc)
+    g.text(w // 2, 34 if mobile else 39, title, 19 if mobile else 25, "ink", 700, "middle")
+    for i, (label, value, info, bg, fg) in enumerate(labels):
+        x, y = (16, 50 + 114 * i) if mobile else (18 + 308 * i, 58)
+        cw, ch = (372, 96) if mobile else (268, 138)
+        g.box(x, y, cw, ch, 16, "card", "line")
+        a, b = x + 17, y + (23 if mobile else 16)
+        g.box(a, b, 50, 50, 14, bg)
+        if i == 0:
+            g.path(f"M{a+14} {b+10} h15 l8 8 v22 h-23 z M{a+29} {b+10} v9 h8", fg, 2.2)
+            for dy in (25, 31):
+                g.path(f"M{a+20} {b+dy} h11", fg, 2.3)
+        elif i == 1:
+            for j in range(3):
+                g.box(a + 11, b + 11 + j * 11, 28, 6, 3, fg if j != 1 else "pink")
+        else:
+            g.path(f"M{a+11} {b+26} l10 10 18 -22", fg, 4.5)
+        if mobile:
+            g.text(x + 82, y + 24, label, 16, fg)
+            g.text(x + 82, y + 54, value, 26, "ink", 700)
+            g.text(x + 82, y + 80, info, 16, "note", 500)
+            if i < 2:
+                g.path(f"M202 {y+99} v11 m-5 -5 l5 5 5 -5", "note", 2)
+        else:
+            g.text(x + 79, y + 48, label, 20, fg)
+            g.text(x + 21, y + 94, value, 31, "ink", 700)
+            g.text(x + 21, y + 121, info, 18, "note", 500)
+            if i < 2:
+                g.path(f"M{x+277} 127 h21 m-7 -7 l7 7 -7 7", "note", 2.8)
+    n = len(samples)
+    footer = (f"CLI 回执中位数 · {n} 轮 · o200k_base" if zh else
+              f"Median CLI reply · {n} runs · o200k_base")
+    g.text(w // 2, h - (13 if mobile else 17), footer, 14 if mobile else 17, "note", 500, "middle")
+    return g.svg()
+
+
 def illustrations():
     def load(name):
         return json.loads((ROOT / "examples" / f"{name}-v0.7.1.json").read_bytes())
 
+    pipeline = json.loads((ROOT / "examples/pipelines-v0.8.0-dev.1.json").read_bytes())
     data = load("handoff")
     cases = load("edge-cases")
     docs, tasks, full = load("compare-documents"), load("cli-tasks"), load("full-read")
     for zh in (True, False):
         for mobile in (True, False):
             suffix = ".mobile" * mobile + ".zh-CN" * zh + ".svg"
+            yield "pipeline" + suffix, verified_pipeline(pipeline, zh, mobile)
             yield "moving" + suffix, moved(cases, zh, mobile)
             yield "delivery" + suffix, delivery(data, zh, mobile)
             yield "comparisons" + suffix, comparisons(docs, tasks, full, zh, mobile)

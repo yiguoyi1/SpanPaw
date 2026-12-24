@@ -1,6 +1,5 @@
 //! Combine independent, read-only file requests. The reply is one budgeted
 //! document, but a continuation always belongs to one original resource.
-use crate::query::document::token;
 use crate::{
     budget::{Budget, Payload},
     contract::{Op, Request},
@@ -9,7 +8,6 @@ use crate::{
     scope::Scope,
     tokens,
 };
-use serde::de::IgnoredAny;
 use serde_json::{json, Map, Value};
 
 pub const MAX_FILES: usize = 64;
@@ -45,65 +43,63 @@ pub fn run(op: Op, mut args: Map<String, Value>, scope: &Scope, budget: Budget) 
     }
     args.insert("resource".into(), files[0].clone());
     let mut req = Request::parse(op, args, scope.mcp)?;
-    let mut out = json!({"v":1,"state":"partial","next":null,"op":op.name(),"items":[]});
+    req.batch_item = true;
+    let mut out = json!({"items":[],"v":1,"state":"partial","next":null,"op":op.name()});
     let envelope = out.to_string();
     let mut remaining = budget.bytes.saturating_sub(envelope.len() + 1);
     let mut token_room = budget
         .token_limit()
         .map(|n| n.saturating_sub(tokens::measure(&envelope) as u64 + 2));
     let count = files.len();
-    let mut items = String::new();
-    let compact = req.args.contains_key("compact");
+    // Child pages already have the right envelope. Concatenate complete
+    // encoded objects in order, without reparsing user data.
+    const HEAD: &str = r#"{"items":["#;
+    let mut body = String::from(HEAD);
     let mut complete = true;
-    let mut probes = probe_many(&files, &req, scope, budget);
-    for (index, name) in files.into_iter().enumerate() {
+    // A full read that spans many pages is a poor candidate for speculation.
+    // Observe the first result before preparing the rest of a full-read batch.
+    let start = usize::from(req.args.contains_key("full"));
+    let mut probes = None;
+    for (index, name) in files.iter().enumerate() {
         let left = count - index;
-        let echoed = if compact {
-            format!(r#""resource":{name},"#)
-        } else {
-            String::new()
-        };
-        let bytes = (remaining / left).saturating_sub(1 + echoed.len());
-        let tokens = token_room
-            .map(|n| (n / left as u64).saturating_sub(1 + tokens::measure(&echoed) as u64));
-        let limit = Budget { bytes, tokens };
+        let limit = share(remaining, token_room, left);
         if limit.validate().is_err() {
             return Err(Fault::budget());
         }
+        if index == start && complete && count >= 8 {
+            probes = probe_many(&files[index..], &req, scope, budget, limit);
+        }
         req.args.insert("resource".into(), name.clone());
-        let result = if let Some(ref mut probes) = probes {
-            probes
-                .next()
-                .expect("one result per inspected file")
-                .map(|v| normalize(v, &name))
-        } else if op == Op::Inspect {
-            inspect::inspect(&req, scope, limit).map(|v| normalize(v, &name))
-        } else {
-            read::read(&req, scope, limit).and_then(|p| page_item(p.as_json(), &name))
-        };
+        let ready = probes
+            .as_mut()
+            .and_then(|items| items.next())
+            .and_then(|p| p.accept(limit, name));
+        let result = ready.unwrap_or_else(|| {
+            if op == Op::Inspect {
+                inspect::inspect(&req, scope, limit).map(|v| normalize(v, name))
+            } else {
+                read::read(&req, scope, limit).map(|p| (p.is_done(), p.into_json()))
+            }
+        });
         let (done, wire) =
-            result.unwrap_or_else(|fault| normalize(fault.response(op.name()), &name));
+            result.unwrap_or_else(|fault| normalize(fault.response(op.name()), name));
         complete &= done;
         remaining = remaining.saturating_sub(wire.len() + 1);
         if let Some(n) = &mut token_room {
             *n = n.saturating_sub(tokens::measure(&wire) as u64 + 1);
         }
         if index != 0 {
-            items.push(',');
+            body.push(',');
         }
-        items.push_str(&wire);
+        body.push_str(&wire);
     }
     if complete {
         out["state"] = "done".into();
     }
-    let mut body = out.to_string();
-    // Replace only the empty array in our own envelope. Each item was
-    // serialized independently and the final shared budget includes the LF.
-    const SLOT: &str = r#""items":[]"#;
-    let at = body.find(SLOT).expect("batch item slot") + SLOT.len() - 1;
-    body.insert_str(at, &items);
+    let tail = if complete { out.to_string() } else { envelope };
+    body.push_str(tail.strip_prefix(HEAD).expect("batch envelope"));
     budget
-        .pack_encoded(body, !complete, None)
+        .pack_encoded(body, &out, None)
         .ok_or_else(Fault::budget)
 }
 
@@ -119,62 +115,104 @@ fn normalize(mut item: Value, name: &Value) -> (bool, String) {
     (done, item.to_string())
 }
 
-/// Do not parse an already encoded row into Value again. The extra envelope
-/// could exceed the parser's nesting limit or reinterpret a literal user key.
-fn page_item(body: &str, name: &Value) -> Result<(bool, String)> {
-    // Only our own compact wire envelopes enter here. The JSON decoder
-    // consumes complete keys and values, including escaped strings.
-    let invalid = || Fault::data("Could not assemble a batch page.");
-    let mut rest = body
-        .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .ok_or_else(invalid)?;
-    let mut done = false;
-    let mut out = String::with_capacity(body.len() + 32);
-    out.push_str(r#"{"resource":"#);
-    out.push_str(&name.to_string());
-    while !rest.is_empty() {
-        let (key, n) = token::<&str>(rest)?;
-        let values = rest[n..].strip_prefix(':').ok_or_else(invalid)?;
-        let (_, len) = token::<IgnoredAny>(values)?;
-        let (value, tail) = values.split_at(len);
-        if key == "state" {
-            done = value == r#""done""#;
-        }
-        if !matches!(key, "v" | "op" | "resource") && !(key == "next" && value == "null") {
-            out.push(',');
-            out.push_str(&rest[..n + 1 + len]);
-        }
-        if tail.is_empty() {
-            break;
-        }
-        rest = tail.strip_prefix(',').ok_or_else(invalid)?;
+fn share(bytes: usize, tokens: Option<u64>, left: usize) -> Budget {
+    // The standalone LF pays for the comma between children. Reserve only
+    // separators still to be written.
+    Budget {
+        bytes: bytes.saturating_sub(left - 1) / left + 1,
+        tokens: tokens.map(|n| (n / left as u64).saturating_sub(1)),
     }
-    out.push('}');
-    Ok((done, out))
 }
 
-/// File format probes are independent and have a fixed result. Run a few
-/// in parallel, then apply the single shared wire budget in input order.
-/// Field discovery and reads depend on earlier items' remaining budget.
+enum Prepared {
+    Inspect(Result<Value>),
+    Page(Budget, Result<Payload>),
+    Serial,
+}
+
+impl Prepared {
+    /// Complete and item-limited pages survive a larger budget. A shorter
+    /// page may have a different last item or cursor. If its cap changes,
+    /// let the normal reader choose the boundary under the actual budget.
+    fn accept(self, limit: Budget, name: &Value) -> Option<Result<(bool, String)>> {
+        match self {
+            Self::Inspect(result) => Some(result.map(|v| normalize(v, name))),
+            Self::Page(guess, page)
+                if (guess.bytes == limit.bytes && guess.tokens == limit.tokens)
+                    || (page.as_ref().is_ok_and(Payload::stable_page)
+                        && limit.bytes >= guess.bytes
+                        && limit.tokens >= guess.tokens) =>
+            {
+                Some(page.map(|p| (p.is_done(), p.into_json())))
+            }
+            _ => None,
+        }
+    }
+}
+
+fn cheap_view(req: &Request) -> bool {
+    if req.member().is_some() {
+        return false;
+    }
+    if req.args.contains_key("full") {
+        return true;
+    }
+    let Ok(selection) = req.selection() else {
+        return false;
+    };
+    let view = selection.map(|s| s.0).or(req.s("view"));
+    match view {
+        Some("lines" | "bytes") => true,
+        None if req.op == Op::Search => {
+            !crate::archive::listing(req, None)
+                && crate::document::view(req, None).is_none()
+                && matches!(crate::office::view(req, None), Ok(None))
+        }
+        _ => false,
+    }
+}
+
+/// Preserve input order. Independent count and full-file pages have no
+/// shared continuation. Keep general lookahead on the smaller worker pool.
 fn probe_many(
     files: &[Value],
     req: &Request,
     scope: &Scope,
     budget: Budget,
-) -> Option<std::vec::IntoIter<Result<Value>>> {
-    if files.len() < 8
-        || req.op != Op::Inspect
-        || req.args.contains_key("fields")
-        || req.s("member").is_some()
-    {
+    mut guess: Budget,
+) -> Option<std::vec::IntoIter<Prepared>> {
+    if req.s("member").is_some() || (req.op == Op::Read && !cheap_view(req)) {
         return None;
     }
-    // Parallelize only shallow probes. Keep the small batch responsive,
-    // then add workers gradually as there is more I/O to overlap.
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(files.len().div_ceil(5).clamp(4, 8));
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let workers = if req.op == Op::Inspect {
+        if req.args.contains_key("fields") {
+            return None;
+        }
+        workers.min(files.len().div_ceil(5).clamp(4, 8))
+    } else {
+        if req.args.contains_key("reverse")
+            || req.num("context").is_some()
+            || guess.bytes < 192
+            || guess.tokens.is_some_and(|t| t < 48)
+        {
+            return None;
+        }
+        // Keep completed page buffers under 4 MiB in total. Each worker
+        // uses a separate scope without nested scan workers or session caches.
+        guess.bytes = guess
+            .bytes
+            .min(128 * 1024)
+            .min(4 * 1024 * 1024 / files.len());
+        let cap = if req.args.contains_key("count") {
+            files.len().div_ceil(2).clamp(4, 8)
+        } else if req.args.contains_key("full") {
+            files.len().div_ceil(4).clamp(4, 8)
+        } else {
+            4
+        };
+        workers.min(cap)
+    };
     if workers < 2 {
         return None;
     }
@@ -182,7 +220,7 @@ fn probe_many(
     let results = std::thread::scope(|pool| {
         let mut handles = Vec::with_capacity(workers);
         for paths in files.chunks(width) {
-            let local = scope.for_inspection();
+            let local = scope.for_batch_worker();
             let mut probe = req.clone();
             let task = std::thread::Builder::new()
                 .spawn_scoped(pool, move || {
@@ -190,7 +228,13 @@ fn probe_many(
                         .iter()
                         .map(|name| {
                             probe.args.insert("resource".into(), name.clone());
-                            inspect::inspect(&probe, &local, budget)
+                            if probe.op == Op::Inspect {
+                                Prepared::Inspect(inspect::inspect(&probe, &local, budget))
+                            } else if cheap_view(&probe) {
+                                Prepared::Page(guess, read::read(&probe, &local, guess))
+                            } else {
+                                Prepared::Serial
+                            }
                         })
                         .collect::<Vec<_>>()
                 })

@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "id": "list", "op": "read", "resource": "examples/settings.json",
+      "path": "/targets", "return": "ref"
+    },
+    {
+      "id": "save", "op": "write", "resource": "targets.json", "from_ref": "list"
+    },
+    {
+      "id": "total", "op": "query", "resource": "targets.json",
+      "count": true, "expect_count": 2
+    },
+    {
+      "id": "server", "op": "query", "resource": "targets.json",
+      "where": ["name=server"], "return": "ref"
+    },
+    {
+      "id": "extract", "op": "write", "resource": "server.json", "from_ref": "server"
+    },
+    {
+      "id": "proof", "op": "diff", "resource": "server.json",
+      "from_ref": "server", "expect_equal": true
+    }
+  ],
+  "return": ["total", "extract", "proof"]
+}

@@ -10,24 +10,44 @@ use std::fmt;
 
 /// Outer None requests the original parser. An inner None is a verified miss.
 pub(super) fn select(bytes: &[u8], pointer: &str) -> Option<Option<Value>> {
-    if pointer.contains('$') {
-        // Never expose serde_json's synthetic number representation to a pointer.
-        return None;
-    }
-    let text = json_filter::eligible(bytes)?;
-    let keys: Vec<_> = pointer
-        .strip_prefix('/')?
-        .split('/')
-        .take(128)
-        .map(|s| s.replace("~1", "/").replace("~0", "~"))
-        .collect();
-    if keys.len() >= 128 {
-        return None;
-    }
-    let mut decoder = serde_json::Deserializer::from_str(text);
-    let value = Select(&keys).deserialize(&mut decoder).ok()?;
+    let compiled = Compiled::new(pointer)?;
+    let mut decoder = serde_json::Deserializer::from_str(json_filter::eligible(bytes)?);
+    let value = Select(&compiled.0).deserialize(&mut decoder).ok()?;
     decoder.end().ok()?;
     Some(value)
+}
+
+/// Reuse decoded path components across records. Only the target subtree
+/// is materialized. The reader still validates the entire object.
+pub(super) struct Compiled(Vec<String>);
+
+impl Compiled {
+    pub fn new(pointer: &str) -> Option<Self> {
+        if pointer.contains('$') {
+            // Never expose serde_json's synthetic number representation to a pointer.
+            return None;
+        }
+        let keys: Vec<_> = pointer
+            .strip_prefix('/')?
+            .split('/')
+            .take(128)
+            .map(|s| s.replace("~1", "/").replace("~0", "~"))
+            .collect();
+        (keys.len() < 128).then_some(Self(keys))
+    }
+
+    pub fn record(&self, bytes: &[u8]) -> Option<Option<Value>> {
+        self.checked_record(json_filter::eligible(bytes)?)
+    }
+
+    pub(super) fn checked_record(&self, text: &str) -> Option<Option<Value>> {
+        let mut decoder = serde_json::Deserializer::from_str(text);
+        // A JSONL query accepts objects only, even when the pointer could
+        // also address an array. Any doubt falls back to the ordinary reader.
+        let value = decoder.deserialize_map(Select(&self.0)).ok()?;
+        decoder.end().ok()?;
+        Some(value)
+    }
 }
 
 struct Select<'a>(&'a [String]);
@@ -89,4 +109,32 @@ pub(super) fn array_index(key: &str) -> Option<usize> {
     key.parse::<usize>()
         .ok()
         .filter(|_| !key.starts_with('+') && (key.len() == 1 || !key.starts_with('0')))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiled_record_paths_handle_escapes_arrays_and_duplicate_parents() {
+        let field = Compiled::new("/a~1b/0/~0ok").unwrap();
+        let row = br#"{"a/b":[{"~ok":9007199254740993}],"other":[1,2,3]}"#;
+        assert_eq!(
+            field.record(row),
+            Some(Some(Value::from(9007199254740993u64)))
+        );
+        assert_eq!(
+            field.record(br#"{"a/b":[{"~ok":3}],"a/b":[{}]}"#),
+            Some(None)
+        );
+        assert_eq!(
+            field.record(br#"{"a/b":[{"~ok":null}]}"#),
+            Some(Some(Value::Null))
+        );
+        assert_eq!(field.record(br#"{"a/b":[{"~ok":2}]} trailing"#), None);
+        assert_eq!(field.record(b"[]"), None);
+        assert_eq!(field.record(br#"{"a/b":[{"~ok":0}],"bad":"\ud800"}"#), None);
+        assert_eq!(field.record(br#"{"a\u002fb":[{"~ok":0}]}"#), None);
+        assert!(Compiled::new("/$serde_json::private::Number").is_none());
+    }
 }

@@ -7,10 +7,7 @@ use crate::{
     error::{Fault, Result},
     tokens::Prefix,
 };
-use base64::{
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-    Engine,
-};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub(crate) use groups::Histogram;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -186,10 +183,22 @@ impl Page {
             .into();
         // Bind even the request details omitted from the compact wire format.
         let compact = req.args.contains_key("compact");
-        let empty_len = if compact {
+        // Bind the same logical request as a standalone read. From here on
+        // the page budget should pay for exactly the fields we will send.
+        let empty_len = if compact || req.batch_item {
             let fields = base.as_object_mut().expect("page envelope");
-            for key in ["op", "resource", "other", "view"] {
-                fields.remove(key);
+            if compact {
+                for key in ["op", "other", "view"] {
+                    fields.remove(key);
+                }
+                if !req.batch_item {
+                    fields.remove("resource");
+                }
+            }
+            if req.batch_item {
+                for key in ["v", "op", "next"] {
+                    fields.remove(key);
+                }
             }
             base.to_string().len()
         } else {
@@ -204,7 +213,7 @@ impl Page {
             budget,
             stream: version.is_none(),
             first_only,
-            limit: req.num("limit").unwrap_or(50) as usize,
+            limit: req.item_limit() as usize,
         };
         if let Some(cursor) = req.s("cursor") {
             page.resume = Some(page.parse(cursor)?);
@@ -324,13 +333,20 @@ impl Page {
             table.describe(&mut self.base);
         }
         match group {
-            Some(field) => self.grouped(field, || Err(Fault::scan())),
+            Some(_) => self.grouped(|_| Err(Fault::scan())),
             None => self.count_result(0, false),
         }
     }
 
-    pub fn count(&self, mut next: impl FnMut() -> Result<bool>) -> Result<Payload> {
-        let mut total = 0u64;
+    pub fn count(&self, next: impl FnMut() -> Result<bool>) -> Result<Payload> {
+        self.count_after(0, next)
+    }
+
+    pub fn count_after(
+        &self,
+        mut total: u64,
+        mut next: impl FnMut() -> Result<bool>,
+    ) -> Result<Payload> {
         let end = loop {
             match next() {
                 Ok(true) => total += 1,
@@ -447,7 +463,10 @@ impl Page {
             return self.budget.pack(self.envelope(end));
         };
         if offset == 0 {
-            if let Some(body) = self.try_items(end, &items, items.size, None) {
+            if let Some(mut body) = self.try_items(end, &items, items.size, None) {
+                if count == self.limit {
+                    body.mark_item_limit();
+                }
                 return Ok(body);
             }
             // Keep the same probes even with a token cap: the cursor itself
@@ -487,7 +506,8 @@ impl Page {
         if size > items.cap {
             return None;
         }
-        let mut body = self.envelope(end).to_string();
+        let envelope = self.envelope(end);
+        let mut body = envelope.to_string();
         if body.len() + size > self.budget.encoded_limit() {
             return None;
         }
@@ -497,8 +517,7 @@ impl Page {
         let at = body.find(SLOT).expect("items array") + SLOT.len() - 1;
         let encoded = std::str::from_utf8(&items.data[..size - 1]).expect("complete item prefix");
         body.insert_str(at, encoded);
-        self.budget
-            .pack_encoded(body, matches!(end, End::Partial), prefix)
+        self.budget.pack_encoded(body, &envelope, prefix)
     }
 
     fn fragment(&self, mut pos: Pos, item: &Item, offset: u64, after: End) -> Result<Payload> {
@@ -542,12 +561,12 @@ impl Page {
                 after,
             );
         }
-        self.fit_data(&window.data, available, |n, data| {
+        self.fit_data(&window.data, available, |n| {
             let last = n == available;
             pos.fragment = offset + n as u64;
             let mut out = self.envelope(if last { after } else { self.more(pos) });
             out["fragment"] = json!({"at":at, "offset":offset, "last":last});
-            out["fragment"]["data_b64"] = data.into();
+            out["fragment"]["data_b64"] = "".into();
             out
         })
     }
@@ -584,11 +603,8 @@ impl Page {
             };
             let mut out = self.envelope(end);
             out["fragment"] = json!({"at":at,"offset":pos.fragment,"last":last,"text":&text[..n]});
-            self.budget.pack_encoded(
-                out.to_string(),
-                matches!(end, End::Partial),
-                Some(&mut prefix),
-            )
+            self.budget
+                .pack_encoded(out.to_string(), &out, Some(&mut prefix))
         };
 
         let mut high = text.len();
@@ -624,7 +640,7 @@ impl Page {
         &self,
         bytes: &[u8],
         available: usize,
-        mut make: impl FnMut(usize, String) -> Value,
+        mut make: impl FnMut(usize) -> Value,
     ) -> Result<Payload> {
         let mut high = available.min(self.budget.bytes / 4 * 3);
         let limit = self.budget.base64_input_limit();
@@ -633,9 +649,44 @@ impl Page {
             .budget
             .token_limit()
             .is_some_and(|n| n < self.budget.bytes as u64);
+        if !count_tokens {
+            // Base64 is JSON-safe. The last page can lose the entire cursor,
+            // so try it separately. Earlier headers grow monotonically with
+            // the end offset (decimal digits and compact cursor width).
+            let mut room = |n| {
+                let header = make(n).to_string().len();
+                self.budget.bytes.saturating_sub(header + 1) / 4 * 3
+            };
+            if high == available && high > 0 && room(high) < high {
+                high -= 1;
+            }
+            if high != available && high > 0 {
+                let mut best = room(high).min(high);
+                if best < high {
+                    // Only the small difference between header lengths
+                    // needs a search, independent of the raw page size.
+                    high = high.min(room(1));
+                    while best < high {
+                        let mid = best + (high - best).div_ceil(2);
+                        if room(mid) >= mid {
+                            best = mid;
+                        } else {
+                            high = mid - 1;
+                        }
+                    }
+                }
+                high = best;
+            }
+            if high == 0 {
+                return Err(Fault::budget());
+            }
+            return self
+                .budget
+                .pack_binary(&make(high), &bytes[..high], None)
+                .ok_or_else(Fault::budget);
+        }
         let mut packed = None;
         let mut prefix = Prefix::default();
-        let mut best = 0;
         let mut low = 1;
         while low <= high {
             let n = if low == 1 && high == available {
@@ -645,41 +696,22 @@ impl Page {
             };
             let fits = if n > limit {
                 false
-            } else if count_tokens {
-                let value = make(n, STANDARD.encode(&bytes[..n]));
-                let text = value.to_string();
-                // Byte offsets change before the Base64 field on every probe.
-                prefix.start_at(text.find(r#""data_b64":"#).unwrap_or(0));
+            } else {
                 let reuse = (n < available).then_some(&mut prefix);
-                if let Some(body) =
-                    self.budget
-                        .pack_encoded(text, value["state"] == "partial", reuse)
-                {
+                if let Some(body) = self.budget.pack_binary(&make(n), &bytes[..n], reuse) {
                     packed = Some(body);
                     true
                 } else {
                     false
                 }
-            } else {
-                // Base64 is ASCII and needs no JSON escaping. Include exact
-                // cursor and offset lengths, and reserve the final LF.
-                make(n, String::new()).to_string().len() + n.div_ceil(3) * 4 < self.budget.bytes
             };
             if fits {
-                best = n;
                 low = n + 1;
             } else {
                 high = n - 1;
             }
         }
-        if let Some(body) = packed {
-            return Ok(body);
-        }
-        if best == 0 {
-            return Err(Fault::budget());
-        }
-        self.budget
-            .pack(make(best, STANDARD.encode(&bytes[..best])))
+        packed.ok_or_else(Fault::budget)
     }
 
     pub fn byte_page(
@@ -697,7 +729,7 @@ impl Page {
                 End::Partial
             }));
         }
-        self.fit_data(bytes, available, |n, data| {
+        self.fit_data(bytes, available, |n| {
             let end = start + n as u64;
             let stop = if n == available && complete {
                 End::Done
@@ -711,8 +743,78 @@ impl Page {
             };
             let mut out = self.envelope(stop);
             out["items"] = json!([{"at":{"start":start,"end":end}}]);
-            out["items"][0]["data_b64"] = data.into();
+            out["items"][0]["data_b64"] = "".into();
             out
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_page_bounds_fit_the_longest_prefix_with_few_header_probes() {
+        use base64::engine::general_purpose::STANDARD;
+        // Exercise decimal and compact cursor width changes as well as the
+        // shorter, cursor-free envelope at the exact end of a selection.
+        let data = vec![0x42; 262144];
+        for (available, cap, start) in [
+            (262144, 32768, 0),
+            (262144, 120000, 65530),
+            (390, 255, 230),
+            (590, 280, 98),
+            (128, 240, 99999),
+            (14, 139, 252),
+            (1, 150, 0),
+            (1, 3, 0),
+        ] {
+            let page = Page {
+                base: json!({}),
+                empty_len: 2,
+                binding: [0; 32],
+                resume: None,
+                budget: Budget {
+                    bytes: cap,
+                    tokens: None,
+                },
+                stream: false,
+                compact: true,
+                first_only: false,
+                limit: 1,
+            };
+            let build = |n: usize, encoded: String| {
+                let offset = start + n as u64;
+                let next = (n != available).then(|| {
+                    page.token(Pos {
+                        offset,
+                        ..Pos::default()
+                    })
+                });
+                json!({"end":offset,"next":next,"data_b64":encoded})
+            };
+            let mut probes = 0;
+            let result = page.fit_data(&data, available, |n| {
+                probes += 1;
+                build(n, String::new())
+            });
+            let mut expected = available.min(cap / 4 * 3);
+            while expected > 0
+                && build(expected, String::new()).to_string().len() + expected.div_ceil(3) * 4
+                    >= cap
+            {
+                expected -= 1;
+            }
+            if expected == 0 {
+                assert!(result.is_err());
+            } else {
+                let actual: Value = serde_json::from_str(result.unwrap().as_json()).unwrap();
+                assert_eq!(actual, build(expected, STANDARD.encode(&data[..expected])));
+            }
+            assert!(
+                probes <= 9,
+                "{probes} probes for {available} bytes under {cap}"
+            );
+        }
     }
 }

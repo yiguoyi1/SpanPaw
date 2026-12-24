@@ -63,7 +63,7 @@ pub(super) fn read(req: &Request, input: &mut Input, budget: Budget) -> Result<P
         Some(_) => budget.encoded_limit() * 2,
     };
     let cap = req.num("max_scan_bytes").unwrap_or(u64::MAX);
-    let mut bytes = input.bytes(cap.min(window as u64) as usize, true)?;
+    let mut bytes = input.bytes(cap.min(window as u64) as usize)?;
     let eof = input.finished();
     let limited = bytes.len() as u64 == cap;
     let block = page.full(pos, input.len, eof, limited);
@@ -92,6 +92,7 @@ pub(super) fn read(req: &Request, input: &mut Input, budget: Budget) -> Result<P
             }
         }
     }
+    let source_bytes = bytes.len() - marker;
     enc.decode(&mut bytes, pos.offset)?;
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
@@ -105,5 +106,12 @@ pub(super) fn read(req: &Request, input: &mut Input, budget: Budget) -> Result<P
             )))
         }
     };
-    block.text(text, enc, marker)
+    // A trailing incomplete UTF-8 character was excluded above. All other
+    // encodings already had their incomplete tails dropped before decoding.
+    let raw = if enc == Encoding::Utf8 {
+        text.len()
+    } else {
+        source_bytes
+    };
+    block.text(text, enc, marker, raw)
 }

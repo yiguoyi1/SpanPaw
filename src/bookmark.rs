@@ -22,9 +22,13 @@ const OVERRIDES: [&str; 5] = [
 ];
 
 pub fn command() -> Command {
-    let mut cmd = Command::new("next")
+    Command::new("next")
         .about("Continue from a trusted --save-next file under the same root")
-        .arg(Arg::new("bookmark").required(true).value_name("BOOKMARK"));
+        .arg(Arg::new("bookmark").required(true).value_name("BOOKMARK"))
+        .after_help(crate::cli_help::NEXT)
+        .defer(overrides)
+}
+fn overrides(mut cmd: Command) -> Command {
     for field in Op::Read.fields(false) {
         if OVERRIDES.contains(&field.key) {
             cmd = cmd.arg(Arg::new(field.key).long(field.long).help(field.help));
@@ -50,7 +54,7 @@ pub fn load(scope: &Scope, opts: &ArgMatches) -> Result<(Op, Map<String, Value>)
         .filter(|s| s.as_str() != "-")
         .ok_or_else(invalid)?;
     let mut input = Input::open(scope, file, Scan::new(None), None)?;
-    let bytes = input.bytes(MAX_BOOKMARK + 1, true)?;
+    let bytes = input.bytes(MAX_BOOKMARK + 1)?;
     if bytes.len() > MAX_BOOKMARK {
         return Err(Fault::limit("Page file exceeds 64 KiB."));
     }
@@ -109,14 +113,7 @@ pub fn check_destination(scope: &Scope, req: &Request, name: &str) -> Result<()>
 }
 
 pub fn save(scope: &Scope, req: &Request, name: &str, page: &Payload) -> Result<()> {
-    // Borrow the opaque token without building a second copy of the items.
-    #[derive(Deserialize)]
-    struct Continuation<'a> {
-        next: Option<&'a str>,
-    }
-    let response: Continuation = serde_json::from_str(page.as_json())
-        .map_err(|_| Fault::data("Unreadable continuation."))?;
-    let Some(token) = response.next else {
+    let Some(token) = page.next() else {
         return Ok(());
     };
     let mut args = req.args.clone();

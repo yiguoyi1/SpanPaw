@@ -3,7 +3,8 @@ use crate::{
     encoding::Encoding,
     error::{Fault, Result},
 };
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -62,26 +63,34 @@ impl Op {
     }
     pub fn description(self) -> &'static str {
         match self {
-            Inspect => "Identify format, encoding and version. Use fields to discover columns or nested paths and JSON types without example values",
-            Read => "Read text, PDF, DOCX, PPTX, XLSX, images, directories, ZIP, gzip or JSON nodes. Use --full for the original file",
-            Sample => "Preview the first N located items",
-            Search => "Find text in lines, records, PDF, DOCX, PPTX or XLSX. Return matches, positions or counts",
-            Query => "Filter XLSX, CSV, TSV, JSONL or JSON arrays of objects. Supports UTF-16, field selection, source offsets and token budgets",
-            Diff => "Compare two files by line or byte position. Return only differences within the response budget",
-            Write => "Create files, directories, documents and archive members. Copy exact ranges or records. Preview, append or replace with a version guard",
-            Edit => "Edit text, JSON, records, bytes, Office documents, PDF text, images or archive members. Preview with --dry-run. Save a copy with --output or update via --if-plan or --if-version",
+            Inspect => "Identify format, encoding, version or available fields",
+            Read => "Read a range, a document position, a directory or a whole file",
+            Sample => "Preview the first items without claiming full coverage",
+            Search => "Locate literal text or count matching lines, records or document positions",
+            Query => "Filter, rank or count CSV, TSV, JSONL, JSON array or XLSX rows",
+            Diff => "Compare files by byte or line and return the differences",
+            Write => "Create a file or directory, copy original data, append or replace",
+            Edit => "Preview and apply targeted changes to files, documents or archive members",
         }
     }
     pub fn find(name: &str) -> Option<Op> {
         OPS.into_iter().find(|o| o.name() == name)
     }
-    pub fn fields(self, mcp: bool) -> Vec<Field> {
+    /// Definitions are immutable and transport-specific. CLI construction,
+    /// MCP discovery and request validation borrow the same table.
+    pub fn fields(self, mcp: bool) -> &'static [Field] {
+        static FIELDS: [[OnceLock<Vec<Field>>; OPS.len()]; 2] =
+            [const { [const { OnceLock::new() }; OPS.len()] }; 2];
+        FIELDS[usize::from(mcp)][self as usize].get_or_init(|| self.build_fields(mcp))
+    }
+
+    fn build_fields(self, mcp: bool) -> Vec<Field> {
         let mut v = vec![
             field!(
                 "encoding",
                 "encoding",
                 String,
-                "Text encoding: utf-8, utf-16le, utf-16be, gbk, gb18030 or windows-1252. BOM detection is automatic."
+                "Text encoding. BOM detection is automatic. Supports utf-8, utf-16le, utf-16be, gbk, gb18030 and windows-1252"
             ),
             field!(
                 "max_bytes",
@@ -119,7 +128,7 @@ impl Op {
                 field!("delimiter","delimiter",String,"Custom CSV/TSV field separator, or tab"),
                 field!("output","output",String,"Create the edited result at an unused path. The source remains unchanged"),
                 field!("edits","edits",Edits,"1..64 changes or up to 4096 byte ranges on one original. CLI accepts JSON or - for stdin"),
-                field!("show_changes","show-changes",Switch,"Include short before/after values in dry_run only. May disclose sensitive text"),
+                field!("show_changes","show-changes",Switch,"Include short before/after values with --dry-run only. May disclose sensitive text"),
                 field!("max_input_bytes","max-input-bytes",Number,"Limit the total replacement bytes after encoding"),
                 field!("max_scan_bytes","max-scan-bytes",Number,"Refuse files larger than this many source bytes"),
                 field!("expect_bytes","expect-bytes",Number,"Expected final file size in bytes"),
@@ -128,7 +137,16 @@ impl Op {
         }
         if matches!(self, Read | Sample | Query | Search | Inspect) {
             v.push(field!("member","member",String,"Exact ZIP entry name, or the gzip name returned by inspect. Offsets refer to the decompressed file."));
-            v.push(field!("sheet","sheet",String,"XLSX worksheet name. Defaults to the first visible worksheet. Inspect requires --fields."));
+            v.push(field!(
+                "sheet",
+                "sheet",
+                String,
+                if self == Inspect {
+                    "XLSX worksheet for --fields. Defaults to the first visible worksheet"
+                } else {
+                    "XLSX worksheet name. Defaults to the first visible worksheet"
+                }
+            ));
         }
         if matches!(self, Read | Search) {
             v.push(field!(
@@ -189,7 +207,7 @@ impl Op {
                     "fields",
                     "fields",
                     Switch,
-                    "List CSV/TSV headers or JSON/JSONL paths and types. Use --no-header for unnamed data"
+                    "List table fields or JSON paths and types. Use --no-header if CSV/TSV starts with data"
                 ),
                 field!(
                     "sample_rows",
@@ -258,7 +276,11 @@ impl Op {
                 "as",
                 "as",
                 String,
-                "Override format: text, binary, json, jsonl, csv or tsv"
+                if self == Query {
+                    "Override the record format with csv, tsv, jsonl or json"
+                } else {
+                    "Override the format with text, binary, json, jsonl, csv or tsv"
+                }
             ));
         }
         if matches!(self, Read | Sample | Write | Diff) {
@@ -311,7 +333,7 @@ impl Op {
                 "locations",
                 "locations",
                 Switch,
-                "Only return match positions and raw byte ranges, without values"
+                "Return positions without values. Raw byte ranges are available for source lines and records"
             ));
             v.push(field!(
                 "first",
@@ -321,7 +343,7 @@ impl Op {
             ));
         }
         if self == Search {
-            v.push(field!("context","context",Number,"With first, include 1..50 lines before and after the hit in file order. context.start:end spans the block"));
+            v.push(field!("context","context",Number,"With --first, include 1..50 lines on either side in file order. context.start:end spans the block"));
             v.push(field!("snippet","snippet",Number,"For lines, keep N characters on each side of the first hit. hit is its byte range, at spans the line"));
         }
         if matches!(self, Search | Write) {
@@ -329,11 +351,20 @@ impl Op {
                 "contains",
                 "contains",
                 String,
-                "Nonempty string to match"
+                "Match a nonempty literal string"
             ));
         }
         if matches!(self, Query | Write) {
-            v.push(field!("array","array",String,"JSON Pointer to an array of objects in a JSON document (default root). Filtered copies require one match"));
+            v.push(field!(
+                "array",
+                "array",
+                String,
+                if self == Write {
+                    "JSON Pointer to an array of objects. Copy exactly one match"
+                } else {
+                    "JSON Pointer to an array of objects (default root)"
+                }
+            ));
             v.push(field!(
                 "where",
                 "where",
@@ -391,7 +422,7 @@ impl Op {
                     "max_input_bytes",
                     "max-input-bytes",
                     Number,
-                    "Cap incoming payload bytes; stdin defaults to 64 MiB"
+                    "Cap incoming payload bytes. Stdin defaults to 64 MiB"
                 ),
                 field!(
                     "expect_bytes",
@@ -509,6 +540,9 @@ pub struct Request {
     pub op: Op,
     pub args: Map<String, Value>,
     pub encoding: Option<Encoding>,
+    /// Internal output shape only. Never accepted from the wire or bound
+    /// to a cursor, since a batch member resumes as a standalone request.
+    pub(crate) batch_item: bool,
 }
 impl Request {
     pub fn parse(op: Op, mut args: Map<String, Value>, mcp: bool) -> Result<Self> {
@@ -551,10 +585,16 @@ impl Request {
             if k == "resource" || (op == Diff && k == "other") {
                 continue;
             }
-            let field = defs
-                .iter()
-                .find(|f| f.key == k)
-                .ok_or_else(|| Fault::arg("Unknown option for this operation."))?;
+            let field = defs.iter().find(|f| f.key == k).ok_or_else(|| {
+                if mcp && !args.contains_key("max_bytes") && !args.contains_key("max_tokens") {
+                    Fault::arg(format!(
+                        "Unknown option. Check io_{} inputSchema in tools/list.",
+                        op.name()
+                    ))
+                } else {
+                    Fault::arg("Unknown option for this operation.")
+                }
+            })?;
             let ok = match field.ty {
                 Type::String => v.is_string(),
                 Type::Number => v.is_u64(),
@@ -686,7 +726,12 @@ impl Request {
             }
             args.insert("view".into(), "image".into());
         }
-        let req = Self { op, args, encoding };
+        let req = Self {
+            op,
+            args,
+            encoding,
+            batch_item: false,
+        };
         if let Some(name) = req.s("member") {
             if req.resource() == "-" || !crate::archive::safe_name(name) {
                 return Err(Fault::arg(
@@ -800,7 +845,7 @@ impl Request {
         if op == Search && req.s("contains").is_none_or(str::is_empty) {
             return Err(Fault::arg("A nonempty --contains is required."));
         }
-        if !matches!(req.num("limit").unwrap_or(50), 1..=100_000) {
+        if !matches!(req.item_limit(), 1..=100_000) {
             return Err(Fault::arg("limit must be 1..100000."));
         }
         if req.s("cursor").is_some()
@@ -815,6 +860,9 @@ impl Request {
     }
     pub fn num(&self, k: &str) -> Option<u64> {
         self.args.get(k).and_then(Value::as_u64)
+    }
+    pub fn item_limit(&self) -> u64 {
+        self.num("limit").unwrap_or(50)
     }
     pub fn resource(&self) -> &str {
         self.s("resource").expect("validated resource")
@@ -882,20 +930,30 @@ impl Request {
 
     /// The cursor binds the semantic request; changing a budget must not invalidate it.
     pub fn binding(&self) -> Vec<u8> {
-        let mut v = self.args.clone();
-        // Page already binds the effective view, whether explicit or implied by a range.
-        v.remove("view");
-        for k in [
-            "limit",
-            "save_next",
-            "cursor",
-            "max_bytes",
-            "max_tokens",
-            "max_scan_bytes",
-        ] {
-            v.remove(k);
+        // Serialize directly in the map's existing order. In particular, a
+        // cursor need not clone every condition or the previous token.
+        struct Semantic<'a>(&'a Map<String, Value>);
+        impl serde::Serialize for Semantic<'_> {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                // Page binds the effective view, including implied ranges.
+                serializer.collect_map(self.0.iter().filter(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "view"
+                            | "limit"
+                            | "save_next"
+                            | "cursor"
+                            | "max_bytes"
+                            | "max_tokens"
+                            | "max_scan_bytes"
+                    )
+                }))
+            }
         }
-        json!([self.op.name(), v]).to_string().into_bytes()
+        serde_json::to_vec(&(self.op.name(), Semantic(&self.args))).expect("JSON request binding")
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -939,4 +997,40 @@ pub fn natural(s: &str) -> Result<u64> {
         }
     }
     Err(Fault::arg("Expected a nonnegative integer."))
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    #[test]
+    fn transports_share_static_definitions_but_do_not_share_permissions() {
+        for op in OPS {
+            for mcp in [true, false] {
+                let one = op.fields(mcp);
+                let two = op.fields(mcp);
+                assert_eq!(one.as_ptr(), two.as_ptr(), "{}", op.name());
+            }
+        }
+        assert!(Read.fields(false).iter().any(|f| f.key == "save_next"));
+        assert!(!Read.fields(true).iter().any(|f| f.key == "save_next"));
+    }
+
+    #[test]
+    fn binding_bytes_match_saved_v1_pages() {
+        let all = serde_json::json!({"resource":"目录/test.jsonl","view":"records",
+            "select":["id","status"],"where":["name=📦","status>=400"],
+            "limit":3,"cursor":"opaque","save_next":"f","max_tokens":100,
+            "max_bytes":1500,"max_scan_bytes":4096,"compact":true
+        });
+        let req = Request {
+            op: Query,
+            args: all.as_object().unwrap().clone(),
+            encoding: None,
+            batch_item: false,
+        };
+        assert_eq!(
+            String::from_utf8(req.binding()).unwrap(),
+            r#"["query",{"compact":true,"resource":"目录/test.jsonl","select":["id","status"],"where":["name=📦","status>=400"]}]"#
+        );
+    }
 }

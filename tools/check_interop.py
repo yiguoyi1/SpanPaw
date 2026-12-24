@@ -135,7 +135,7 @@ async def compact_fragments(session, root, enc):
 
 async def structured(exe, root, env):
     """Exercise allowlisting and a model client consuming one structured result."""
-    args = ["mcp", "--root", str(root), "--tools", "inspect,query,write",
+    args = ["mcp", "--root", str(root), "--tools", "inspect,query,write,diff,pipeline",
             "--structured-only", "--write-root", "out"]
     server = StdioServerParameters(command=str(exe), args=args, env=env)
     (root / "data.jsonl").write_bytes(
@@ -145,7 +145,7 @@ async def structured(exe, root, env):
         async with ClientSession(*channels) as client:
             await client.initialize()
             assert {t.name for t in (await client.list_tools()).tools} == {
-                "io_inspect", "io_query", "io_write"}
+                "io_inspect", "io_query", "io_write", "io_diff", "io_pipeline"}
 
             async def call(name, options, fail=False):
                 response = await client.call_tool(name, options)
@@ -167,7 +167,25 @@ async def structured(exe, root, env):
                 root / "data.jsonl").read_bytes().splitlines(keepends=True)[0]
             error = await call("io_query", {"resource": "data.jsonl", "where": ["r.ok = false"]}, True)
             assert error["error"]["code"] == "FIELD_NOT_FOUND"
-            print("Structured-only discovery, type checks, count and guarded export verified")
+            # A filtered export can carry a private field on disk. The
+            # client sees only the selected receipts and byte proof.
+            steps = [
+                {"id": "hits", "op": "query", "resource": "data.jsonl", **params,
+                 "return": "ref", "expect_count": 1},
+                {"id": "save", "op": "write", "resource": "out/checked.jsonl", "from_ref": "hits"},
+                {"id": "check", "op": "diff", "resource": "out/checked.jsonl", "from_ref": "hits",
+                 "expect_equal": True},
+            ]
+            proof = await call("io_pipeline", {"steps": steps, "return": ["save", "check"]})
+            assert proof["committed"] == ["save"] and proof["completed"] == 3
+            saved, checked = proof["results"]["save"], proof["results"]["check"]
+            assert checked["equal"] and checked["version"] == saved["version"]
+            collision = await call("io_pipeline", {"steps": steps}, True)
+            assert collision["error"]["code"] == "EXISTS" and collision["committed"] == []
+            assert (root / "out/checked.jsonl").read_bytes() == (root / "out/one.jsonl").read_bytes()
+            error = await call("io_pipeline", {"steps": [dict(steps[0], expect_count=0)]}, True)
+            assert error["failed"] == "hits" and error["committed"] == []
+            print("Structured-only discovery, type checks, guarded export and pipeline verified")
 
 
 async def verify(exe: Path, root: Path) -> None:
@@ -257,6 +275,30 @@ async def verify(exe: Path, root: Path) -> None:
             await compact_fragments(session, root, enc)
     await structured(exe, root, env)
     await guarded_edit(exe, root, env)
+    await concurrent_reads(exe, root, env)
+
+
+async def concurrent_reads(exe, root, env):
+    server = StdioServerParameters(command=str(exe), env=env, args=[
+        "mcp", "--root", str(root), "--parallel-reads", "--structured-only",
+        "--tools", "inspect,read,search,pipeline"])
+    async with stdio_client(server) as channels:
+        async with ClientSession(*channels) as client:
+            await client.initialize()
+            assert {t.name for t in (await client.list_tools()).tools} == {
+                "io_read", "io_inspect", "io_search", "io_pipeline"}
+            step = {"id": "errors", "op": "search", "resource": "sample.log",
+                    "contains": "quoted", "count": True, "expect_count": 120}
+            for _ in range(4):
+                scan, read, meta = await asyncio.gather(
+                    client.call_tool("io_pipeline", {"steps": [step]}),
+                    client.call_tool("io_read", {"resource": "items.csv", "full": True}),
+                    client.call_tool("io_inspect", {"resource": "items.csv"}))
+                assert all(not v.isError and not v.content for v in (scan, read, meta))
+                assert scan.structuredContent["results"]["errors"]["count"] == 120
+                assert read.structuredContent["text"].encode() == (root / "items.csv").read_bytes()
+                assert meta.structuredContent["version"] == read.structuredContent["version"]
+            print("Verified concurrent read-only pipeline, full read and inspect")
 
 
 async def guarded_edit(exe: Path, root: Path, env: dict) -> None:

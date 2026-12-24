@@ -44,12 +44,24 @@ pub(super) fn locate(
     let bom = Encoding::marker_len(&buf);
     enc.decode(&mut buf, 0)?;
     let text = source::text(&buf, 0)?;
-    query::validate_edit_source(text.as_bytes())?;
+    query::validate_edit_source(text)?;
+    let mut shared = if actions.len() > 1 {
+        let paths = actions.iter().map(|action| match action {
+            Action::Json(path, _) => *path,
+            _ => unreachable!(),
+        });
+        Some(query::document::select_many(text, paths)?.into_iter())
+    } else {
+        None
+    };
     for action in actions {
         let Action::Json(path, new) = action else {
             unreachable!()
         };
-        let selected = query::document::select_text(text, path, true)?;
+        let selected = match &mut shared {
+            Some(located) => located.next().expect("one selection per JSON edit")?,
+            None => query::document::select_text(text, path, true)?,
+        };
         let desc = patches.show.then(|| preview(selected, new));
         patches.push(range(text, selected), enc.encode(new)?.into(), desc)?;
     }

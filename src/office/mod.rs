@@ -106,7 +106,7 @@ fn load(req: &Request, input: &mut Input) -> Result<Vec<u8>> {
     if input.len.is_some_and(|n| n > MAX_DOCUMENT as u64) {
         return Err(too_large());
     }
-    let data = input.bytes(MAX_DOCUMENT + 1, true)?;
+    let data = input.bytes(MAX_DOCUMENT + 1)?;
     if data.len() > MAX_DOCUMENT {
         return Err(too_large());
     }

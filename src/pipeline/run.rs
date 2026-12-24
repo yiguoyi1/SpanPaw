@@ -1,0 +1,617 @@
+//! A single forward pass. Only the requested receipts survive in the reply.
+//! Failed plans never execute the remaining steps or roll back earlier files.
+use super::plan::{Count, Plan, Step, Version};
+use crate::{
+    budget::{Budget, Reply},
+    contract::Op,
+    error::{Fault, Result},
+    scope::Scope,
+    source::{Input, Resource, Scan, BLOCK, SCAN_BLOCK},
+    spans::{Reopen, SpanSet},
+    transfer,
+};
+use serde_json::{json, Value};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, VecDeque},
+};
+
+/// Facts for dependent steps stay typed. Never retain an earlier step's JSON
+/// reply to answer a count, validate a version or read the original ranges.
+#[derive(Default)]
+struct Completed {
+    version: Option<String>,
+    backup_version: Option<String>,
+    count: Option<u64>,
+    spans: Option<SpanSet>,
+    reopen: Option<Reopen>,
+}
+
+impl Version {
+    fn resolve<'a>(&'a self, done: &'a [Completed]) -> Result<&'a str> {
+        match self {
+            Self::Literal(token) => Some(token.as_str()),
+            Self::Step(i) => done[*i].version.as_deref(),
+            Self::Backup(i) => done[*i].backup_version.as_deref(),
+        }
+        .ok_or_else(Fault::conflict)
+    }
+
+    fn projected<'a>(&self, index: usize, receipt: &'a Value) -> Option<&'a str> {
+        match self {
+            Self::Step(i) if *i == index => receipt["version"].as_str(),
+            Self::Backup(i) if *i == index => receipt["backup_version"].as_str(),
+            _ => None,
+        }
+    }
+}
+
+struct Outcome {
+    summary: Value,
+    facts: Completed,
+}
+
+impl Outcome {
+    // The shared write/edit engine produces a publication receipt, including
+    // on preview or a no-op. Extract the small dependency once at its boundary.
+    fn publication(summary: Value, reopen: Option<Reopen>) -> Self {
+        let version = summary["version"].as_str().map(str::to_owned);
+        let backup_version = summary["backup_version"].as_str().map(str::to_owned);
+        Self {
+            summary,
+            facts: Completed {
+                version,
+                backup_version,
+                reopen,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn file(step: &Step, input: &Input, summary: impl FnOnce(&str) -> Value) -> Result<Self> {
+        let stamp = version(input)?;
+        Ok(Self {
+            summary: if step.selected {
+                summary(stamp)
+            } else {
+                Value::Null
+            },
+            facts: Completed {
+                version: Some(stamp.to_owned()),
+                ..Default::default()
+            },
+        })
+    }
+}
+
+fn version(input: &Input) -> Result<&str> {
+    input.version.as_deref().ok_or_else(Fault::denied)
+}
+
+fn compare(
+    step: &Step,
+    left: &mut Input,
+    selection: Option<&SpanSet>,
+    expected_other: Option<&str>,
+    scope: &Scope,
+    scan: Scan,
+) -> Result<Outcome> {
+    let remaining = scan.remaining();
+    let mut right = match selection {
+        Some(set) => set.open(scope, scan)?,
+        None => Input::open(
+            scope,
+            step.req.s("other").expect("validated comparison"),
+            scan,
+            None,
+        )?,
+    };
+    if expected_other.is_some_and(|v| right.version.as_deref() != Some(v)) {
+        return Err(Fault::conflict());
+    }
+    let size = match selection {
+        Some(set) => set.size(step.header)?,
+        None => right.len.ok_or_else(Fault::denied)?,
+    };
+    let mut equal = left.len == Some(size);
+    if equal {
+        if let Some(set) = selection {
+            equal = set.visit(
+                &mut right,
+                step.header,
+                remaining.saturating_sub(size),
+                |mut bytes| {
+                    while !bytes.is_empty() {
+                        let data = left.fill()?;
+                        let n = data.len().min(bytes.len());
+                        if n == 0 || data[..n] != bytes[..n] {
+                            return Ok(false);
+                        }
+                        left.advance(n);
+                        bytes = &bytes[n..];
+                    }
+                    Ok(true)
+                },
+            )?;
+        } else {
+            while !left.finished() {
+                let (a, b) = left.comparison(&mut right, BLOCK)?;
+                if a != b {
+                    equal = false;
+                    break;
+                }
+                let n = a.len();
+                left.advance(n);
+                right.advance(n);
+            }
+        }
+    }
+    if let Some(source) = selection {
+        source.verify(&right, scope)?;
+    } else {
+        right.verify(scope)?;
+    }
+    left.verify(scope)?;
+    if step.equal.is_some_and(|v| v != equal) {
+        return Err(Fault::new(
+            "CONTENT_MISMATCH",
+            "Byte comparison did not match expect_equal.",
+            4,
+        ));
+    }
+    let other = version(&right)?;
+    Outcome::file(
+        step,
+        left,
+        |stamp| json!({"version":stamp,"other_version":other,"equal":equal}),
+    )
+}
+
+fn execute(
+    step: &Step,
+    plan: &mut PlanState<'_>,
+    scope: &Scope,
+    budget: Budget,
+    accept: &dyn Fn(&Value) -> Result<()>,
+) -> Result<Outcome> {
+    // A hidden receipt is not a transport message. Only the enclosing
+    // envelope must fit the caller's caps. Keep preview trimming enabled.
+    let budget = if step.publishes() {
+        Budget {
+            bytes: crate::budget::MAX_BYTES,
+            tokens: None,
+        }
+    } else {
+        budget
+    };
+    let mut inherited;
+    let req = match step.version {
+        Some(Version::Step(i))
+            if plan.done[i].reopen.is_some()
+                && matches!(step.req.op, Op::Read | Op::Query | Op::Search) =>
+        {
+            inherited = step.req.clone();
+            plan.done[i]
+                .reopen
+                .expect("checked layout")
+                .apply(&mut inherited, step.explicit_header);
+            &inherited
+        }
+        _ => &step.req,
+    };
+    let source = step.from.map(|i| {
+        plan.done[i]
+            .spans
+            .as_ref()
+            .expect("validated earlier reference")
+    });
+    if req.op == Op::Write {
+        let set = source.expect("write source");
+        let writer = plan
+            .pending
+            .pop_front()
+            .unwrap_or_else(|| transfer::SpanWrite::new(req, scope, step.header));
+        let summary = writer.finish(set, plan.scan.clone(), budget, accept)?;
+        return Ok(Outcome::publication(summary, Some(set.reopen(step.header))));
+    }
+    if let Some(edit) = step.edit_scan {
+        let (_, stamp) = scope.open_stamped(&scope.resolve(req.resource(), false)?)?;
+        plan.scan.charge(edit.charge(stamp.len, step.publishes()))?;
+        // Keep the request borrowed even for a 4,096-range edit.
+        return transfer::edit::run_checked(req, scope, budget, Some(stamp.len), accept)
+            .map(|receipt| Outcome::publication(receipt, None));
+    }
+    // Pipeline queries always run to EOF. Ranged reads and early-exit
+    // comparisons keep the smaller block to avoid speculative I/O.
+    let capacity = if req.op == Op::Query {
+        SCAN_BLOCK
+    } else {
+        BLOCK
+    };
+    let mut input = Resource::resolve(scope, req.resource())?.buffered(
+        plan.scan.clone(),
+        req.encoding,
+        capacity,
+    )?;
+    if let Some(expected) = &step.version {
+        let target = expected.resolve(&plan.done)?;
+        if version(&input)? != target {
+            return Err(Fault::conflict());
+        }
+    }
+    if req.op == Op::Inspect {
+        input.verify(scope)?;
+        return Outcome::file(
+            step,
+            &input,
+            |stamp| json!({"version":stamp,"size_bytes":input.len}),
+        );
+    }
+    if req.op == Op::Diff {
+        let expected = step
+            .other_output
+            .as_ref()
+            .map(|link| link.resolve(&plan.done))
+            .transpose()?;
+        return compare(step, &mut input, source, expected, scope, plan.scan.clone());
+    }
+    // Do not spool more data than the remaining scan allowance can pay
+    // for after the selection. If necessary, return to ordinary range reads.
+    let mut spare = plan.scan.remaining().saturating_sub(input.len.unwrap_or(0));
+    let pending = &mut plan.pending;
+    let adjacent = !pending.is_empty() && spare > 0;
+    let mut forward = |data: &[u8], header: usize| {
+        for (i, writer) in pending.iter_mut().enumerate() {
+            if writer.failed() {
+                break;
+            }
+            if !writer.append(data, header, &mut spare) {
+                pending.clear();
+                return false;
+            }
+            // Defer the error to its write step. Earlier writers still need
+            // the rest of the selection, later ones will never be reached.
+            if writer.failed() {
+                pending.truncate(i + 1);
+                return i != 0;
+            }
+        }
+        true
+    };
+    let set = SpanSet::select(
+        req,
+        &mut input,
+        step.keep.then_some(&mut plan.slots),
+        step.for_copy.then_some(&mut plan.copy_left),
+        adjacent.then_some(&mut forward),
+    )?;
+    set.verify(&input, scope)?;
+    if let Some(expected) = step.expected {
+        let n = match expected {
+            Count::Literal(n) => n,
+            Count::Step(i) => plan.done[i].count.expect("validated count"),
+        };
+        if set.count != n {
+            return Err(Fault::new(
+                "MATCH_COUNT",
+                format!("Expected {n} matches, found {}.", set.count),
+                4,
+            ));
+        }
+    }
+    Ok(Outcome {
+        summary: if step.selected {
+            set.summary(step.keep)
+        } else {
+            Value::Null
+        },
+        facts: Completed {
+            count: Some(set.count),
+            backup_version: None,
+            version: Some(set.version.clone()),
+            spans: step.keep.then_some(set),
+            reopen: None,
+        },
+    })
+}
+
+struct PlanState<'a> {
+    pending: VecDeque<transfer::SpanWrite<'a>>,
+    scan: Scan,
+    slots: usize,
+    copy_left: usize,
+    done: Vec<Completed>,
+}
+
+impl PlanState<'_> {
+    /// A later comparison still needs positions, but always reopens the source.
+    /// Reuse the 1 MiB copy allowance as soon as the last writer is done. The
+    /// plan-wide range limit stays cumulative even after dropping the ranges.
+    fn retire(&mut self, source: usize, remaining: &[Step]) {
+        let spans = &mut self.done[source].spans;
+        if let Some(set) = spans {
+            let mut keep = false;
+            for step in remaining.iter().filter(|s| s.from == Some(source)) {
+                if step.req.op == Op::Write {
+                    return;
+                }
+                keep = true;
+            }
+            self.copy_left += set.release_copy();
+            if !keep {
+                *spans = None;
+            }
+        }
+    }
+}
+
+// Keep the same key order as the canonical JSON object, including when
+// a caller lists the selected steps in reverse. Serialize by reference.
+#[derive(serde::Serialize)]
+struct Report<'a> {
+    committed: Vec<&'a str>,
+    completed: usize,
+    op: &'static str,
+    results: BTreeMap<&'a str, Cow<'a, Value>>,
+    state: &'static str,
+    v: u8,
+}
+impl<'a> Report<'a> {
+    fn record(&mut self, step: &'a Step, mut summary: Value) {
+        if summary["committed"] == true {
+            self.committed.push(&step.id);
+        }
+        if step.selected {
+            let map = summary.as_object_mut().expect("step receipt");
+            for key in ["v", "op", "state"] {
+                map.remove(key);
+            }
+            self.results.insert(&step.id, Cow::Owned(summary));
+        }
+        self.completed += 1;
+    }
+    /// Size the requested success envelope before publishing. Future read
+    /// steps may not have run yet. A version is always 22 base64url bytes;
+    /// alternating digits and letters also budget for single-byte tokens.
+    /// Use known versions for a pinned verification of this exact export.
+    fn projected<'b>(&'b self, steps: &'b [Step], receipt: &Value) -> Report<'b> {
+        const STAMP: &str = "X0X0X0X0X0X0X0X0X0X0X0";
+        // Earlier previews may contain many changes. A projection only needs
+        // to borrow those values until the pre-publication check completes.
+        let mut pending = Report {
+            committed: self.committed.clone(),
+            completed: self.completed,
+            results: self
+                .results
+                .iter()
+                .map(|(&k, v)| (k, Cow::Borrowed(v.as_ref())))
+                .collect(),
+            op: self.op,
+            state: self.state,
+            v: self.v,
+        };
+        let current = pending.completed;
+        let step = &steps[current];
+        if step.selected {
+            pending.record(step, receipt.clone());
+        } else {
+            if receipt["committed"] == true {
+                pending.committed.push(&step.id);
+            }
+            pending.completed += 1;
+        }
+        for next in &steps[current + 1..] {
+            if !next.selected {
+                if next.publishes() {
+                    pending.committed.push(&next.id);
+                }
+                pending.completed += 1;
+                continue;
+            }
+            let ver = next
+                .version
+                .as_ref()
+                .and_then(|link| link.projected(current, receipt))
+                .unwrap_or(STAMP);
+            let mut summary = match next.req.op {
+                Op::Inspect => json!({"version":ver,"size_bytes":u64::MAX}),
+                Op::Diff => {
+                    let other = if let Some(link) = &next.other_output {
+                        link.projected(current, receipt).unwrap_or(STAMP)
+                    } else if next.from.is_some() && next.from == steps[current].from {
+                        receipt["source"]["version"].as_str().unwrap_or(STAMP)
+                    } else {
+                        STAMP
+                    };
+                    json!({"version":ver,"other_version":other,"equal":next.equal.unwrap_or(false)})
+                }
+                Op::Query | Op::Search | Op::Read => {
+                    let count = match next.expected {
+                        Some(Count::Literal(n)) => n,
+                        Some(Count::Step(i)) if Some(i) == steps[current].from => {
+                            receipt["matches"].as_u64().unwrap_or(super::plan::MAX_SCAN)
+                        }
+                        _ => super::plan::MAX_SCAN,
+                    };
+                    let mut v = json!({"count":count,"version":ver,"exact":true});
+                    if next.keep {
+                        v["ranges"] = super::plan::MAX_RANGES.into();
+                        v["bytes"] = u64::MAX.into();
+                        if next.req.op == Op::Query || next.req.s("rows").is_some() {
+                            v["header_bytes"] = crate::source::MAX_RECORD.into();
+                        }
+                    }
+                    v
+                }
+                Op::Write => {
+                    json!({"mode":"create","committed":true,"version":ver,"resource":next.req.resource(),
+                   "bytes_written":u64::MAX,"matches":super::plan::MAX_SCAN,
+                   "encoding":"windows-1252","format":"tsv","delimiter":"\t","header":false,
+                   "source":{"resource":steps[next.from.expect("validated source")].req.resource(),"version":STAMP}})
+                }
+                Op::Edit => {
+                    json!({"mode":"records","committed":true,"version":ver,"resource":next.req.resource(),
+                    "change_count":4096,"bytes_written":u64::MAX,"previous_bytes":u64::MAX,"previous_version":STAMP,
+                    "changed":true,"encoding":"windows-1252","format":"jsonl","delimiter":"\t","header":false})
+                }
+                Op::Sample => unreachable!(),
+            };
+            if let Some(name) = next.req.s("backup") {
+                summary["backup"] = name.into();
+                summary["backup_version"] = STAMP.into();
+            }
+            pending.record(next, summary);
+        }
+        pending
+    }
+    fn failure(&self, id: &str, err: &Fault, budget: Budget) -> Reply {
+        let exit = if err.exit == 6 {
+            6
+        } else if !self.committed.is_empty() || err.backup.is_some() {
+            5
+        } else {
+            err.exit
+        };
+        let mut v = err.response("pipeline");
+        if exit == 5 {
+            v["state"] = "partial".into();
+        }
+        v["committed"] = json!(self.committed);
+        v["completed"] = self.completed.into();
+        v["failed"] = id.into();
+        if let Ok(payload) = budget.pack(v.clone()) {
+            return (Some(payload), exit);
+        }
+        v["error"] = json!({"code":err.code});
+        v.as_object_mut().expect("error").remove("next");
+        if let Ok(payload) = budget.pack(v) {
+            return (Some(payload), exit);
+        }
+        if !self.committed.is_empty() || exit == 6 || err.backup.is_some() {
+            // Even an unusually long error code must not hide a previous
+            // publication. reserve() checked this exact fallback in advance.
+            return (
+                budget
+                    .pack(minimal(
+                        &self.committed,
+                        id,
+                        exit == 6,
+                        err.backup.as_deref(),
+                    ))
+                    .ok(),
+                exit,
+            );
+        }
+        budget.finish("pipeline", Err(Fault::budget()))
+    }
+}
+
+fn minimal(committed: &[&str], failed: &str, unknown: bool, backup: Option<&str>) -> Value {
+    let mut v = json!({"v":1,"op":"pipeline","state":if unknown{"unknown"}else{"partial"},
+        "failed":failed,"committed":committed,"error":{"code":if unknown{"COMMIT_UNKNOWN"}else{"STEP_FAILED"}}});
+    if let Some(path) = backup {
+        v["backup"] = path.into();
+    }
+    v
+}
+
+/// Keep the real committed prefix visible even when a later operation or
+/// assertion fails. A no-op edit may omit a commit, so check the actual prefix
+/// immediately before each publication and again with the next id appended.
+fn reserve(budget: Budget, committed: &[&str], rest: &[Step]) -> Result<()> {
+    for next in rest {
+        for unknown in [false, true] {
+            if unknown && !next.publishes() {
+                continue;
+            }
+            for backup in [None, next.req.s("backup")] {
+                if !budget.fits(&minimal(committed, &next.id, unknown, backup)) {
+                    return Err(Fault::budget());
+                }
+                if backup.is_none() && next.req.s("backup").is_none() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
+    let mut report = Report {
+        completed: 0,
+        committed: vec![],
+        op: "pipeline",
+        results: BTreeMap::new(),
+        state: "done",
+        v: 1,
+    };
+    let mut state = PlanState {
+        scan: plan.scan,
+        slots: plan.slots,
+        copy_left: 1024 * 1024,
+        pending: VecDeque::new(),
+        done: Vec::with_capacity(plan.steps.len()),
+    };
+    for (i, step) in plan.steps.iter().enumerate() {
+        // Bound open staging files independently of the number of steps.
+        // Any intervening operation ends this optimization.
+        if step.for_copy {
+            debug_assert!(state.pending.is_empty());
+            for target in plan.steps[i + 1..]
+                .iter()
+                .take(2)
+                .take_while(|s| s.req.op == Op::Write && s.from == Some(i))
+            {
+                state.pending.push_back(transfer::SpanWrite::new(
+                    &target.req,
+                    scope,
+                    target.header,
+                ));
+            }
+        }
+        let accept = |receipt: &Value| {
+            budget.pack_done(&report.projected(&plan.steps, receipt))?;
+            let mut prefix = report.committed.clone();
+            prefix.push(&step.id);
+            reserve(budget, &prefix, &plan.steps[i + 1..])
+        };
+        let attempt = (|| {
+            if step.publishes() {
+                reserve(budget, &report.committed, &plan.steps[i..=i])?;
+            }
+            execute(step, &mut state, scope, budget, &accept)
+        })();
+        match attempt {
+            Ok(outcome) => {
+                let published = outcome.summary["committed"] == true;
+                report.record(step, outcome.summary);
+                let last = i + 1 == plan.steps.len();
+                // Publications checked their full projected envelope before
+                // installation. For reads keep the first overflow observable,
+                // and deliver the last successful serialization directly.
+                if last || step.selected && !published {
+                    match budget.pack_done(&report) {
+                        Ok(body) if last => return (Some(body), 0),
+                        Ok(_) => {}
+                        Err(err) => {
+                            if !published {
+                                report.completed = i;
+                            }
+                            return report.failure(&step.id, &err, budget);
+                        }
+                    }
+                }
+                state.done.push(outcome.facts);
+                if let Some(source) = step.from {
+                    state.retire(source, &plan.steps[i + 1..]);
+                }
+                if step.keep && !step.for_copy {
+                    state.retire(i, &plan.steps[i + 1..]);
+                }
+            }
+            Err(err) => return report.failure(&step.id, &err, budget),
+        }
+    }
+    unreachable!("validated nonempty plan")
+}

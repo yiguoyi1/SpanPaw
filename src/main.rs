@@ -3,6 +3,7 @@ mod batch;
 mod bookmark;
 mod budget;
 mod checkpoints;
+mod cli_help;
 mod contract;
 mod delimited;
 mod document;
@@ -16,10 +17,12 @@ mod mcp;
 mod ocr;
 mod office;
 mod page;
+mod pipeline;
 mod query;
 mod read;
 mod scope;
 mod source;
+mod spans;
 mod tokens;
 mod transfer;
 
@@ -34,50 +37,61 @@ use std::path::{Path, PathBuf};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-// Resolve the binary beside the bundled examples, even on a clean PATH.
-#[cfg(windows)]
-macro_rules! example {
-    ($args:literal) => {
-        concat!("  .\\spanpaw.exe ", $args, "\n")
-    };
+// Let clap choose the subcommand and parse global arguments. Construct
+// the complete argument set only for the operation actually being run.
+fn operation(mut sub: Command) -> Command {
+    let op = Op::find(sub.get_name()).expect("registered operation");
+    sub = sub.arg(
+        Arg::new("resource")
+            .num_args(
+                1..=if matches!(op, Op::Read | Op::Inspect | Op::Search) {
+                    batch::MAX_FILES
+                } else {
+                    1
+                },
+            )
+            .required(true)
+            .help(match op {
+                Op::Write => "New destination, guarded file to update, or '-' for raw stdout",
+                Op::Inspect | Op::Read | Op::Search => {
+                    "One resource or up to 64 paths with the same options"
+                }
+                Op::Diff => "First file",
+                _ => "Path relative to --root",
+            })
+            .value_name(if op == Op::Write { "DEST" } else { "RESOURCE" }),
+    );
+    if op == Op::Diff {
+        sub = sub.arg(
+            Arg::new("other")
+                .value_name("OTHER")
+                .required(true)
+                .help("Second file"),
+        );
+    }
+    for field in op.fields(false) {
+        let mut arg = Arg::new(field.key)
+            .long(field.long)
+            .help(field.help)
+            .help_heading(cli_help::heading(field.key));
+        // Base64url identifiers can start with a dash. They are one opaque argument.
+        if matches!(
+            field.key,
+            "cursor" | "if_version" | "if_source_version" | "if_plan"
+        ) {
+            arg = arg.allow_hyphen_values(true);
+        }
+        match field.ty {
+            Type::Switch => arg = arg.action(ArgAction::SetTrue),
+            Type::Number => arg = arg.value_name("N"),
+            Type::Conditions => arg = arg.action(ArgAction::Append).value_name("EXPRESSION"),
+            Type::Fields => arg = arg.value_delimiter(',').value_name("COLS"),
+            _ => {}
+        }
+        sub = sub.arg(arg);
+    }
+    sub.after_help(cli_help::operation(op))
 }
-
-#[cfg(not(windows))]
-macro_rules! example {
-    ($args:literal) => {
-        concat!("  ./spanpaw ", $args, "\n")
-    };
-}
-
-const EXAMPLES: &str = concat!(
-    "For a compact command reference, run spanpaw help --agent.\n\n",
-    "Try the bundled examples from the folder containing the executable:\n",
-    example!("read examples/settings.json --full"),
-    example!("read examples/incident.pdf --pages 2"),
-    example!("read examples/incident.docx --paragraphs 8-10"),
-    example!("read examples/incident.pptx --slides 3"),
-    example!("read examples/incident.zip --member reports/traffic.xlsx --cells A22:D22"),
-    example!(r#"query examples/traffic.xlsx --where "service = web" --where "status >= 500" --select request,status,source_line"#),
-    example!("search examples/incident.pdf examples/traffic.xlsx examples/traffic.jsonl.gz --contains web --locations --compact"),
-    example!("inspect examples/traffic.jsonl --fields"),
-    example!(r#"query examples/traffic.jsonl --pointers --where "/http/status >= 500" --count-by service --limit 2 --compact"#),
-    example!(r#"query examples/settings.json --array /targets --where "name = server" --select features --offsets"#),
-    example!("search examples/build.log --contains ERROR --reverse --first --context 1 --snippet 20 --compact"),
-    "\nCreate a bookmark and a local copy (choose unused file names):\n",
-    example!(r#"query examples/gallery.jsonl --where "done === false" --select en --limit 2 --compact --save-next page2.spanpaw"#),
-    example!("next page2.spanpaw"),
-    example!(r#"write failed.txt --from examples/jobs.csv --where "status = failed" --report-fields job,code"#),
-    "\nPreview document changes without writing\n",
-    example!("edit examples/incident.docx --paragraphs 14 --old web --new frontend --dry-run --show-changes"),
-    example!("edit examples/incident.pptx --slides 2 --old web --new frontend --dry-run"),
-    example!("edit examples/incident.pdf --pages 1 --old OVERVIEW --new REVIEWED --dry-run"),
-    example!("edit examples/incident.zip --member reports/traffic.xlsx --cells C22 --json 200 --dry-run"),
-    "\nPreview a single table change without writing:\n",
-    example!(r#"edit examples/jobs.csv --where "job = build-cli" --field status --text reviewed --dry-run --show-changes"#),
-    "\nPrint a read-only client configuration:\n",
-    example!("mcp --root examples --print-config --client codex"),
-    "\nUse '-' for stdin or raw output. Filtered copies save every original field. Use --locations for positions only.",
-);
 
 fn cli() -> Command {
     let mut app=Command::new("spanpaw")
@@ -87,56 +101,36 @@ fn cli() -> Command {
         .color(clap::ColorChoice::Never)
         .arg(Arg::new("root").long("root").value_name("DIR").global(true)
             .help("Limit access to this local root (CLI default: current directory; required for MCP)"))
-        .after_help(EXAMPLES);
+        .after_help(cli_help::MAIN);
     for op in OPS {
-        let mut sub = Command::new(op.name()).about(op.description()).arg(
-            Arg::new("resource")
-                .num_args(
-                    1..=if matches!(op, Op::Read | Op::Inspect | Op::Search) {
-                        batch::MAX_FILES
-                    } else {
-                        1
-                    },
-                )
-                .required(true)
-                .value_name(if op == Op::Write { "DEST" } else { "RESOURCE" }),
+        app = app.subcommand(
+            Command::new(op.name())
+                .about(op.description())
+                .defer(operation),
         );
-        if op == Op::Diff {
-            sub = sub.arg(Arg::new("other").value_name("OTHER").required(true));
-        }
-        for field in op.fields(false) {
-            let mut arg = Arg::new(field.key).long(field.long).help(field.help);
-            // Base64url identifiers can start with a dash. They are one opaque argument.
-            if matches!(
-                field.key,
-                "cursor" | "if_version" | "if_source_version" | "if_plan"
-            ) {
-                arg = arg.allow_hyphen_values(true);
-            }
-            match field.ty {
-                Type::Switch => arg = arg.action(ArgAction::SetTrue),
-                Type::Conditions => arg = arg.action(ArgAction::Append).value_name("EXPRESSION"),
-                Type::Fields => arg = arg.value_delimiter(',').value_name("COLS"),
-                _ => {}
-            }
-            sub = sub.arg(arg);
-        }
-        app = app.subcommand(sub);
     }
-    app.subcommand(bookmark::command()).subcommand(
+    app.subcommand(bookmark::command()).subcommand(pipeline::command()).subcommand(
         Command::new("mcp")
-            .about("Serve MCP over stdio, read-only unless --write-root is given")
+            .about("Serve local tools over stdio. Requires --root. Read-only by default")
+            .after_help(cli_help::MCP)
             .arg(
                 Arg::new("tools")
                     .long("tools")
                     .value_name("NAMES")
-                    .help("Only advertise and accept these tools, e.g. inspect,query. write requires --write-root"),
+                    .help("Comma-separated allowlist. Opt in to plans with e.g. query,diff,write,pipeline and the required grants"),
             )
             .arg(
                 Arg::new("structured_only")
                     .long("structured-only")
                     .action(ArgAction::SetTrue)
-                    .help("Skip the duplicate JSON text for clients that read structuredContent"),
+                    .help("Omit duplicate JSON text when the client reads structuredContent"),
+            )
+            .arg(
+                Arg::new("parallel_reads")
+                    .long("parallel-reads")
+                    .action(ArgAction::SetTrue)
+                    .conflicts_with("write_root")
+                    .help("Read-only. Overlap independent short reads and inspections. Match responses by request ID"),
             )
             .arg(
                 Arg::new("print_config")
@@ -157,7 +151,7 @@ fn cli() -> Command {
                 Arg::new("write_root")
                     .long("write-root")
                     .value_name("SUBDIR")
-                    .help("Existing directory under --root for explicit writes"),
+                    .help("Enable creation in an existing subdirectory of --root. Required for --allow-edit"),
             ),
     )
 }
@@ -288,8 +282,11 @@ fn main() -> std::process::ExitCode {
 // Treat a leading dash in a free-form value like --option=-value, but
 // preserve real flags. Blindly allowing hyphens could turn a missing value
 // before --dry-run into an actual write. The equals form is always literal.
-fn literal_args(app: &Command) -> Vec<std::ffi::OsString> {
-    let mut args = std::env::args_os().peekable();
+fn literal_args(
+    app: &Command,
+    argv: impl ExactSizeIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    let mut args = argv.peekable();
     let mut result = Vec::with_capacity(args.len());
     while let Some(mut key) = args.next() {
         if key == "--" {
@@ -322,12 +319,18 @@ fn literal_args(app: &Command) -> Vec<std::ffi::OsString> {
         ) && args.peek().and_then(|s| s.to_str()).is_some_and(|value| {
             value.starts_with('-')
                 && value.len() > 1
-                && !matches!(value, "--" | "-h" | "-V" | "--help" | "--version")
+                && !matches!(value, "--" | "-h" | "-V")
                 && !value.strip_prefix("--").is_some_and(|tail| {
                     let name = tail.split('=').next().unwrap_or(tail);
-                    std::iter::once(app)
-                        .chain(app.get_subcommands())
-                        .any(|cmd| cmd.get_arguments().any(|arg| arg.get_long() == Some(name)))
+                    // Deferred subcommands expose no clap arguments yet.
+                    // Consult their contracts only for ambiguous --values.
+                    matches!(name, "help" | "version")
+                        || OPS
+                            .iter()
+                            .any(|op| op.fields(false).iter().any(|field| field.long == name))
+                        || std::iter::once(app)
+                            .chain(app.get_subcommands())
+                            .any(|cmd| cmd.get_arguments().any(|arg| arg.get_long() == Some(name)))
                 })
         }) {
             key.push("=");
@@ -339,7 +342,7 @@ fn literal_args(app: &Command) -> Vec<std::ffi::OsString> {
 }
 fn run() -> u8 {
     let app = cli();
-    let args = literal_args(&app);
+    let args = literal_args(&app, std::env::args_os());
     // Keep clap's built-in "help COMMAND" and reject extra arguments as usual.
     if matches!(args.as_slice(), [_, help, agent] if help == "help" && agent == "--agent") {
         return match io::stdout().write_all(include_bytes!("agent_help.txt")) {
@@ -382,6 +385,7 @@ fn run() -> u8 {
         let tools = m.get_one::<String>("tools").map(String::as_str);
         let structured_only = m.get_flag("structured_only");
         let allow_edit = m.get_flag("allow_edit");
+        let parallel_reads = m.get_flag("parallel_reads");
         let server = Scope::open(&root, true, write_root).and_then(|mut scope| {
             scope.allow_edit = allow_edit;
             mcp::Session::new(scope, tools, structured_only)
@@ -395,6 +399,7 @@ fn run() -> u8 {
                     tools,
                     structured_only,
                     allow_edit,
+                    parallel_reads,
                     client,
                 ) {
                     Ok(()) => 0,
@@ -404,7 +409,7 @@ fn run() -> u8 {
                     }
                 };
             }
-            Ok(server) => return mcp::serve(server),
+            Ok(server) => return mcp::serve(server, parallel_reads),
             Err(e) => {
                 eprintln!("{}: {}", e.code, e.message);
                 return e.exit;
@@ -412,6 +417,10 @@ fn run() -> u8 {
         }
     }
     let directory = root.as_deref().unwrap_or_else(|| Path::new("."));
+    if name == "pipeline" {
+        let (value, exit) = pipeline::cli(directory, m);
+        return output(value, exit, false, false);
+    }
     if name == "next" {
         let result = Scope::open(directory, false, None).and_then(|scope| {
             let (op, args) = bookmark::load(&scope, m)?;
@@ -442,7 +451,7 @@ fn raw_hint() -> bool {
 
 // Even clap errors can include a valid output cap. Honor the smallest valid
 // value before returning the diagnostic, including --max-bytes=N syntax.
-fn argument_error(op: &str, err: Fault, raw: bool) -> u8 {
+fn argument_error(op: &str, mut err: Fault, raw: bool) -> u8 {
     let argv: Vec<_> = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
@@ -466,6 +475,51 @@ fn argument_error(op: &str, err: Fault, raw: bool) -> u8 {
             limits.insert(key.into(), n.into());
         }
     }
+    // Never trade the original error for a help hint on a capped reply.
+    if op == "cli" && limits.is_empty() {
+        let topic = cli_help::error_topic(&argv[1..]);
+        err.message
+            .push_str(&format!(". See 'spanpaw help {topic}'."));
+    }
     let (v, code) = Budget::new(&limits).finish(op, Err(err));
     output(v, code, raw, false)
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    #[test]
+    fn literal_values_never_swallow_a_deferred_option() {
+        let app = cli();
+        let flags = OPS
+            .iter()
+            .flat_map(|op| op.fields(false))
+            .map(|field| field.long)
+            .chain(["help", "version", "root", "file", "write-root", "stdin"]);
+        for name in flags {
+            for suffix in ["", "=10"] {
+                let switch = format!("--{name}{suffix}");
+                for flag in ["--text", "--old", "--new", "--from", "--where"] {
+                    let input =
+                        ["spanpaw", "write", "dest", flag, &switch].map(std::ffi::OsString::from);
+                    assert_eq!(literal_args(&app, input.clone().into_iter()), input);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unused_subcommands_build_no_argument_tables() {
+        let app = cli();
+        for op in OPS {
+            let command = app.find_subcommand(op.name()).unwrap();
+            assert_eq!(command.get_arguments().count(), 0, "{}", op.name());
+        }
+        let args = app
+            .try_get_matches_from(["spanpaw", "--root", ".", "read", "a.txt", "--full"])
+            .unwrap();
+        let command = args.subcommand_matches("read").unwrap();
+        assert!(command.get_flag("full"));
+        assert_eq!(command.get_one::<String>("root").unwrap(), ".");
+    }
 }

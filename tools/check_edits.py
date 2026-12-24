@@ -35,15 +35,16 @@ class Workspace:
             assert reply["state"] == "done"
         return reply
 
-    def mcp(self, *calls):
+    def mcp(self, *calls, pipeline=False):
         meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
                 "io.modelcontextprotocol/clientCapabilities": {}}
         wire = b"".join(json.dumps({"id": i, "jsonrpc": "2.0", "method": "tools/call",
                                     "params": {"_meta": meta, "name": tool, "arguments": args}},
                                    ensure_ascii=False).encode() + b"\n"
                         for i, (tool, args) in enumerate(calls, 1))
+        grant = ["--tools", "query,write,diff,pipeline"] if pipeline else ["--allow-edit"]
         reply = subprocess.check_output([self.binary, "mcp", "--root", ".", "--write-root", "out",
-                                         "--allow-edit", "--structured-only"],
+                                         *grant, "--structured-only"],
                                         cwd=self.root, input=wire, timeout=45)
         frames = [json.loads(line) for line in reply.splitlines()]
         assert [f["id"] for f in frames] == list(range(1, len(calls) + 1))

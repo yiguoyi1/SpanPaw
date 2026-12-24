@@ -1,60 +1,35 @@
-# SpanPaw 0.7.1 user guide
+# SpanPaw user guide
 
 [简体中文](guide.zh-CN.md) · [Project home](../README.en.md) · [Tool comparisons](tool-comparison.md)
 
-A shared Rust core handles local files, directories and standard streams. The CLI runs one operation per invocation. The MCP server handles requests sequentially in a resident process. The executable needs no model key, external service or Python installation.
+Use the same selectors for local files, directories and standard streams. The CLI runs a command at a time. MCP keeps a process available across calls. Core I/O runs without a model key, web service or Python.
 
-**Version**　These examples use [v0.7.1](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1). Check that `spanpaw --version` prints `spanpaw 0.7.1`. Update the MCP executable path or reinstall the MCPB, then restart the service. See [editing and undo](#guarded-edits) before writing.
+| Check `spanpaw --version` first | Available entry points |
+| --- | --- |
+| [v0.7.1 public preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
+| v0.8.0-dev.1 development build | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads. The current brief has 16 templates |
 
 ## First session with an agent
 
-Run `spanpaw help --agent` for 15 command templates. Use `.\spanpaw.exe help --agent` in the portable kit. Substitute paths, fields and values. Inspect an unfamiliar source first. On `more` preserve the selection and pass `next` unchanged as `--cursor`. A `partial` result cannot establish absence. Use `spanpaw help read` and the other command pages for full syntax.
+In the portable folder, open PowerShell. Read the short reference, then one full command page. For client setup use only the last command. It prints settings that contain local paths.
 
-<a id="v070-checks"></a>
+```powershell
+.\spanpaw.exe help --agent
+.\spanpaw.exe help read
+.\spanpaw.exe mcp --root examples --print-config --client codex
+```
 
-## Verify the 15 fixes in v0.7.0
+CLI paths start in the current directory unless you specify `--root DIR`. MCP paths start at the granted folder. In this example, `examples/traffic.xlsx` becomes `traffic.xlsx` in MCP. Restart after changing the configuration. Read [editing and recovery](#guarded-edits) before granting write access.
 
-Check `state` and `exact` first. Omission fields point to positions in the selection that need review in the original. A `partial` count reports only confirmed matches, with CLI exit 5. Check these fields even when the count is zero.
+Check `state` first. On `more`, reuse the same selection and pass `next` unchanged as `--cursor`. A partial scan only supports claims about what was checked. Verify the scope, omissions and `exact` before reporting no matches. See [worked examples](agent-use.md).
 
-| Report | How to interpret the result |
-| --- | --- |
-| [#6](https://github.com/yiguoyi1/SpanPaw/issues/6) | **PDF encodings**　`ToUnicode` takes precedence. Marked content with `ActualText` contributes its replacement text once. That logical replacement cannot be edited as a paint operation. |
-| [#7](https://github.com/yiguoyi1/SpanPaw/issues/7) | **PDF placement**　Positions, orientation and glyph widths inform line breaks and spaces across text objects. `12` above `34` remains separate. Adjacent `RESULT 12` and `48` on one line can match as a phrase. Small tracking gaps between Han characters and ASCII letters or digits in Word PDFs need no extra space. Typed spaces remain. Spacing depends on font metrics and positions, so check complex columns visually. |
-| [#8](https://github.com/yiguoyi1/SpanPaw/issues/8) | **PDF forms**　Read visible text, choices and supported check states. Where a value is missing, the reader tries the appearance stream. `form_fields` counts fields read. Passwords stay out of the text. Check `form_omissions.pages` for unsupported visible fields. Form filling is unsupported. |
-| [#9](https://github.com/yiguoyi1/SpanPaw/issues/9) | **Word symbols**　Read common Symbol and Wingdings characters. Unmapped symbols leave a U+FFFC placeholder. Check `symbol_omissions.paragraphs`. |
-| [#10](https://github.com/yiguoyi1/SpanPaw/issues/10) | **Word pronunciation guides**　Read the base characters and skip phonetic annotations so a search for “长沙” can match the original word. |
-| [#11](https://github.com/yiguoyi1/SpanPaw/issues/11) | **Excel numbers**　Long decimal and scientific floating-point values use a short round-tripping representation. Both `rate = 0.07` and `rate <= 0.07` match `7.0000000000000007E-2`. Integer literals and decimal comparisons for CSV and JSON retain their precision. |
-| [#12](https://github.com/yiguoyi1/SpanPaw/issues/12) | **Excel chart sheets**　`read book.xlsx --view sheets` distinguishes `kind: worksheet` and `kind: chartsheet`. Reads and edits default to the first visible worksheet. Chart sheets can be listed but have no addressable cells. |
-| [#13](https://github.com/yiguoyi1/SpanPaw/issues/13) | **Excel shared formulas**　Relative references shift to the requested cell. Absolute references stay fixed, even if you read only one cell in the filled range. Results use saved caches. Recalculate edits in a spreadsheet application. |
-| [#14](https://github.com/yiguoyi1/SpanPaw/issues/14) | **Slide equations**　Read supported Office Math without duplicating the fallback layer. Check `math_omissions.slides` for slides that need review in the original. |
-| [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP names**　For unmarked entries, `name_encoding_inferred: true` signals a guess. For known GBK names, verify with `search pack.zip --view entries --encoding gbk --contains 报告 --count`. With `--member`, `--encoding` applies to the member contents. |
-| [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **UTF-16 without a BOM**　Default text search flags NUL bytes. Specify `--encoding utf-16le` or `utf-16be` for a known byte order. Use explicit `--encoding utf-8` for intentional NULs in UTF-8. |
-| [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK tables**　CSV and TSV field decoding errors suggest checking the encoding. Confirm it before adding `--encoding gbk`. The `--as csv` option selects a format only. |
-| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **Leading hyphens**　Pass `--contains "--- FAIL"` or `--text "-5"` directly. For text identical to a switch use `--text=--dry-run`. Add a separate `--dry-run` for a preview. |
-| [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **Standard output**　`write - --from input.txt --lines 1 --encoding gbk --receipt` checks the receipt budget before writing any payload bytes. For other errors, check the receiver before retrying. A pipe cannot recall delivered bytes. |
-| [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　Word geometry helps join adjacent Han characters while retaining spaces between English words and wider column gaps. In `实验报告编号 73122` the Chinese phrase stays together. Results depend on image quality and installed languages. |
-
-## Check units, identifiers and equations
-
-v0.7.1 also includes these v0.6.1 fixes. Read previously affected files again.
-
-- **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
-- **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.
-- **Excel** · Search for the displayed ID `A_x0001_B`. Shared strings, inline strings and cached string formula results are decoded once per text element. The sequence `_x005F_x0001_` represents literal `_x0001_`. Formula expressions are preserved.
-- **Word** · Paragraph tab stops control layout. Only tabs in the text, including leading and positional tabs, contribute tab characters. Search for a tab to find the paragraphs that contain one.
-- **Word equations** · Native Office Math (OMML) text in the main story retains `37.5±0.08 mg/L` and `p<0.001`. Common fractions and scripts use `(12)/(34)`, `(x)^(2)` and `(A)_(9)` without evaluation. Unsupported structures such as matrices and unbarred stacks replace the affected equation with the Unicode object placeholder U+FFFC. This keeps surrounding digits separate.
-
-An item with `math_omitted:true` needs review in the original document. `math_omissions.total` counts affected paragraphs in the remaining selection from the current cursor. `math_omissions.paragraphs` lists the first eight at most. Multiple omissions in one paragraph count once. Check this field even on an empty search. Affected search counts return `state=partial` and `exact=false` (CLI exit 5). Report only the matches observed. Use `read file.docx --paragraphs 4` to see paragraph 4 in context and open the original document to verify its equations.
-
-## Migrating from AgentIO 0.3.1
-
-The command changed from `aio` to `spanpaw`, or `spanpaw.exe` on Windows. Run `.\spanpaw.exe mcp --root examples --print-config --client codex` next to the new executable, substituting your authorized read root for `examples`. Replace this project's `agentio` entry with the generated `spanpaw` entry, leaving other services in place. If you restricted the tool list, pass the same `--tools` argument when generating the new configuration. Check the write scope before restarting your client. Tool names such as `io_read` and `io_query` stay the same.
-
-Under the same root with the same selection and unchanged source, `.\spanpaw.exe next page2.aio` can resume a 0.3.1 bookmark. New bookmarks use the `spanpaw_page` marker. We suggest the filename `page2.spanpaw`. Older binaries cannot load the new format. Restart the original selection if you get `STALE_CURSOR`.
+Jump to the [command and option reference](#option-reference) to look up an option.
 
 ## First run
 
 Open PowerShell in the directory containing `spanpaw.exe` and `examples`. Paths below are relative to that directory.
+
+In a Windows checkout, build with `cargo build --release --locked` and substitute `.\target\release\spanpaw.exe` for `.\spanpaw.exe` in the examples. For macOS or Linux the default release binary is `./target/release/spanpaw`. The command `spanpaw` on its own assumes a trusted installation on `PATH`.
 
 ```powershell
 .\spanpaw.exe --version
@@ -71,6 +46,8 @@ Open PowerShell in the directory containing `spanpaw.exe` and `examples`. Paths 
 </p>
 
 The match has `at.line` equal to 4. Look at `value` on the nearby lines for context. To hand those lines to another tool, copy them directly from the source and preserve their line endings.
+
+The next commands create a directory and files. Stop here for a read-only trial.
 
 ```powershell
 $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
@@ -148,18 +125,76 @@ Text views recognize UTF-8 and marked UTF-16LE or UTF-16BE. Inspect a file to se
 - Windows defaults to OS OCR and PDF rendering. Set `SPANPAW_OCR_LANG` to an installed language such as `zh-Hans-CN` if needed. Install missing language packs or select an available language.
 - To use local Tesseract, set `SPANPAW_TESSERACT` to a trusted absolute local executable path. For PDF also set `SPANPAW_PDFTOPPM` to Poppler's pdftoppm. Match `SPANPAW_OCR_LANG` to installed data, for example `chi_sim+eng`. Set `TESSDATA_PREFIX` if required. These tools and language data are separate installs. Configure them before launching the server. MCP requests cannot select an executable.
 
-With the repository as the MCP read root, each line below is a separate set of `tools/call` parameters.
+### Read the same samples over MCP
 
-```jsonl
-{"name":"io_read","arguments":{"resource":"examples/traffic.jsonl","full":true,"compact":true}}
-{"name":"io_read","arguments":{"resource":"examples/incident.pdf","pages":"2"}}
-{"name":"io_read","arguments":{"resource":"examples/incident.docx","paragraphs":"8-10"}}
-{"name":"io_read","arguments":{"resource":"examples/brand/spanpaw-cover.png","view":"image"}}
-{"name":"io_search","arguments":{"resource":["examples/incident.docx","examples/incident.pdf","examples/incident.pptx","examples/traffic.xlsx","examples/traffic.jsonl"],"contains":"web","locations":true,"compact":true}}
-{"name":"io_read","arguments":{"resource":"examples/incident.zip","member":"reports/traffic.xlsx","cells":"A22:D22"}}
-{"name":"io_read","arguments":{"resource":"examples/incident.pptx","slides":"3"}}
-{"name":"io_read","arguments":{"resource":"examples/brand/spanpaw-cover.png","max_edge":480}}
+These examples use the `--root examples` profile from the first session. Each block contains one set of `tools/call` parameters. Choose just the call you need. A client with the kit folder as its root must prefix each file path with `examples/`. Leave ZIP member names unchanged.
+
+<details>
+<summary><strong>Eight requests with expected results</strong></summary>
+
+Locate 13 matches across five files. Check the status of each file.
+
+```json
+{
+  "name": "io_search",
+  "arguments": {
+    "resource": [
+      "incident.docx",
+      "incident.pdf",
+      "incident.pptx",
+      "traffic.xlsx",
+      "traffic.jsonl"
+    ],
+    "contains": "web",
+    "locations": true,
+    "compact": true
+  }
+}
 ```
+
+Read the whole log. Expect 1,286 bytes and 24 records.
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.jsonl","full":true,"compact":true}}
+```
+
+Read PDF page 2 and check request 20.
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.pdf","pages":"2"}}
+```
+
+Read three paragraphs from a Word table. Expect `api`, `3` and `0, 4, 8`.
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.docx","paragraphs":"8-10"}}
+```
+
+Read slide 3 to verify the source log line.
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.pptx","slides":"3"}}
+```
+
+Check row 22 inside a ZIP. The `member` path starts inside the archive.
+
+```json
+{"name":"io_read","arguments":{"resource":"incident.zip","member":"reports/traffic.xlsx","cells":"A22:D22"}}
+```
+
+Start with a preview when you need pixels. Look for a 480 × 160 image block.
+
+```json
+{"name":"io_read","arguments":{"resource":"brand/spanpaw-cover.png","max_edge":480}}
+```
+
+Only request the original image if authorized to send it. The image block keeps the source bytes.
+
+```json
+{"name":"io_read","arguments":{"resource":"brand/spanpaw-cover.png","view":"image"}}
+```
+
+</details>
 
 ### Locate across files, then read the source
 
@@ -182,7 +217,7 @@ With the repository as the MCP read root, each line below is a separate set of `
 - **PPTX** follows presentation order including hidden slides. `--slides` accepts one number or an inclusive interval. Only slide text and tables are extracted. Layout, charts and notes are outside this view. Logical positions do not provide original byte coordinates. XLSX and PPTX files and individual XML parts are limited to 32 MiB each, with up to 64 MiB of XML in total.
 - **ZIP** lists members with a `readable` flag. Search the archive to match names. Specify `--member` to process one exact entry. Only regular unencrypted stored or deflated members are supported. JAR, WHL and EPUB are ZIP containers here. One level is expanded in memory without writing paths to disk. For `.gz`, `inspect` returns the member name. `query` and `search` open it automatically. Pass the member explicitly to inspect its inner format or read the expanded bytes.
 - **Coordinates and limits.** Member offsets refer to uncompressed member bytes. Never apply them to the container. Without `--member`, `--full` and `--bytes` read the original archive. ZIP has a 32,768-entry ceiling. Both input and each expanded member are limited to 32 MiB. Scan caps include the outer read and member expansion. Use `write --from` to copy the entire archive.
-- **Repeated reads.** Resident MCP reopens files and checks exact source bytes before reusing parsed results. A session keeps up to eight entries, 4 MiB of source bytes and an estimated 8 MiB of parsed data in total. Set `SPANPAW_NO_CACHE=1` before startup to disable parsed data caching. The position index for logs is separate.
+- **Repeated document extractions.** Resident MCP reopens files and checks exact source bytes before reusing parsed document results. A session keeps up to eight entries, 4 MiB of source bytes and an estimated 8 MiB of parsed data in total. Set `SPANPAW_NO_CACHE=1` before startup to disable parsed data caching. The position index for logs is separate.
 
 ### Headerless tables and separators
 
@@ -236,7 +271,7 @@ For grouped counts, add the displayed counts, `other` and `missing` to get `coun
 - Use `===` or `!==` for typed JSON comparisons. `--where 'ok === false'` selects only the boolean. MCP can pass `{"field":"ok","op":"===","value":false}`. Supported operands are strings, numbers, booleans and `null`. Numbers use decimal equality.
 - Keys are literal by default, including dots and slashes. With `--pointers`, filter, projection, grouping and receipt fields starting with `/` use JSON Pointer syntax. `/a~1b/0/~0ok` traverses the key `a/b`, index 0 and key `~ok`. Projections use the requested name as the output key.
 - If a complete initial scan finds no such filter field in a nonempty selection, or no such output field among the matching rows, the result is `FIELD_NOT_FOUND`. Individual records can omit fields. An empty range or incomplete scan cannot establish that a field is missing.
-- `query file.json` selects a root array. `--array /targets` selects a nested array and implies JSON. `--rows` uses 1-based positions before filtering. Regular JSON is validated in full. The document limit is 32 MiB and each selected object is limited to 8 MiB. Each page reparses the document. Choose JSONL for large record streams.
+- `query file.json` selects a root array. `--array /targets` selects a nested array and implies JSON. `--rows` uses 1-based positions before filtering. Regular JSON is validated in full. The document limit is 32 MiB and each selected object is limited to 8 MiB. CLI pages and uncached MCP requests reparse the document. An eligible cursor issued by the same MCP session can reuse a checked array boundary. Choose JSONL for large record streams.
 - `read --path /targets/1 --offsets` locates a node in the original encoding. Quotes around strings are included. Outer whitespace, the BOM and array separators are excluded. The last duplicate key wins.
 
 ### Read from the end of a log
@@ -272,7 +307,7 @@ A successful page includes `first:true`. With `state=done`, a hit proves presenc
 - `--rows 2-3` copies whole CSV, TSV or JSONL records. `--path` copies a JSON node and keeps the original indentation, numeric spelling and escapes. `--array /targets --where 'name = server'` also works for a unique object.
 - These selectors require a local file source and a new destination file. Use `--if-source-version` to pin the source, `--expect-bytes` to verify output length, `--max-input-bytes` to cap copied bytes and `--max-scan-bytes` to cap source reads. Check `committed` and `bytes_written`. A failed condition, scan cap or receipt over budget prevents publication.
 
-**Verify a handoff.** Run `python -B tools/check_handoff.py .\spanpaw.exe` from the repo or extracted Windows kit. A synthetic 1 MiB CSV record contains embedded newlines, Unicode and escaped quotes. The script compares original bytes across the CLI, an explicitly authorized MCP call and Python. It checks the output for the fixture marker and exercises zero matches, duplicate matches, a changed source, an existing destination and an undersized receipt budget. Add `--tokens --rounds 31` with tiktoken installed to reproduce the [measured costs](../examples/handoff-v0.6.0.json). The marker check covers this fixture only. `--report-fields` does not redact the copy.
+**Verify a handoff.** Run `python -B tools/check_handoff.py .\spanpaw.exe` from the extracted Windows kit. In a checkout use the path to your release executable. A synthetic 1 MiB CSV record contains embedded newlines, Unicode and escaped quotes. The script compares original bytes across the CLI, an explicitly authorized MCP call and Python. It checks the output for the fixture marker and exercises zero matches, duplicate matches, a changed source, an existing destination and an undersized receipt budget. Add `--tokens --rounds 31` with tiktoken installed to reproduce the [measured costs](../examples/handoff-v0.6.0.json). The marker check covers this fixture only. `--report-fields` does not redact the copy.
 
 ## Copy a match without scanning twice
 
@@ -353,14 +388,14 @@ Stdin writes default to a 64 MiB cap. Set `--max-input-bytes` to change it and `
 
 ## Change a setting and undo it from the same receipt
 
-These PowerShell examples use the v0.7.1 portable kit. For a source checkout, run `cargo build --release --locked` and set `$sp` to `'.\target\release\spanpaw.exe'`. Choose unused names for `scratch.json` and `scratch.bak` each time.
+Use the portable kit or run `cargo build --release --locked` in a checkout with the default Cargo target directory. Choose unused names for `scratch.json` and `scratch.bak` each time.
 
 ### 1. Preview a change on a copy
 
 The slash in the key `reports/daily` is written as `~1` in a JSON Pointer. Change the string `"artifacts"` to `"archived"`. The first step creates a scratch file. Preview leaves that file untouched and creates no backup.
 
 ```powershell
-$sp = '.\spanpaw.exe'
+$sp = if (Test-Path -LiteralPath '.\Cargo.toml') { '.\target\release\spanpaw.exe' } else { '.\spanpaw.exe' }
 $copy = & $sp write scratch.json --from examples/settings.json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$copy.committed) { throw 'Choose an unused file name' }
 
@@ -506,6 +541,12 @@ The output extension determines encoding. JPEG `quality` accepts 1 to 100 and de
 
 ## MCP setup
 
+### First MCP call
+
+- Read the server instructions and tool list. Use granted tools with paths relative to the granted directory. Prefer one direct call for one task. The read-only default lists five tools. `sample` and `next` are CLI commands.
+- For independent paths with shared options, pass a `resource` array to `io_inspect`, `io_read` or `io_search`. Check every state. Resume an unfinished item using its individual path and `cursor`.
+- The development server exposes `io_pipeline` only when included in `--tools` with the necessary operations and their grants. On failure check `failed` and `committed`. Earlier writes remain in place.
+
 **Installed the desktop bundle?** It reads only the folder you selected. For clients that use `mcpServers`, run the following command in the folder containing `spanpaw.exe` and `examples`.
 
 ```powershell
@@ -524,7 +565,7 @@ For a manual install or upgrade, copy the **entire** `skills/query-local-files/`
 
 From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `python -B tools/check_skill.py .\spanpaw.exe`). It runs the skill's JSON examples via MCP on disposable files and checks pagination, saved copies and recovery. With an edit grant, try “`$query-local-files` Preview changing Requests!C22 in incident.zip under examples to the number 200. Report the old value and formula count. Do not save.”
 
-**Test edits in the v0.7.1 portable kit.** Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
+**Test edits in the portable kit.** Run `python -B tools/check_codex.py . --exercise-edits` in the extracted kit. The local Codex CLI copies a log, previews and edits record 21, verifies refusal of an out-of-scope target, a changed plan and a stale version, then restores all 1,286 bytes. The grant covers a disposable output directory. This uses isolated client settings and sends no model turn.
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
@@ -534,15 +575,45 @@ Add `--exercise` to call all five read-only tools explicitly through Codex in an
 {"name":"io_query","arguments":{"resource":"traffic.jsonl","where":["/http/status >= 500"],"pointers":true,"count_by":"service","limit":2,"compact":true}}
 ```
 
-To enable creation, make `examples/out`, add `--write-root out` to the command, regenerate the configuration and restart the server.
-
-MCP requires paths relative to the read root and rejects `-`. With `--write-root` alone, `io_write` can only create under the permitted subtree. Inline input has a 64 KiB decoded limit. Use `from` for larger file sources. This is an example `tools/call` parameter object.
+The default read-only profile can run this query. Expect six failures, three for `api`, two for `worker` and one in `other`. The following `io_read` uses `range` to request lines 3–5.
 
 ```json
 {"name":"io_read","arguments":{"resource":"build.log","view":"lines","range":{"first":3,"last":5},"max_bytes":512}}
 ```
 
+The three lines include `error[E0308]` on line 4. MCP requires paths relative to the read root and rejects `-`.
+
 Read `structuredContent` when available. The compatibility text block contains the same compact JSON. The budget covers one SpanPaw payload. MCP framing and the duplicate text block consume additional context. For `io_query`, use arguments such as `"where":[{"field":"ms","op":">=","value":200}],"select":["service","ms"]`.
+
+### Create a copy under an approved folder
+
+This is a separate configuration. With permission, prepare an empty `examples/out` directory. The command only prints settings. Merge the result into the client, restart the server and check that it lists `io_query` and `io_write`. This profile only permits new outputs under `out`.
+
+```powershell
+.\spanpaw.exe mcp --root examples --write-root out --tools query,write --print-config
+```
+
+One call can deliver a failed record. Expect `matches=1`, `committed=true` and `bytes_written=380`. The copy keeps every field.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/failed.txt","from":"jobs.csv","where":["status = failed"],"report_fields":["job","code"]}}
+```
+
+To review a selection before exporting, use `offsets:true` and project the ID. This query finds `run=a18` in record 2, spanning two lines at `[34, 91)`.
+
+```json
+{"name":"io_query","arguments":{"resource":"events.csv","where":["stage = build"],"select":["run"],"offsets":true,"max_bytes":512}}
+```
+
+After approval to save the whole record, replace `<query.version>` with the returned `structuredContent.version`. Derive both the range and the length from the same response. These values only apply to the bundled `events.csv`.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/selected.csv","from":"events.csv","bytes":"34:91","if_source_version":"<query.version>","expect_bytes":57}}
+```
+
+The copy contains 57 bytes without a header. On `VERSION_CONFLICT`, repeat the query and check the selection before using a new version.
+
+Decoded inline input is limited to 64 KiB. Use `from` to copy larger inputs locally.
 
 ### Allow edits in a specific directory
 
@@ -552,42 +623,35 @@ Without a write root MCP is read-only. `--write-root out` alone allows `io_write
 .\spanpaw.exe mcp --root examples --write-root out --allow-edit --tools inspect,edit --print-config
 ```
 
+This is a separate editing profile. It exposes only `io_inspect` and `io_edit`. Use the creation profile above for exports. Confirm permission to view the original value before this preview.
+
 ```json
 {"name":"io_edit","arguments":{"resource":"jobs.csv","where":["job = build-cli"],"field":"status","text":"reviewed","output":"out/reviewed.csv","dry_run":true,"show_changes":true}}
 ```
 
+Expect `failed` to become `reviewed` in record 2, with `bytes_written=0`. No `out/reviewed.csv` exists yet. Stop here for a preview-only request.
+
 After review, keep `resource`, `output`, the condition and the replacement. Remove `dry_run` and `show_changes` and send the returned `plan` as `if_plan`. A source can be anywhere under the read root. Saved copies, backups and any target modified in place must be under the write root. Each call edits one file. Supply a JSON array directly in `edits` for batches. The inline limit is 64 KiB of edit strings, or the replacement value for a record edit. The MCPB remains read-only.
-
-With permission to create files, use one tool call to save a filtered record. `resource` is relative to the read root.
-
-```json
-{"name":"io_write","arguments":{"resource":"out/failed.txt","from":"jobs.csv","where":["status = failed"],"report_fields":["job","code"]}}
-```
-
-For exact source positions, add `"offsets":true` to `io_read`, `io_search` or `io_query`. For example, a client can project just the run ID, then pass the returned range, version and length to `io_write` as `bytes`, `if_source_version` and `expect_bytes`.
-
-```json
-{"name":"io_query","arguments":{"resource":"events.csv","where":["stage = build"],"select":["run"],"offsets":true,"max_bytes":512}}
-```
 
 **Repeated access.** For files at least 1 MiB in size, a resident server can remember verified line or record positions in memory. A later range read in the same session can seek near that position. File contents are never stored in this index. Each operation reopens the source and checks the version. Physical lines, CSV, TSV, JSONL and encodings are tracked separately. The server retains up to eight indexes of 2048 positions each, at most 256 KiB of coordinates in total. Closing the server clears them.
 
 The first scan still pays for reading the data. Repeating a search can require another full scan. CLI calls, streams, cursor resumes and reads with `max_scan_bytes` bypass the index. A line transfer can reuse it only with `if_source_version`. For a known byte interval, use `bytes` directly.
 
-<details>
-<summary>Match CLI commands to MCP tools</summary>
+The [command and option reference](#option-reference) maps CLI commands to MCP tools and their grants.
 
-- `inspect` → `io_inspect`　Check views and versions
-- `read` / `sample` → `io_read`　Read a range or a sample
-- `search` → `io_search`　Find a literal string
-- `query` → `io_query`　Filter and count XLSX, CSV, TSV, JSONL and JSON object arrays
-- `diff` → `io_diff`　Compare lines or bytes by position
-- `write` → `io_write`　Create a file or directory, copy bytes, or append or replace with an edit grant
-- `edit` → `io_edit`　Preview and edit one file in place or save a new copy
+### Read a configuration while a scan is running
 
-For `state=more`, pass `next` back as `cursor`. A `partial` result is incomplete. MCP framing adds to the context used.
+For a read-only development server with a client that matches replies by JSON-RPC `id`, run the following in the portable directory.
 
-</details>
+```powershell
+.\spanpaw.exe mcp --root examples --tools inspect,read,search,query,pipeline --parallel-reads --print-config
+```
+
+The command prints a launch configuration. Omit `--print-config` to serve stdio. Submit independent calls without waiting between them. For example, request an exact `io_search` count on `build.log` and send `io_read` with `{"resource":"settings.json","full":true}` immediately. Either response may arrive first. Wait for a prerequisite before issuing a dependent call.
+
+- This profile adds one independent read to the ordinary session. It accepts shallow single-path `io_inspect` and plain single-path `io_read` with `full`, `lines` or `bytes` and a reply cap up to 64 KiB. A small reply can still require a long scan. The flag gives no latency guarantee.
+- The regular worker keeps queries, searches, multi-file batches, documents and plans in order. It can have one message waiting. Extra work can block input until a slot opens. Results are whole JSON lines. Normal EOF drains accepted work.
+- The default server remains ordered. This mode cannot be combined with `--write-root` or `--allow-edit`. A pipeline always runs its own steps in order. The server does not add a cancellation API or create a shared snapshot across requests. [Timing and raw results](benchmarks.md#overlap)
 
 ## States and recovery
 
@@ -602,3 +666,202 @@ For `state=more`, pass `next` back as `cursor`. A `partial` result is incomplete
 Tight error budgets prioritize status, bytes written or commit information for incomplete writes and unknown commits. If even a minimal receipt cannot fit, the CLI reports on stderr and preserves exit 5 or 6. Check the receiver before retrying. MCP sets `isError` for errors, partial results and uncertain commits.
 
 Use trusted local roots. Checks reject traversal, symlinks, Windows reparse points, device names and alternate data streams. Versions use file identity, length and modification time. Changes preserving this metadata may go undetected. Path checks cannot replace OS isolation. Treat file contents as untrusted data. Remote locators return `UNSUPPORTED`. Legacy `.doc`, `.xls` and `.ppt` files support byte reads, comparisons and copies.
+
+<a id="option-reference"></a>
+
+## Command and option reference
+
+The binary supplies the command list. MCP discovery supplies the field names. Accepted options still depend on the format, view, permissions and parameter combination. Use `spanpaw help query` or another command page for examples.
+
+- CLI operations take paths. MCP uses a root-relative `resource`, plus `other` for a comparison. Inspect, read and search accept 1–64 independent paths with shared options.
+- MCP has no separate sample or next tool. Use `io_read` with `limit` for a short read. Continue on the original tool with `cursor`. Some MCP views also accept a `range` object.
+- A dash means there is no matching MCP argument. Server startup switches belong in the client configuration. Creation, edits and plans have separate tool and grant checks.
+- The development build adds pipeline and `mcp --parallel-reads`. CLI plans use `--file` or `--stdin`. MCP `io_pipeline` accepts `steps` and optional `return` directly. [Steps and limits](pipeline.md)
+- `inspect` has no `--compact`. Check `truncated` on field discovery. To retrieve a value, use `read --path` or a position. Group disjoint changes in `edits` relative to the same original.
+
+<!-- spanpaw:options -->
+
+| Task | CLI | MCP |
+| --- | --- | --- |
+| Identify the format, encoding, fields and available views | `inspect` | `io_inspect` |
+| Preview a few items to choose a reading strategy | `sample` | — |
+| Read by line, page, cell, path or byte, or page through a whole file | `read` | `io_read` |
+| Find literal text, positions, context, the first hit or a count | `search` | `io_search` |
+| Filter rows, project fields, count and rank groups | `query` | `io_query` |
+| Compare lines or bytes with positions and values from both sides | `diff` | `io_diff` |
+| Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
+| Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
+| Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
+| Reuse source ranges and verify exports in the development build | `pipeline` | `io_pipeline` |
+| Serve local tools under explicit grants or print client settings | `mcp` | — |
+| Inspect one command or use help --agent for the short reference | `help` | — |
+
+### Discover and read
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--root` | Global | — | Restrict local paths. Required when starting MCP |
+| `--as` | inspect, sample, read, search, query, write, edit | `as` | Override detection. Query accepts csv, tsv, jsonl or json |
+| `--encoding` | inspect, sample, read, search, query, diff, write, edit | `encoding` | Set text encoding. Give the byte order for BOM-less UTF-16 |
+| `--delimiter` | inspect, sample, read, search, query, write, edit | `delimiter` | Single-character CSV or TSV delimiter |
+| `--no-header` | inspect, sample, read, search, query, write, edit | `no_header` | Treat row one as data. Columns start at col1 |
+| `--member` | inspect, sample, read, search, query, write, edit | `member` | Select one ZIP or gzip member. Offsets refer to expanded content |
+| `--sheet` | inspect, sample, read, search, query, write, edit | `sheet` | Choose a sheet by name. Reads default to the first visible worksheet |
+| `--fields` | inspect | `fields` | Discover column names, JSON paths and types. Check coverage |
+| `--sample-rows` | inspect | `sample_rows` | Sample 1–1000 JSONL rows to discover fields. Default 32 |
+| `--edit-hints` | inspect | `edit_hints` | Get a preview template when editing is allowed |
+| `--view` | sample, read, search, query, diff | `view` | Pick a supported view such as entries, sheets or bytes |
+| `--full` | read | `full` | Read the entire source in pages. Join text or decode Base64 page by page |
+| `--max-edge` | read | `max_edge` | Limit the preview to 1–8192 pixels on the long edge and strip metadata |
+| `--ocr` | read | `ocr` | Opt into local image or PDF OCR, up to eight pages per call |
+
+### Positions and filters
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--bytes` | sample, read, diff, write, edit | `bytes` | Zero-based START:END bytes, end excluded |
+| `--lines` | sample, read, search, diff, write, edit | `lines` | One-based inclusive line range |
+| `--rows` | sample, read, search, query, write | `rows` | Select records. Check headers, embedded line breaks and worksheet coordinates |
+| `--pages` | read, edit | `pages` | PDF pages starting at 1 |
+| `--paragraphs` | read, edit | `paragraphs` | Word body paragraphs starting at 1 |
+| `--slides` | read, search, edit | `slides` | Slides in presentation order, starting at 1 |
+| `--cells` | read, search, edit | `cells` | Excel cell or rectangle, e.g. C22 or A22:D22 |
+| `--path` | sample, read, write, edit | `path` | Select a value by JSON Pointer. Escape a slash inside a key as ~1 |
+| `--array` | query, write, edit | `array` | Pointer to an array of objects. Defaults to the root array |
+| `--pointers` | query, write, edit | `pointers` | Interpret JSON field selectors as pointers. Dots stay literal |
+| `--contains` | search, write | `contains` | Match literal text |
+| `--where` | query, write, edit | `where` | Combine conditions with AND. JSON === includes the value type |
+| `--select` | query | `select` | Return selected fields. Use commas in CLI and an array in MCP |
+| `--count` | search, query | `count` | Count matches. Check exact before reporting a total |
+| `--count-by` | query | `count_by` | Rank values by frequency. Check missing and other |
+| `--first` | search, query | `first` | Stop at the first match. This does not prove uniqueness |
+| `--reverse` | read, search | `reverse` | Read physical lines from the end, starting at 1 |
+| `--snippet` | search | `snippet` | Keep the requested number of characters around the first hit |
+| `--context` | search | `context` | With first, include 1–50 surrounding lines on each side |
+
+### Responses, pagination and budgets
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--offsets` | sample, read, search, query | `offsets` | Include source spans where available. Lines and records include terminators |
+| `--locations` | search, query | `locations` | Return positions without values |
+| `--packed` | diff | `packed` | Group sparse byte differences by offset without filling gaps |
+| `--compact` | sample, read, search, query, diff | `compact` | Trim repeated metadata while retaining positions and continuation |
+| `--limit` | sample, read, search, query, diff, next | `limit` | Cap page items or displayed groups. Defaults depend on the operation |
+| `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | Cap UTF-8 bytes of one JSON reply, including the final newline |
+| `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | Limit one reply using o200k_base. Protocol framing costs extra |
+| `--max-scan-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_scan_bytes` | Cap input scanning. Check for a partial result or an operation error |
+| `--cursor` | sample, read, search, query, diff | `cursor` | Pass back next with the same selection |
+| `--save-next` | sample, read, search, query, diff, next | — | Save a continuation in a trusted bookmark file |
+
+### Save and edit
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--kind` | write | `kind` | Create a file or directory. Defaults to file |
+| `--mode` | write | `mode` | Default create. Append and replace require edit permission and a guard |
+| `--from` | write | `from` | Source path for a copy of raw ranges or complete matching records |
+| `--include-header` | write | `include_header` | Include the original CSV or TSV header with selected records |
+| `--report-fields` | write | `report_fields` | Project one match into the receipt. The saved record keeps all fields |
+| `--all-matches` | write | `all_matches` | Explicitly copy every match. Requires at least one |
+| `--text` | write, edit | `text` | Supply text, including a literal string cell |
+| `--json` | write, edit | `json` | JSON source for typed values, matrices or image operations. Send a string in MCP |
+| `--base64` | write, edit | `base64` | Provide raw bytes as standard padded Base64 |
+| `--bom` | write | `bom` | Add a byte order mark when creating or replacing text |
+| `--field` | edit | `field` | Change one named CSV or TSV column with where |
+| `--old` | edit | `old` | Require a nonempty literal, unique by default |
+| `--new` | edit | `new` | Replace old. An empty string removes the match |
+| `--insert` | edit | `insert` | Insert before or after a line range or a Word paragraph |
+| `--delete` | edit | `delete` | Remove lines or bytes, or clear cells |
+| `--edits` | edit | `edits` | Disjoint edits on one original. Up to 64 operations or 4096 byte ranges |
+| `--output` | edit | `output` | Save to an unused path and preserve the source |
+| `--receipt` | write | — | With raw stdout, send the success receipt to stderr |
+
+### Write guards
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--dry-run` | write, edit | `dry_run` | Preview without committing. Keep the plan for review |
+| `--show-changes` | edit | `show_changes` | Include before and after snippets in a preview. Values may be sensitive |
+| `--if-plan` | write, edit | `if_plan` | Commit the approved plan with unchanged paths and selectors |
+| `--if-version` | write, edit | `if_version` | Require the expected version of the file being changed |
+| `--if-source-version` | write | `if_source_version` | Guard a copy against stale source positions |
+| `--expect-bytes` | write, edit | `expect_bytes` | Require the expected final byte count |
+| `--expect-matches` | write, edit | `expect_matches` | Require an exact match count. Defaults to one |
+| `--backup` | write, edit | `backup` | Preserve the original at an unused backup path |
+| `--max-input-bytes` | write, edit | `max_input_bytes` | Limit incoming data or encoded edits separately from the reply |
+
+### Pipelines and the MCP server
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--file` | pipeline | — | Read a reviewed plan from a file under the root |
+| `--stdin` | pipeline | — | Read a plan from stdin. Choose either stdin or file |
+| `--max-ranges` | pipeline | `max_ranges` | Plan-wide disjoint ranges. Default 262144, maximum 1048576 |
+| `--write-root` | mcp | — | Enable creation under an existing granted subdirectory |
+| `--allow-edit` | mcp | — | Enable guarded changes under write-root |
+| `--tools` | mcp | — | Expose only the comma-separated tools. Explicitly opt into pipeline |
+| `--structured-only` | mcp | — | Omit duplicate JSON text when the client reads structuredContent |
+| `--parallel-reads` | mcp | — | Overlap independent small reads in a read-only session. Match IDs |
+| `--print-config` | mcp | — | Print settings with local paths. Leaves client files untouched |
+| `--client` | mcp | — | Choose the config format for codex, vscode or claude |
+
+### Help
+
+| CLI option | Commands | MCP field | Usage |
+| --- | --- | --- | --- |
+| `--help` | Global | — | Show full help for the selected command |
+| `--version` | spanpaw | — | Print the executable version |
+| `--agent` | help | — | Use after help for the short agent reference |
+
+<!-- /spanpaw:options -->
+
+## Development performance and caching
+
+**Development build performance.** Reuse the same MCP session and the returned `next` token for pages of an ordinary JSON array. For local UTF-8 JSON files from 128 KiB to 32 MiB, the first page validates the document. The server remembers up to 64 issued continuation tokens with the array boundaries, file version and OS change time. It retains no array contents. Each continuation checks the request and reopened file. Unfiltered short pages estimate read-ahead from earlier rows. Longer records expand the window as needed. Unknown or evicted tokens, a fresh process, other encodings, archive members, aggregate queries, `max_scan_bytes` or an unavailable change indicator use the normal reader and its cursor checks. `SPANPAW_NO_CACHE=1` disables this optimization. An old version can produce a stale cursor error.
+
+For independent reads specify 1–64 paths together. Eligible batches of eight or more paths prepare bounded pages on up to eight workers and assemble them in request order. Check each item's state within the shared budget. Dense UTF-8 JSONL counts and exports can use up to four workers for complete records in 4 MiB windows. Streams, early results and uncertain rows use the regular reader. MCP handles requests in order by default. See [overlapping read-only calls](#read-a-configuration-while-a-scan-is-running).
+
+For multiple changes on a file, group disjoint coordinates in `edits` or `--edits -`. A reviewed plan stages the full result. The commit can stream the backup during the final content check. With `if_version`, when each replacement preserves its own byte width, SpanPaw checks the changed intervals and skips staging if every replacement already matches. A real update still writes a complete sibling file, including for append.
+
+<a id="v070-checks"></a>
+
+## Verify the 15 fixes in v0.7.0
+
+Check `state` and `exact` first. Omission fields point to positions in the selection that need review in the original. A `partial` count reports only confirmed matches, with CLI exit 5. Check these fields even when the count is zero.
+
+| Report | How to interpret the result |
+| --- | --- |
+| [#6](https://github.com/yiguoyi1/SpanPaw/issues/6) | **PDF encodings**　`ToUnicode` takes precedence. Marked content with `ActualText` contributes its replacement text once. That logical replacement cannot be edited as a paint operation. |
+| [#7](https://github.com/yiguoyi1/SpanPaw/issues/7) | **PDF placement**　Positions, orientation and glyph widths inform line breaks and spaces across text objects. `12` above `34` remains separate. Adjacent `RESULT 12` and `48` on one line can match as a phrase. Small tracking gaps between Han characters and ASCII letters or digits in Word PDFs need no extra space. Typed spaces remain. Spacing depends on font metrics and positions, so check complex columns visually. |
+| [#8](https://github.com/yiguoyi1/SpanPaw/issues/8) | **PDF forms**　Read visible text, choices and supported check states. Where a value is missing, the reader tries the appearance stream. `form_fields` counts fields read. Passwords stay out of the text. Check `form_omissions.pages` for unsupported visible fields. Form filling is unsupported. |
+| [#9](https://github.com/yiguoyi1/SpanPaw/issues/9) | **Word symbols**　Read common Symbol and Wingdings characters. Unmapped symbols leave a U+FFFC placeholder. Check `symbol_omissions.paragraphs`. |
+| [#10](https://github.com/yiguoyi1/SpanPaw/issues/10) | **Word pronunciation guides**　Read the base characters and skip phonetic annotations so a search for “长沙” can match the original word. |
+| [#11](https://github.com/yiguoyi1/SpanPaw/issues/11) | **Excel numbers**　Long decimal and scientific floating-point values use a short round-tripping representation. Both `rate = 0.07` and `rate <= 0.07` match `7.0000000000000007E-2`. Integer literals and decimal comparisons for CSV and JSON retain their precision. |
+| [#12](https://github.com/yiguoyi1/SpanPaw/issues/12) | **Excel chart sheets**　`read book.xlsx --view sheets` distinguishes `kind: worksheet` and `kind: chartsheet`. Reads and edits default to the first visible worksheet. Chart sheets can be listed but have no addressable cells. |
+| [#13](https://github.com/yiguoyi1/SpanPaw/issues/13) | **Excel shared formulas**　Relative references shift to the requested cell. Absolute references stay fixed, even if you read only one cell in the filled range. Results use saved caches. Recalculate edits in a spreadsheet application. |
+| [#14](https://github.com/yiguoyi1/SpanPaw/issues/14) | **Slide equations**　Read supported Office Math without duplicating the fallback layer. Check `math_omissions.slides` for slides that need review in the original. |
+| [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP names**　For unmarked entries, `name_encoding_inferred: true` signals a guess. For known GBK names, verify with `search pack.zip --view entries --encoding gbk --contains 报告 --count`. With `--member`, `--encoding` applies to the member contents. |
+| [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **UTF-16 without a BOM**　Default text search flags NUL bytes. Specify `--encoding utf-16le` or `utf-16be` for a known byte order. Use explicit `--encoding utf-8` for intentional NULs in UTF-8. |
+| [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK tables**　CSV and TSV field decoding errors suggest checking the encoding. Confirm it before adding `--encoding gbk`. The `--as csv` option selects a format only. |
+| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **Leading hyphens**　Pass `--contains "--- FAIL"` or `--text "-5"` directly. For text identical to a switch use `--text=--dry-run`. Add a separate `--dry-run` for a preview. |
+| [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **Standard output**　`write - --from input.txt --lines 1 --encoding gbk --receipt` checks the receipt budget before writing any payload bytes. For other errors, check the receiver before retrying. A pipe cannot recall delivered bytes. |
+| [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　Word geometry helps join adjacent Han characters while retaining spaces between English words and wider column gaps. In `实验报告编号 73122` the Chinese phrase stays together. Results depend on image quality and installed languages. |
+
+## Check units, identifiers and equations
+
+v0.7.1 also includes these v0.6.1 fixes. Read previously affected files again.
+
+- **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
+- **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.
+- **Excel** · Search for the displayed ID `A_x0001_B`. Shared strings, inline strings and cached string formula results are decoded once per text element. The sequence `_x005F_x0001_` represents literal `_x0001_`. Formula expressions are preserved.
+- **Word** · Paragraph tab stops control layout. Only tabs in the text, including leading and positional tabs, contribute tab characters. Search for a tab to find the paragraphs that contain one.
+- **Word equations** · Native Office Math (OMML) text in the main story retains `37.5±0.08 mg/L` and `p<0.001`. Common fractions and scripts use `(12)/(34)`, `(x)^(2)` and `(A)_(9)` without evaluation. Unsupported structures such as matrices and unbarred stacks replace the affected equation with the Unicode object placeholder U+FFFC. This keeps surrounding digits separate.
+
+An item with `math_omitted:true` needs review in the original document. `math_omissions.total` counts affected paragraphs in the remaining selection from the current cursor. `math_omissions.paragraphs` lists the first eight at most. Multiple omissions in one paragraph count once. Check this field even on an empty search. Affected search counts return `state=partial` and `exact=false` (CLI exit 5). Report only the matches observed. Use `read file.docx --paragraphs 4` to see paragraph 4 in context and open the original document to verify its equations.
+
+## Migrating from AgentIO 0.3.1
+
+The command changed from `aio` to `spanpaw`, or `spanpaw.exe` on Windows. Run `.\spanpaw.exe mcp --root examples --print-config --client codex` next to the new executable, substituting your authorized read root for `examples`. Replace this project's `agentio` entry with the generated `spanpaw` entry, leaving other services in place. If you restricted the tool list, pass the same `--tools` argument when generating the new configuration. Check the write scope before restarting your client. Tool names such as `io_read` and `io_query` stay the same.
+
+Under the same root with the same selection and unchanged source, `.\spanpaw.exe next page2.aio` can resume a 0.3.1 bookmark. New bookmarks use the `spanpaw_page` marker. We suggest the filename `page2.spanpaw`. Older binaries cannot load the new format. Restart the original selection if you get `STALE_CURSOR`.

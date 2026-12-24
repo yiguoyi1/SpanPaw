@@ -188,6 +188,25 @@ pub(super) fn deliver(
     let mut line = Vec::new();
     let mut index = 0;
     let mut matches = 0;
+    if expected.is_none() && parallel.is_some() {
+        let unit = if records.is_some() { "row" } else { "line" };
+        let mut hit = |start: u64, data: &[u8], row: u64, n: u64| {
+            sink.send(data)?;
+            let previous = matches;
+            matches += n;
+            if matches == 1 {
+                receipt["at"] = json!({(unit):row,"start":start,"end":start+data.len() as u64});
+            } else if previous == 1 {
+                receipt.as_object_mut().expect("receipt").remove("at");
+            }
+            Ok(())
+        };
+        if let Some(records) = &mut records {
+            index = records.jsonl_prefix(input, hit)?;
+        } else if let Some(scan) = &mut scan {
+            index = scan.matching_prefix(input, None, &mut hit)?;
+        }
+    }
     loop {
         if let Some(scan) = &mut scan {
             index = scan.skip(input, index, Span::ALL, None)?;

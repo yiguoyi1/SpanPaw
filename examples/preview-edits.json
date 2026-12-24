@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {
+      "id": "update", "op": "edit", "resource": "targets.json",
+      "edits": [
+        {"path": "/0/name", "text": "workstation"},
+        {"path": "/1/features", "json": "[\"mcp\", \"cli\"]"}
+      ],
+      "backup": "targets.before.json",
+      "show_changes": true,
+      "dry_run": true
+    }
+  ]
+}

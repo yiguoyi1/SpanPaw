@@ -1,4 +1,4 @@
 interface:
-  display_name: "SpanPaw · Local files"
-  short_description: "Trace evidence, preview file edits and verify saved copies"
-  default_prompt: "Use $query-local-files to trace the web failure to its Excel cell and log line, then preview a correction in a copy without saving it."
+  display_name: "SpanPaw · File evidence"
+  short_description: "Trace a claim to a file position and verify an edit"
+  default_prompt: "Use $query-local-files to check which web request failed in the sample report, workbook and log. Cite the page, cell and line. Leave every file unchanged."

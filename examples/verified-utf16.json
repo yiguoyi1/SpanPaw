@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {"id": "runs", "op": "query", "resource": "examples/bench-v0.1.0.jsonl", "where": ["size_mib = 2048"], "expect_count": 3, "return": "ref"},
+    {"id": "export", "op": "write", "from_ref": "runs", "resource": "bench-2g.jsonl"},
+    {"id": "check", "op": "query", "resource": "bench-2g.jsonl", "where": ["size_mib = 2048"], "count": true, "expect_count": "runs"},
+    {"id": "proof", "op": "diff", "resource": "bench-2g.jsonl", "from_ref": "runs", "expect_equal": true}
+  ],
+  "return": ["export", "check", "proof"],
+  "max_tokens": 220
+}

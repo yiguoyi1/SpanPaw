@@ -200,7 +200,7 @@ pub(super) fn replace(
     // MoveFileEx cannot replace an open target. Keep the update lock through
     // the switch by using FileRenameInfoEx on the verified staging handle.
     let f = OpenOptions::new()
-        .access_mode(FILE_GENERIC_READ | DELETE | FILE_WRITE_ATTRIBUTES)
+        .access_mode(FILE_READ_ATTRIBUTES | DELETE | FILE_WRITE_ATTRIBUTES)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&staged)?;

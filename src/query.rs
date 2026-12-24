@@ -1,6 +1,7 @@
 //! Record readers, JSON selection and lossless decimal predicates.
 pub mod document;
 mod json_filter;
+mod jsonl;
 mod literal;
 mod pointer;
 mod predicate;
@@ -9,7 +10,7 @@ pub(crate) mod worksheet;
 use crate::{
     checkpoints::Layout,
     contract::Request,
-    delimited::{Delimited, Dialect},
+    delimited::{Delimited, Dialect, FieldPlan},
     error::{Fault, Result},
     source::Input,
 };
@@ -36,14 +37,36 @@ pub(crate) fn json_value(bytes: &[u8], where_: &str) -> Result<Value> {
 
 /// Locate edits on the original source without allocating a tree for every row.
 /// Keep the ordinary literal parser for serde_json's special number keys.
-pub(crate) fn validate_edit_source(bytes: &[u8]) -> Result<()> {
+pub(crate) fn validate_edit_source(text: &str) -> Result<()> {
+    if json_filter::fast_source(text) {
+        return Ok(());
+    }
+    let bytes = text.as_bytes();
     if literal::has_number_key(bytes) {
         return json_value(bytes, "source").map(drop);
     }
     unique::syntax(bytes).map_err(|err| malformed(err, "source"))
 }
 
-fn validate_pointer(pointer: &str) -> Result<()> {
+/// Reject invalid predicates while planning, before any earlier step can
+/// publish. Format-specific column checks still require the actual input.
+pub(crate) fn validate_predicates(req: &Request) -> Result<()> {
+    if let Some(items) = req.args.get("where").and_then(Value::as_array) {
+        if items.is_empty() {
+            return Err(Fault::arg("Supply at least one condition with where."));
+        }
+        for test in items {
+            Condition::parse(
+                test,
+                req.args.contains_key("pointers"),
+                !matches!(req.s("as"), Some("csv" | "tsv")),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_pointer(pointer: &str) -> Result<()> {
     let mut chars = pointer.chars();
     if !pointer.is_empty() && chars.next() != Some('/') {
         return Err(Fault::arg(
@@ -76,7 +99,7 @@ pub fn node(input: &mut Input, pointer: &str) -> Result<Value> {
 
 /// An exact decimal key. Row values borrow their normalized mantissa.
 /// The query operand is copied only once when the condition is compiled.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Decimal<'a> {
     sign: i8,
     order: i64,
@@ -90,6 +113,16 @@ impl<'a> Decimal<'a> {
         } else {
             (1, s.strip_prefix('+').unwrap_or(s))
         };
+        // The common integer case needs only a digit check and two
+        // borrowed slices. Keep all digits even beyond machine precision.
+        if !s.is_empty() && s.as_bytes().iter().all(u8::is_ascii_digit) {
+            let n = s.trim_start_matches('0');
+            return Some(Self {
+                sign: if n.is_empty() { 0 } else { sign },
+                order: n.len() as i64,
+                significant: Cow::Borrowed(n.trim_end_matches('0')),
+            });
+        }
         let (mantissa, exp) = match s.split_once(['e', 'E']) {
             Some((m, e)) => (m, i64::from(e.parse::<i32>().ok()?)),
             None => (s, 0),
@@ -136,6 +169,32 @@ impl<'a> Decimal<'a> {
         self.significant.bytes().filter(|&b| b != b'.')
     }
 
+    /// An integer written with an exponent or decimal point must share the
+    /// same bucket as its plain spelling. Keep fractions and wider integers
+    /// in exact decimal form, even for exponents far outside machine range.
+    fn integer(&self) -> Option<i128> {
+        if self.sign == 0 {
+            return Some(0);
+        }
+        if !(1..=39).contains(&self.order) {
+            return None;
+        }
+        let mut left = self.order;
+        let mut number = 0i128;
+        for b in self.digits() {
+            left -= 1;
+            let digit = i128::from(self.sign) * i128::from(b - b'0');
+            number = number.checked_mul(10)?.checked_add(digit)?;
+        }
+        if left < 0 {
+            return None;
+        }
+        for _ in 0..left {
+            number = number.checked_mul(10)?;
+        }
+        Some(number)
+    }
+
     fn compare(&self, other: &Decimal<'_>) -> Ordering {
         if self.sign != other.sign {
             return self.sign.cmp(&other.sign);
@@ -152,13 +211,31 @@ impl<'a> Decimal<'a> {
     }
 }
 
-/// Group equivalent JSON numbers just like typed equality. The leading #
-/// cannot collide with any serialized string, boolean or null.
-pub fn numeric_group(text: &str) -> Result<String> {
+#[derive(Debug, Eq, PartialEq, Hash)]
+pub(crate) enum ScalarKey {
+    Null,
+    Bool(bool),
+    Integer(i128),
+    Decimal {
+        sign: i8,
+        order: i64,
+        digits: String,
+    },
+}
+
+/// Group equivalent JSON numbers just like typed equality. Only the first
+/// spelling of a distinct group needs a serialized label for the response.
+pub(crate) fn numeric_group(text: &str) -> Result<ScalarKey> {
     let decimal = Decimal::parse(text)
         .ok_or_else(|| Fault::data("Unsupported decimal exponent in count_by."))?;
-    let digits = decimal.digits().map(char::from).collect::<String>();
-    Ok(format!("#{}:{}:{}", decimal.sign, decimal.order, digits))
+    if let Some(n) = decimal.integer() {
+        return Ok(ScalarKey::Integer(n));
+    }
+    Ok(ScalarKey::Decimal {
+        sign: decimal.sign,
+        order: decimal.order,
+        digits: decimal.digits().map(char::from).collect(),
+    })
 }
 
 struct Columns {
@@ -166,19 +243,60 @@ struct Columns {
     hint: Option<u8>,
     reader: Delimited,
     header: Vec<String>,
+    fields: FieldPlan,
     predicates: Vec<usize>,
     output: Vec<usize>,
 }
 
-pub enum Record {
+impl Columns {
+    fn visit<T>(
+        &mut self,
+        input: &mut Input,
+        row: u64,
+        selected: bool,
+        filters: &[Condition],
+        needle: Option<&Finder<'_>>,
+        use_fields: impl FnOnce(&[String], &[usize], crate::delimited::Cells<'_>) -> Result<T>,
+    ) -> Result<Record<T>> {
+        let plan = if !selected {
+            FieldPlan::WIDTH
+        } else if needle.is_some() {
+            FieldPlan::ALL
+        } else {
+            self.fields
+        };
+        Ok(self
+            .reader
+            .visit(input, self.dialect.sep, plan, |fields| {
+                if self.header.len() != fields.width() {
+                    return Err(Fault::data(format!("Unexpected field count at row {row}.")));
+                }
+                if !selected
+                    || !filters
+                        .iter()
+                        .zip(&self.predicates)
+                        .all(|(test, &i)| test.matches_text(fields.get(i)))
+                    || needle
+                        .is_some_and(|n| !fields.iter().any(|s| n.find(s.as_bytes()).is_some()))
+                {
+                    return Ok(Record::Skip);
+                }
+                use_fields(&self.header, &self.output, fields).map(Record::Item)
+            })?
+            .unwrap_or(Record::End))
+    }
+}
+
+pub enum Record<T = Value> {
     End,
     Skip,
-    Item(Value),
+    Item(T),
 }
 
 pub struct Records {
     columns: Option<Columns>,
     filters: Vec<Condition>,
+    compiled: Option<pointer::Compiled>,
     projection: Vec<Field>,
     pointers: bool,
     scanned: bool,
@@ -251,13 +369,15 @@ impl Records {
         if req.args.contains_key(projection_key) {
             unique_fields(&projection)?;
         }
+        let metadata_only = req.op == crate::contract::Op::Edit || req.metadata_only();
         let columns = if let Some(dialect) = dialect {
             let mut reader = Delimited::default();
             let header = if dialect.header {
-                let cells = reader
-                    .read(input, dialect.sep)?
+                let names = reader
+                    .visit(input, dialect.sep, FieldPlan::ALL, |cells| {
+                        Ok(cells.iter().map(str::to_owned).collect::<Vec<_>>())
+                    })?
                     .ok_or_else(|| Fault::data("Missing header."))?;
-                let names = cells.iter().map(str::to_owned).collect::<Vec<_>>();
                 unique_fields(&names).map_err(|_| {
                     Fault::data(
                         "Blank or duplicate column names. For unnamed data use --no-header.",
@@ -266,7 +386,9 @@ impl Records {
                 names
             } else {
                 let width = input.peek_first_record(|source| {
-                    Ok(reader.read(source, dialect.sep)?.map_or(0, |row| row.len()))
+                    Ok(reader
+                        .visit(source, dialect.sep, FieldPlan::ALL, |row| Ok(row.width()))?
+                        .unwrap_or(0))
                 })?;
                 (1..=width).map(|i| format!("col{i}")).collect()
             };
@@ -286,16 +408,20 @@ impl Records {
                     .copied()
                     .ok_or_else(|| dialect.missing_column(hint))
             };
-            let predicates = filters
+            let predicates: Vec<usize> = filters
                 .iter()
                 .map(|c| index(&c.field.name))
                 .collect::<Result<_>>()?;
-            let output = if projection.is_empty() {
+            let output: Vec<usize> = if projection.is_empty() && metadata_only {
+                Vec::new()
+            } else if projection.is_empty() {
                 (0..header.len()).collect()
             } else {
                 projection.iter().map(|k| index(k)).collect::<Result<_>>()?
             };
+            let fields = FieldPlan::new(header.len(), &predicates, &output);
             Some(Columns {
+                fields,
                 dialect,
                 hint,
                 reader,
@@ -306,9 +432,23 @@ impl Records {
         } else {
             None
         };
+        let compiled = filters.first().and_then(|test| {
+            if req.metadata_only()
+                && req.op != crate::contract::Op::Edit
+                && test.field.pointer
+                && filters
+                    .iter()
+                    .all(|other| other.field.name == test.field.name)
+            {
+                pointer::Compiled::new(&test.field.name)
+            } else {
+                None
+            }
+        });
         Ok(Self {
             columns,
             filters,
+            compiled,
             projection: projection
                 .into_iter()
                 .map(|s| Field::new(s, pointers))
@@ -316,7 +456,7 @@ impl Records {
             pointers,
             scanned: false,
             matched: false,
-            metadata_only: req.op == crate::contract::Op::Edit || req.metadata_only(),
+            metadata_only,
             editing: req.op == crate::contract::Op::Edit,
             first_only: req.args.contains_key("first"),
             query: matches!(
@@ -327,6 +467,56 @@ impl Records {
         })
     }
 
+    /// Consume one complete row, including any quoted line breaks. The
+    /// caller records the physical checkpoint even when a predicate misses.
+    pub(crate) fn tally(
+        &mut self,
+        input: &mut Input,
+        row: u64,
+        selected: bool,
+        field: &str,
+        groups: &mut crate::page::Histogram,
+    ) -> Result<bool> {
+        if let Some(cols) = &mut self.columns {
+            // count_by is the only projection. Column discovery has already
+            // checked that the group exists, including for unnamed tables.
+            let record = cols.visit(
+                input,
+                row,
+                selected,
+                &self.filters,
+                None,
+                |_, output, cells| groups.add_text(cells.get(output[0])),
+            )?;
+            return Ok(!matches!(record, Record::End));
+        }
+        if selected && !self.pointers && !self.first_only && self.projection.len() == 1 {
+            let Some(line) = input.line_view(&mut self.buf)? else {
+                return Ok(false);
+            };
+            self.scanned = true;
+            if let Some((pass, slot)) = json_filter::group(line, field, &mut self.filters) {
+                if pass {
+                    self.matched = true;
+                    self.projection[0].seen |= slot.is_some();
+                    json_filter::add(groups, slot)?;
+                }
+            } else {
+                let value = json_value(line, &format!("row {row}"))?;
+                if let Some(hit) = self.apply(value)? {
+                    groups.add(hit.get(field))?;
+                }
+            }
+            return Ok(true);
+        }
+        match self.next(input, row, selected, None)? {
+            Record::End => return Ok(false),
+            Record::Skip => {}
+            Record::Item(value) => groups.add(value.get(field))?,
+        }
+        Ok(true)
+    }
+
     pub fn next(
         &mut self,
         input: &mut Input,
@@ -335,53 +525,60 @@ impl Records {
         needle: Option<&Finder<'_>>,
     ) -> Result<Record> {
         if let Some(cols) = &mut self.columns {
-            let Some(fields) = cols.reader.read(input, cols.dialect.sep)? else {
-                return Ok(Record::End);
-            };
-            if cols.header.len() != fields.len() {
-                return Err(Fault::data(format!("Unexpected field count at row {row}.")));
-            }
-            if !selected
-                || !self
-                    .filters
-                    .iter()
-                    .zip(&cols.predicates)
-                    .all(|(test, &i)| test.matches_text(fields.get(i)))
-                || needle.is_some_and(|n| !fields.iter().any(|s| n.find(s.as_bytes()).is_some()))
-            {
-                return Ok(Record::Skip);
-            }
-            if self.metadata_only {
-                return Ok(Record::Item(Value::Null));
-            }
-            let object = cols
-                .output
-                .iter()
-                .map(|&i| {
-                    (
-                        cols.header[i].clone(),
-                        Value::String(fields.get(i).to_owned()),
-                    )
-                })
-                .collect();
-            return Ok(Record::Item(Value::Object(object)));
+            return cols.visit(
+                input,
+                row,
+                selected,
+                &self.filters,
+                needle,
+                |header, output, fields| {
+                    if self.metadata_only {
+                        return Ok(Value::Null);
+                    }
+                    let object = output
+                        .iter()
+                        .map(|&i| (header[i].clone(), Value::String(fields.get(i).to_owned())))
+                        .collect();
+                    Ok(Value::Object(object))
+                },
+            );
         }
-        if !input.line(&mut self.buf)? {
+        let project = selected && needle.is_none() && self.can_project();
+        let Some(line) = input.line_view(&mut self.buf)? else {
             return Ok(Record::End);
-        }
+        };
         self.scanned |= selected;
-        if !self.pointers {
-            match json_filter::decision(&self.buf, selected, &mut self.filters, self.editing) {
+        if project {
+            if let Some((value, _)) = json_filter::project(line, &self.projection, false) {
+                return self.projected(value).map(Record::Item);
+            }
+        }
+        // Counting JSONL objects only needs validation. Reuse the map
+        // visitor even without predicates; ordinary value reads still parse once.
+        let metadata = self.metadata_only && needle.is_none();
+        if metadata && selected {
+            if let Some(passes) = self
+                .compiled
+                .as_ref()
+                .and_then(|p| jsonl::pointer_match(p, line, &mut self.filters))
+            {
+                return Ok(if passes {
+                    Record::Item(Value::Null)
+                } else {
+                    Record::Skip
+                });
+            }
+        }
+        if !self.pointers && (metadata || !selected || !self.filters.is_empty()) {
+            match json_filter::decision(line, selected, &mut self.filters, self.editing) {
                 Some(false) => return Ok(Record::Skip),
-                Some(true) if self.metadata_only && needle.is_none() => {
-                    return Ok(Record::Item(Value::Null))
-                }
+                Some(true) if metadata => return Ok(Record::Item(Value::Null)),
                 _ => {}
             }
         }
-        let record = json_value(&self.buf, &format!("row {row}"))?;
+        let record = json_value(line, &format!("row {row}"))?;
         if self.editing {
-            document::check_filters(crate::source::text(&self.buf, 0)?, &self.filters)?;
+            document::check_filters(crate::source::text(line, 0)?, &self.filters)?;
         }
         if !selected || needle.is_some_and(|n| !contains_scalar(&record, n)) {
             return Ok(Record::Skip);
@@ -406,6 +603,26 @@ impl Records {
             }
         }
         Ok(())
+    }
+
+    fn can_project(&self) -> bool {
+        self.query
+            && !self.metadata_only
+            && !self.pointers
+            && self.filters.is_empty()
+            && (1..=16).contains(&self.projection.len())
+    }
+
+    fn projected(&mut self, value: Value) -> Result<Value> {
+        self.scanned = true;
+        self.matched = true;
+        for field in &mut self.projection {
+            field.seen |= value.get(&field.name).is_some();
+        }
+        if self.first_only {
+            self.finish()?;
+        }
+        Ok(value)
     }
 
     fn apply(&mut self, mut value: Value) -> Result<Option<Value>> {
@@ -503,6 +720,9 @@ mod tests {
         for (a, b) in [
             ("001.00", "1e0"),
             ("-0", "+0.0"),
+            ("-000000", "0e100"),
+            ("+000100", "1e2"),
+            ("9007199254740993000000", "9007199254740993e6"),
             ("1.020e3", "1020.00"),
             ("+.0000100020", "10002e-9"),
             ("-00020.", "-.2e2"),

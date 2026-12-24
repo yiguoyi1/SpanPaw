@@ -1,7 +1,7 @@
 //! Session-local hints for revisiting lines and records. Never cache contents,
 //! trust client cursor positions as hints or bypass a caller's scan cap.
-use crate::{encoding::Encoding, error::Result, source::Input};
-use std::{cell::RefCell, collections::VecDeque, fs::File};
+use crate::{encoding::Encoding, error::Result, scope::change_time, source::Input};
+use std::{cell::RefCell, collections::VecDeque};
 
 const INDEXES: usize = 8;
 const POINTS: u64 = 2048;
@@ -23,33 +23,6 @@ struct Key {
     changed: (i64, i64),
     encoding: Encoding,
     layout: Layout,
-}
-
-// Version already includes identity, length and mtime. Additionally check the
-// metadata change time so that restoring an old mtime won't revive an index.
-#[cfg(unix)]
-fn change_time(file: &File) -> Option<(i64, i64)> {
-    use std::os::unix::fs::MetadataExt;
-    let m = file.metadata().ok()?;
-    Some((m.ctime(), m.ctime_nsec()))
-}
-#[cfg(windows)]
-fn change_time(file: &File) -> Option<(i64, i64)> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
-    };
-    let mut info = FILE_BASIC_INFO::default();
-    // SAFETY: the handle is live; the class, output type and its size agree.
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileBasicInfo,
-            std::ptr::from_mut(&mut info).cast(),
-            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
-        )
-    };
-    (ok != 0 && info.ChangeTime != 0).then_some((info.ChangeTime, 0))
 }
 
 impl Cache {

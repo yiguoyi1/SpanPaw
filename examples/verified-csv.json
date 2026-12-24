@@ -1,0 +1,25 @@
+{
+  "steps": [
+    {
+      "id": "jobs", "op": "query", "resource": "examples/jobs.csv",
+      "where": ["status=failed"], "expect_count": 1, "return": "ref"
+    },
+    {
+      "id": "report", "op": "write", "from_ref": "jobs",
+      "resource": "failed-jobs.csv", "expect_bytes": 400
+    },
+    {
+      "id": "rows", "op": "write", "from_ref": "jobs",
+      "resource": "failed-rows.csv", "include_header": false, "expect_bytes": 380
+    },
+    {
+      "id": "check_report", "op": "diff", "resource": "failed-jobs.csv",
+      "from_ref": "jobs", "expect_equal": true
+    },
+    {
+      "id": "check_rows", "op": "diff", "resource": "failed-rows.csv",
+      "from_ref": "jobs", "include_header": false, "expect_equal": true
+    }
+  ],
+  "return": ["jobs", "check_report", "check_rows"]
+}

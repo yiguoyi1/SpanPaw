@@ -288,6 +288,9 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
         "traffic.jsonl.gz",
         "jobs.csv",
         "gallery.jsonl",
+        "old.conf",
+        "new.conf",
+        "verified-export.json",
     ] {
         let path = format!("examples/{name}");
         fs::copy(
@@ -303,35 +306,62 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
         "spanpaw"
     };
     fs::copy(env!("CARGO_BIN_EXE_spanpaw"), r.join(bin)).unwrap();
-    let examples: Vec<_> = help
-        .lines()
-        .filter_map(|s| s.trim_start().split_once(' '))
-        .filter(|(program, _)| program.ends_with("spanpaw") || program.ends_with("spanpaw.exe"))
-        .collect();
-    assert!(examples.len() >= 12, "Missing runnable command in CLI help");
-    for (program, line) in examples {
+    let check_examples = |help: &str, command: Option<&str>| {
+        let examples: Vec<_> = help
+            .lines()
+            .filter_map(|s| s.trim_start().split_once(' '))
+            .filter(|(program, _)| program.ends_with("spanpaw") || program.ends_with("spanpaw.exe"))
+            .collect();
         assert!(
-            std::path::Path::new(program).starts_with("."),
-            "Portable command would require PATH: {program} {line}"
+            examples.len() >= if command.is_some() { 1 } else { 12 },
+            "Missing runnable example in {command:?}"
         );
-        let mut args = vec![];
-        for (index, part) in line.split('"').enumerate() {
-            if index % 2 == 1 {
-                args.push(part);
-            } else {
-                args.extend(part.split_whitespace());
+
+        for (program, line) in examples {
+            assert!(
+                std::path::Path::new(program).starts_with("."),
+                "Portable command would require PATH: {program} {line}"
+            );
+            let mut args = vec![];
+            for (index, part) in line.split('"').enumerate() {
+                if index % 2 == 1 {
+                    args.push(part);
+                } else {
+                    args.extend(part.split_whitespace());
+                }
             }
+            if let Some(op) = command {
+                assert_eq!(args[0], op, "example on the wrong command");
+                if matches!(op, "edit" | "write") {
+                    assert!(args.contains(&"--dry-run"), "{args:?}");
+                }
+                if op == "mcp" {
+                    assert!(args.contains(&"--print-config"), "{args:?}");
+                }
+            }
+            let out = std::process::Command::new(r.join(program))
+                .args(&args)
+                .current_dir(r)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success() && out.stderr.is_empty(),
+                "{args:?}: {out:?}"
+            );
         }
-        let out = std::process::Command::new(r.join(program))
-            .args(&args)
-            .current_dir(r)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success() && out.stderr.is_empty(),
-            "{args:?}: {out:?}"
-        );
+    };
+    check_examples(&help, None);
+    for op in [
+        "inspect", "sample", "read", "search", "query", "diff", "write", "edit", "next",
+        "pipeline", "mcp",
+    ] {
+        let output = cmd(r, &["help", op]).output().unwrap();
+        assert!(output.status.success() && output.stderr.is_empty(), "{op}");
+        let sub = String::from_utf8(output.stdout).unwrap();
+        check_examples(&sub, Some(op));
     }
+    assert!(!r.join("review.xlsx").exists());
+    assert!(!r.join("failed-copy.txt").exists());
     assert!(r.join("page2.spanpaw").is_file());
     assert_eq!(
         fs::read(r.join("failed.txt")).unwrap(),

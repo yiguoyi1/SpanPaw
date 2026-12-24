@@ -634,6 +634,11 @@ fn agent_help_is_a_short_executable_reference() {
     for word in ["more", "partial", "--cursor", "--if-plan", "--max-tokens"] {
         assert!(help.contains(word), "missing {word}");
     }
+    // Use the portable layout. Do not mask a broken template by duplicating
+    // fixtures in the working directory or invoking each command elsewhere.
+    let examples = root.join("examples");
+    fs::create_dir_all(examples.join("brand")).unwrap();
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     for file in [
         "build.log",
         "jobs.csv",
@@ -645,35 +650,37 @@ fn agent_help_is_a_short_executable_reference() {
         "old.conf",
         "incident.zip",
         "settings.json",
+        "traffic.jsonl",
+        "verified-export.json",
+        "brand/spanpaw-cover.png",
     ] {
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("examples")
-                .join(file),
-            root.join(file),
-        )
-        .unwrap();
+        fs::copy(bundled.join(file), examples.join(file)).unwrap();
     }
-    fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/brand/spanpaw-cover.png"),
-        root.join("cover.png"),
-    )
-    .unwrap();
+    assert!(help.contains("spanpaw pipeline --file examples/verified-export.json"));
     let mut checked = 0;
     for args in help.lines().filter_map(|l| l.strip_prefix("spanpaw ")) {
         let parts: Vec<_> = args.split_ascii_whitespace().collect();
         let body = run(root, &parts);
         assert_ne!(body["state"], "error", "{args}");
+        if parts[0] == "pipeline" {
+            assert_eq!(body["results"]["verify"]["equal"], true);
+            assert_eq!(body["results"]["export"]["matches"], 6);
+            assert_eq!(fs::metadata(root.join("failed.jsonl")).unwrap().len(), 321);
+        }
         if parts[0] == "edit" {
             assert_eq!(body["committed"], false);
             assert!(body["plan"].is_string());
         }
         checked += 1;
     }
-    assert!(checked >= 12);
+    assert_eq!(checked, 16);
+    assert!(help
+        .lines()
+        .any(|l| l.starts_with("spanpaw search ") && l.matches("examples/").count() >= 2));
+    assert!(!examples.join("failed.jsonl").exists());
     assert_eq!(
         fs::read(root.join("copy.log")).unwrap(),
-        fs::read(root.join("build.log")).unwrap()
+        fs::read(examples.join("build.log")).unwrap()
     );
     for args in [&["help", "read"][..], &["--help"]] {
         let out = common::cmd(root, args).output().unwrap();
@@ -685,4 +692,173 @@ fn agent_help_is_a_short_executable_reference() {
         .unwrap()
         .status
         .success());
+}
+
+#[test]
+fn discovery_guidance_matches_the_active_tools_and_their_grants() {
+    let w = workspace();
+    let r = w.path();
+    fs::create_dir(r.join("out")).unwrap();
+    for (args, can_batch, plans, granted) in [
+        (vec![], true, false, false),
+        (vec!["--tools", "query"], false, false, false),
+        (vec!["--tools", "read,search,pipeline"], true, true, false),
+        (
+            vec![
+                "--write-root",
+                "out",
+                "--tools",
+                "query,diff,write,pipeline",
+            ],
+            false,
+            true,
+            true,
+        ),
+        (
+            vec![
+                "--write-root",
+                "out",
+                "--allow-edit",
+                "--tools",
+                "inspect,edit",
+            ],
+            true,
+            false,
+            true,
+        ),
+    ] {
+        let frames = [
+            modern(1, "server/discover", json!({})),
+            json!({"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"tests","version":"1"}}}),
+            modern(3, "tools/list", json!({})),
+        ];
+        let res = with_options(r, &args, &frames);
+        let guide = res[0]["result"]["instructions"].as_str().unwrap();
+        assert_eq!(guide, res[1]["result"]["instructions"].as_str().unwrap());
+        assert_eq!(guide.contains("io_pipeline"), plans, "{args:?}: {guide}");
+        assert_eq!(guide.contains("array"), can_batch, "{guide}");
+        assert_eq!(guide.contains("\"out\""), granted, "{guide}");
+        assert!(guide.contains("structuredContent"), "{guide}");
+        let tools = res[2]["result"]["tools"].as_array().unwrap();
+        let paged = tools
+            .iter()
+            .any(|t| t["inputSchema"]["properties"].get("cursor").is_some());
+        for term in ["partial", "cursor", "next"] {
+            assert_eq!(guide.contains(term), paged, "{args:?}: {term}: {guide}");
+        }
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap();
+            let props = &tool["inputSchema"]["properties"];
+            if name == "io_pipeline" {
+                assert!(tool["description"].as_str().unwrap().contains("return"));
+                assert_eq!(tool["annotations"]["readOnlyHint"], !granted);
+            } else if name == "io_edit" {
+                assert!(tool["description"].as_str().unwrap().contains("dry_run"));
+                assert!(tool["description"].as_str().unwrap().contains("if_plan"));
+            } else if name == "io_write" && !args.contains(&"--allow-edit") {
+                assert_eq!(props["mode"]["enum"], json!(["create"]));
+                assert!(!tool["description"].as_str().unwrap().contains("replace"));
+            }
+        }
+    }
+}
+
+#[test]
+fn query_help_only_advertises_live_record_overrides() {
+    let w = workspace();
+    let list = exchange(w.path(), false, &[modern(1, "tools/list", json!({}))]);
+    let tools = list[0]["result"]["tools"].as_array().unwrap();
+    let schema = tools
+        .iter()
+        .find(|tool| tool["name"] == "io_query")
+        .unwrap();
+    let formats = schema["inputSchema"]["properties"]["as"]["enum"]
+        .as_array()
+        .unwrap();
+    let help = String::from_utf8(pipe(w.path(), &["query", "--help"], b"").stdout).unwrap();
+    let line = help
+        .lines()
+        .skip_while(|s| !s.contains("--as <"))
+        .take(2)
+        .collect::<String>();
+    for (name, content) in [
+        ("csv", "k,v\na,1\n"),
+        ("tsv", "k\tv\na\t1\n"),
+        ("jsonl", "{\"k\":\"a\",\"v\":1}\n"),
+        ("json", "[{\"k\":\"a\",\"v\":1}]"),
+    ] {
+        assert!(
+            formats.contains(&json!(name)) && line.contains(name),
+            "{name}: {line}"
+        );
+        fs::write(w.path().join("data.dat"), content).unwrap();
+        let body = run(w.path(), &["query", "data.dat", "--as", name, "--count"]);
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["exact"], true);
+    }
+    for bad in ["text", "binary"] {
+        assert!(
+            !line.contains(bad) && !formats.contains(&json!(bad)),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn invalid_options_point_to_the_right_reference_without_echoing_values() {
+    let w = workspace();
+    for (args, hint) in [
+        (
+            vec!["inspect", "jobs.csv", "--compact"],
+            "spanpaw help inspect",
+        ),
+        (
+            vec!["--root", "read", "query", "rows.csv", "--column", "private"],
+            "spanpaw help query",
+        ),
+        (
+            vec!["--root=edit", "read", "log", "--oops", "private"],
+            "spanpaw help read",
+        ),
+        (vec!["bogus", "edit"], "spanpaw help --agent"),
+    ] {
+        let reply = pipe(w.path(), &args, b"");
+        assert_eq!(reply.status.code(), Some(2));
+        let body: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(hint) && !message.contains("private"),
+            "{message}"
+        );
+    }
+    let capped = pipe(
+        w.path(),
+        &["inspect", "jobs.csv", "--compact", "--max-bytes", "150"],
+        b"",
+    );
+    assert!(capped.stdout.len() <= 150);
+    let body: Value = serde_json::from_slice(&capped.stdout).unwrap();
+    assert!(body["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("--compact"));
+
+    let reply = exchange(
+        w.path(),
+        false,
+        &[modern(
+            1,
+            "tools/call",
+            json!({"name":"io_inspect","arguments":{"resource":"jobs.csv","compact":true}}),
+        )],
+    );
+    let error = &reply[0]["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "INVALID_ARGUMENT");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("io_inspect inputSchema"),
+        "{error}"
+    );
 }

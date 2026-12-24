@@ -16,6 +16,18 @@ This lists one level. Filter `items` by `kind` and `path`, follow `next`, and de
 
 Check `coverage`, `truncated` and `truncation_reasons`. If the first row might be private data, send `no_header:true` from the start and refer to `col1`, `col2` and so on. Retain header, delimiter and encoding options throughout. For known legacy sources set `encoding` explicitly, including `gbk` or BOM-less `utf-16le` where appropriate.
 
+## Count across independent files
+
+Use a single batch when all files take the same operation and options. A batch shares a 32 KiB default response cap. To count lines containing the literal `failed` in two files, send one call.
+
+```json
+{"name":"io_search","arguments":{"resource":["traffic.jsonl","jobs.csv"],"contains":"failed","count":true,"compact":true}}
+```
+
+Check every item in order. Expect two completed, exact counts with versions. The first file has zero matching lines and the second has one. An incomplete scan cannot prove zero. A single plan would still execute two searches in sequence.
+
+In a development session started with `--parallel-reads`, correlate independent replies by request ID. Use a batch for a group with common options. Avoid flooding the queue with separate long scans. Send a needed small read early. Keep the same session for consecutive large JSON pages.
+
 ## Trace one fact across formats
 
 ```json
@@ -86,7 +98,7 @@ Gzip opens automatically. Here `exact:true` gives six matches, three api, two wo
 {"name":"io_read","arguments":{"resource":"traffic.jsonl","full":true,"compact":true,"max_bytes":400}}
 ```
 
-The small cap demonstrates continuation. Normal replies default to 8 KiB, batches and full reads to 32 KiB, image responses to 4 MiB. Set `max_tokens` for a required token limit. A small cap can cost more calls.
+The small cap demonstrates continuation. Normal replies default to 8 KiB, batches and full reads to 32 KiB, image responses to 4 MiB. Set `max_tokens` for a required token limit. The cap applies to the SpanPaw result. The host may add protocol text or present the same result twice. A small cap can cost more calls.
 
 1. For `full:true` keep `version` constant, start at 0 and require each `start` to equal the previous `end`. On `more` add `cursor` equal to `next`, preserving the other arguments. End only at `done` with `end == size_bytes`. This sample covers 1,286 bytes.
 2. Concatenate `text` verbatim. To reconstruct source bytes use the reported encoding and restore a signaled BOM once. For binaries including DOCX or PDF, decode each `data_b64` independently before joining. For ordinary compact record reads, join `fragment.text` in order before parsing the complete JSON item.

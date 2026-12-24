@@ -89,17 +89,17 @@ fn unsupported() -> Fault {
     )
 }
 fn row_number(t: &Tag) -> Result<u64> {
-    t.attr("r")?
+    t.attr_view("r")?
         .ok_or_else(unsupported)?
         .parse()
         .map_err(|_| bad())
 }
 fn coord(t: &Tag) -> Result<Key> {
-    let (col, row) = cells::address(&t.attr("r")?.ok_or_else(unsupported)?).ok_or_else(bad)?;
+    let (col, row) = cells::address(&t.attr_view("r")?.ok_or_else(unsupported)?).ok_or_else(bad)?;
     Ok((row, col))
 }
 fn range(t: &Tag) -> Result<Rect> {
-    let s = t.attr("ref")?.ok_or_else(bad)?;
+    let s = t.attr_view("ref")?.ok_or_else(bad)?;
     Rect::parse(Some(&s)).map_err(|_| bad())
 }
 fn add_inside(t: &Tag, close: usize, end: usize, body: String) -> Result<Patch> {
@@ -235,7 +235,7 @@ impl Patcher {
             if !append.is_empty() {
                 self.patches.push(add_inside(t, close, end, append)?);
             }
-            if !t.empty && t.attr("spans")?.is_some() {
+            if !t.empty && t.attr_view("spans")?.is_some() {
                 self.patches
                     .push((t.start..t.body, t.opening(&[("spans", None)])?));
             }
@@ -277,11 +277,16 @@ pub(super) fn sheet(
                 // Spill and data-table result cells may carry cached XML
                 // without a formula of their own. Clearing just the anchor
                 // would leave the old results visible to the next reader.
-                if changed && !matches!(t.attr("t")?.as_deref(), None | Some("normal" | "shared")) {
+                if changed
+                    && !matches!(
+                        t.attr_view("t")?.as_deref(),
+                        None | Some("normal" | "shared")
+                    )
+                {
                     return Err(Fault::unsupported("Cannot safely invalidate an array or data-table formula. Use the workbook's calculation engine."));
                 }
                 has_formula = true;
-                if active && t.attr("ref")?.is_some() {
+                if active && t.attr_view("ref")?.is_some() {
                     check_range(&p.keys, range(t)?, false)?;
                 }
             } else if t.is(X, "v") {

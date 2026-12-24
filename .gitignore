@@ -24,6 +24,13 @@
 /examples/out/
 /failed.txt
 /failed.csv
+/failed.jsonl
+/failed-jobs.csv
+/failed-rows.csv
+/bench-2g.jsonl
+/targets.json
+/targets.before.json
+/server.json
 /reviewed.txt
 /reviewed.csv
 /scratch.json

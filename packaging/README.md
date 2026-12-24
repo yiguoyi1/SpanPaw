@@ -23,7 +23,7 @@ The optional `--source` flag builds a separate `SpanPaw-v<VERSION>-source.zip` f
 
 The manual **Build and verify preview** workflow runs these checks on Windows, Linux and macOS. The workflow has read-only repository access, retains artifacts for seven days and never publishes a release. Each native ZIP contains the executable, a bilingual offline tour in `showcase.html`, bilingual homepages and guides, tracked examples, an optional skill, workflow checks and their reference scripts, the [MITNC-1.0 project license](../LICENSE) and separate dependency notices. The executable runs independently. Python is needed only for optional verification scripts. Only run the verification script on trusted builds. It executes the extracted program.
 
-The release check extracts the kit into a fresh directory. It exercises ranked counts, the latest error, exact record and JSON copies, bookmarks, a version-checked copy and failure cases. It also checks all three generated client formats and starts the read-only server from both the ZIP and MCPB. A final pass runs workflow checks from the unpacked ZIP with Python's standard library, including a 1 MiB log with a 4 KiB search cap. The full [log replay](../tools/check_log_window.py) uses a temporary 128 MiB file and optionally compares the last context against ripgrep.
+The release check extracts the kit into a fresh directory. It verifies the command tables and option lists in both languages against live CLI help and MCP schemas. It replays the quickstart, the ZIP edit and the repository examples, then compares the shipped interface bytes with the measurements in the kit. Use the [contributor checks](../CONTRIBUTING.md#documentation) to recount tokens or update the tables. It exercises ranked counts, the latest error, exact record and JSON copies, bookmarks, a version-checked copy and failure cases. It also checks all three generated client formats and starts the read-only server from both the ZIP and MCPB. A final pass runs workflow checks from the unpacked ZIP with Python's standard library, including a 1 MiB log with a 4 KiB search cap. The full [log replay](../tools/check_log_window.py) uses a temporary 128 MiB file and optionally compares the last context against ripgrep.
 
 ## Check an independent build
 
@@ -59,11 +59,11 @@ For an end-to-end local check, run `python -B tools/check_codex.py . --exercise`
 
 The build script combines the templates in this folder with the native binary, Cargo version and platform. Install the resulting `.mcpb` only in a compatible client on the matching platform. Installation requires a folder selection. The server uses local stdio and grants no writes. The bundle contains no project illustrations or sample files.
 
-The Windows x64 job also generates a candidate `server.json` with the bundle's actual SHA-256 and intended versioned URL. Keep it with the exact artifact that produced it. Rebuilds on different compilers or hosts can have different digests. Before any separate registry submission, verify that the final hosted file is publicly reachable and matches that digest. A private draft cannot be indexed by the public registry.
+Windows x64 release builds generate a candidate `server.json` with the bundle's actual SHA-256 and intended versioned URL. Development builds tagged `-dev.N` skip that file. Keep it with the exact artifact that produced it. Rebuilds on different compilers or hosts can have different digests. Before any separate registry submission, verify that the final hosted file is publicly reachable and matches that digest. A private draft cannot be indexed by the public registry.
 
 ## Protocol verification
 
-- Use Python 3.11+ with `mcp==2.4.0` for `python -B tools/check_mcp2.py <executable>`. It exercises automatic protocol selection, a bounded scan, paging and create-only copy checks in a temporary folder.
+- Use Python 3.11+ with `mcp==2.4.1` for `python -B tools/check_mcp2.py <executable>`. It checks protocol selection, paging, read-only calls, create-only copies, pipeline results and guarded edits in a temporary folder.
 - In a separate environment with `mcp==1.30.0` and `tiktoken`, run `python -B tools/check_interop.py <executable>` for the legacy handshake and token boundaries. Both scripts use `TEST_TMPDIR` if set.
 
 ## Attributions

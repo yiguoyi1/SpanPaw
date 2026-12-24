@@ -17,7 +17,7 @@ button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #368
 a{color:var(--ocean);text-underline-offset:.2em}
 a:hover{text-decoration-thickness:2px}
 .top,.hero,.row,.footer,.command-head,.result-head,.graph-tools{display:flex;align-items:center;justify-content:space-between;gap:14px}
-.top{padding:20px 0 0}
+.top{padding:20px 0 0;flex-wrap:wrap}
 .logo,.label,.unit,.metric,.eyebrow{font-size:13px;font-weight:750;letter-spacing:.05em}
 .logo{font-size:17px;letter-spacing:.01em;display:flex;gap:10px;align-items:center}
 .badge{border:1px solid var(--line);background:#fffdf9;padding:2px 10px;border-radius:20px;font:650 12px/1.6 ui-monospace,Consolas,monospace}
@@ -99,7 +99,7 @@ footer{color:var(--muted);font-size:13px}
  .bench .row{align-items:flex-start;flex-direction:column}
 }
 @media(max-width:600px){
- .top{padding-top:13px}.logo{gap:7px;font-size:15px}.badge{padding:2px 6px}
+ .top{padding-top:13px}.logo{gap:7px;font-size:15px}.badge{padding:2px 6px;font-size:11px}
  .tabs button{padding:5px 10px;font-size:13px}
  .hero{display:block;padding:15px 0}.hero img{display:none}
  .hero .eyebrow{font-size:12px}h1{font-size:28px}
@@ -124,13 +124,31 @@ footer{color:var(--muted);font-size:13px}
  .bar-val{grid-column:2;grid-row:1}
  .footer{gap:10px}
 }
+.cost-options{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:18px;margin-bottom:21px}
+.cost-options label{display:grid;gap:6px;min-width:0;font-size:14px;font-weight:650;color:var(--muted)}
+.cost-options select{width:100%;font-size:15px;color:var(--ink)}
+#cost-count{width:100%;accent-color:var(--berry);margin:0;min-height:38px;cursor:pointer}
+#cost-count:focus-visible{outline:3px solid #3687bf;outline-offset:2px}
+.cost-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.cost-pair article{border-radius:17px;padding:17px 20px;background:var(--blue);color:var(--ocean);font-variant-numeric:tabular-nums}
+.cost-pair article+article{background:var(--pink);color:var(--berry)}
+.cost-pair h3{font-size:16px}
+.cost-pair strong{display:block;font-size:clamp(24px,3vw,34px);line-height:1.5;letter-spacing:-.02em}
+.cost-pair p,#cost-tools,#cost-caveat{font-size:14px}
+#cost-tools{font-weight:650}
+#cost-caveat{margin-top:6px;color:var(--muted)}
+#cost-section,#cost-section-en{scroll-margin-top:16px}
+#cost-version{text-transform:none}
+#jump-to-costs{display:inline-block;margin-top:12px;font-size:15px;font-weight:650}
+@media(max-width:800px){.cost-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cost-options label:first-child{grid-column:1/-1}}
+@media(max-width:600px){.cost-options,.cost-pair{grid-template-columns:minmax(0,1fr);gap:10px}.cost-pair article{padding:12px 14px}.cost-options select{font-size:14px}#cost-count{min-height:28px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
-<body>
+<body id="en">
 <header>
   <div class="top">
-    <div class="logo">SpanPaw <span class="badge">v0.7.1</span></div>
+    <div class="logo">SpanPaw <span class="badge" id="release-badge">v0.7.1 · v0.8 dev</span></div>
     <div class="tabs" id="language" role="group" aria-label="Language"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
   </div>
   <div class="hero">
@@ -138,6 +156,7 @@ footer{color:var(--muted);font-size:13px}
       <div class="eyebrow" id="kicker"></div>
       <h1 id="headline"></h1>
       <p id="intro"></p>
+      <a href="#cost-section" id="jump-to-costs"></a>
     </div>
     <img src="examples/brand/spanpaw-cover.png" width="2172" height="724" alt="SpanPaw">
   </div>
@@ -187,9 +206,42 @@ footer{color:var(--muted);font-size:13px}
       <div class="scope"><span id="method-detail"></span><a id="bench-link"></a></div>
     </div>
   </section>
+  <section id="cost-section" aria-labelledby="cost-title">
+    <div id="cost-section-en" class="bench">
+      <p class="eyebrow" id="cost-version"></p>
+      <h2 id="cost-title"></h2>
+      <p class="note" id="cost-intro"></p>
+    </div>
+    <div class="panel graph">
+      <div class="cost-options">
+        <label><span id="cost-task-label"></span><select id="cost-task"></select></label>
+        <label><span id="cost-schema-label"></span><select id="cost-schema"></select></label>
+        <label><span id="cost-repeat"></span><input type="range" min="1" max="24" value="1" id="cost-count"></label>
+      </div>
+      <div class="cost-pair">
+        <article>
+          <h3 id="cost-direct"></h3>
+          <strong id="direct-tokens"></strong>
+          <p id="direct-detail"></p>
+        </article>
+        <article>
+          <h3 id="cost-plan"></h3>
+          <strong id="plan-tokens"></strong>
+          <p id="plan-detail"></p>
+        </article>
+      </div>
+      <p class="answer" id="cost-insight" role="status"></p>
+      <p id="cost-tools"></p>
+      <p id="cost-caveat"></p>
+      <div class="scope">
+        <a id="cost-method"></a>
+        <a id="cost-link" href="examples/pipelines-v0.8.0-dev.1.json"></a>
+      </div>
+    </div>
+  </section>
 </main>
 <footer><p id="art-credit"></p><div class="footer"><span id="offline"></span><a href="LICENSE">MITNC-1.0</a></div></footer>
-<script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.7.1","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.1"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":505,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",13.7027,18.6919],["SpanPaw MCP",2.2008,3.5591],["Python",10.0432,13.334]],"xlsx":[["SpanPaw CLI",30.7781,45.0197],["SpanPaw MCP",19.5672,29.1293],["Python ZIP/XML",129.2819,162.4174],["openpyxl",345.3121,439.1906]],"pdf":[["SpanPaw CLI",23.6377,34.802],["SpanPaw MCP",10.9225,16.1954],["pdftotext + Python",63.5673,79.1431]],"jpeg":[["SpanPaw CLI",11.2846,15.8333],["SpanPaw MCP",0.5451,0.907],["Windows WIC",0.0997,0.2246],["Pillow",0.1821,0.2998]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",76],["jq",20]],"full":[["spanpaw",436],["cat",360],["jq",386]]},"rank_input":191000}</script>
+<script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.7.1","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.1"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":505,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",13.7027,18.6919],["SpanPaw MCP",2.2008,3.5591],["Python",10.0432,13.334]],"xlsx":[["SpanPaw CLI",30.7781,45.0197],["SpanPaw MCP",19.5672,29.1293],["Python ZIP/XML",129.2819,162.4174],["openpyxl",345.3121,439.1906]],"pdf":[["SpanPaw CLI",23.6377,34.802],["SpanPaw MCP",10.9225,16.1954],["pdftotext + Python",63.5673,79.1431]],"jpeg":[["SpanPaw CLI",11.2846,15.8333],["SpanPaw MCP",0.5451,0.907],["Windows WIC",0.0997,0.2246],["Pillow",0.1821,0.2998]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",76],["jq",20]],"full":[["spanpaw",436],["cat",360],["jq",386]]},"rank_input":191000,"pipeline":{"tasks":{"single":{"paths":[[1,123,5.5365],[1,157,6.1364]],"cli":{"cli_pipeline":15.4309,"python_cli":94.2187,"jq_cli":241.3936}},"checked":{"paths":[[2,189,18.8114],[1,136,19.0298]],"cli":{"cli_pipeline":61.3573,"python_cli":144.5178,"jq_cli":295.9998}},"two":{"paths":[[3,325,32.0027],[1,175,20.7496]],"cli":{"cli_pipeline":67.7954,"python_cli":196.7945}},"log":{"paths":[[2,186,7.4003],[1,136,7.86]],"cli":{"cli_pipeline":21.7116,"python_cli":55.122,"rg_cli":17.6402}},"nested":{"paths":[[2,198,12.9255],[1,144,12.8166]],"cli":{"cli_pipeline":33.3966,"python_cli":118.4763,"jq_cli":277.35}}},"rounds":21,"schema":592,"version":"spanpaw 0.8.0-dev.1"}}</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -198,7 +250,7 @@ const facts = data.checks;
 const paths = data.files.map(name => "examples/" + name);
 const cover = "examples/brand/spanpaw-cover.png";
 const fmt = n => n.toLocaleString("en-US");
-let en = location.hash === "#en", task = 0, mode = 0, measure = 0, quantile = 0;
+let en = ["#en","#cost-section-en"].includes(location.hash), task = 0, mode = 0, measure = 0, quantile = 0;
 let rootMode = 0;
 const select = [0, 0];
 const t = (zh, english) => en ? english : zh;
@@ -462,14 +514,82 @@ function comparisons(){
   $("comparison").selectedIndex = select[measure];
   chart();
 }
+function costEstimate(){
+  const p = data.pipeline;
+  const item = p.tasks[$("cost-task").value];
+  const n = $("cost-count").valueAsNumber;
+  const model = $("cost-schema").value;
+  const extra = p.schema * (model === "once" ? 1 : model === "repeat" ? n : 0);
+  const [direct,plan] = item.paths;
+  const saved = direct[1] - plan[1];
+  const diff = n * saved - extra;
+  txt("cost-repeat",t("同类任务次数 · ","Tasks in session · ") + n);
+  for (const [key,[calls,tokens,ms],schema] of [["direct",direct,0],["plan",plan,extra]]){
+    txt(key+"-tokens",fmt(n*tokens+schema)+" tokens");
+    const count = n*calls;
+    txt(key+"-detail",t(count+" 次调用 · 每项 "+ms.toFixed(1)+" 毫秒",
+      count+(count===1?" call":" calls")+" · "+ms.toFixed(1)+" ms per task"));
+  }
+  const delta = fmt(Math.abs(diff));
+  let insight = diff === 0 ? t("两种方式的估算用量相同。","Both estimates are equal.")
+    : diff > 0 ? t("流水线合计少用 "+delta+" 个 token。","The pipeline saves "+delta+" tokens in total.")
+    : t("分步调用合计少用 "+delta+" 个 token。","Separate calls save "+delta+" tokens in total.");
+  insight += t("每项请求和回复 "+direct[1]+" → "+plan[1]+" 个 token，另计流水线定义 "+fmt(extra)+" 个。",
+    " Per task, requests and replies use "+direct[1]+" → "+plan[1]+" tokens. The extra schema uses "+fmt(extra)+" tokens.");
+  if (saved > 0 && model === "once"){
+    const threshold = Math.ceil(p.schema/saved);
+    insight += t("做满 "+threshold+" 次可抵消定义成本。"," At "+threshold+" tasks the savings cover the added schema.");
+  }
+  if (saved <= 0) insight += t("单次导出直接用 write 即可。"," For a single export, use write.");
+  txt("cost-insight",insight);
+  const labels = {cli_pipeline:"SpanPaw",python_cli:"Python",rg_cli:"ripgrep",jq_cli:"jq"};
+  txt("cost-tools",t("同一任务，分别启动 CLI · ","Fresh CLI, same task · ")+
+    Object.entries(item.cli).map(([key,v])=>labels[key]+" "+v.toFixed(1)+" ms").join("   /   "));
+}
+function setupCosts(){
+  const p = data.pipeline;
+  txt("cost-version",p.version.replace(/^spanpaw /i,"SpanPaw v")+" · MCP · 8 MiB");
+  txt("jump-to-costs",t("试算流水线的调用和 token 成本 ↓","Estimate pipeline calls and tokens ↓"));
+  $("jump-to-costs").href=t("#cost-section","#cost-section-en");
+  txt("cost-title",t("这个任务用流水线划算吗？","When does a pipeline pay off?"));
+  txt("cost-intro",t("换个任务或拖动次数，比较同一会话中的调用和 token。一次筛选导出可以直接交给 write。",
+    "Pick a task and adjust repetitions to compare calls and tokens in one session. A single export can use write directly."));
+  txt("cost-task-label",t("任务","Task"));
+  txt("cost-schema-label",t("额外工具定义","Extra tool schema"));
+  txt("cost-direct",t("分步调用","Separate calls"));
+  txt("cost-plan",t("一次提交计划","One plan per task"));
+  const selectOptions = (id,options,fallback) => {
+    const el=$(id), selected=el.value || fallback;
+    el.replaceChildren(...options.map(([key,zh,english])=>new Option(t(zh,english),key)));
+    el.value=selected;
+  };
+  selectOptions("cost-task",[
+    ["two","导出两份并逐字节比较","Export twice and compare bytes"],
+    ["checked","导出失败请求，再数一遍","Export failures and recount"],
+    ["single","只筛选并导出一次","Filter and export once"],
+    ["nested","按嵌套字段筛选，再数一遍","Filter a nested field and recount"],
+    ["log","导出 ERROR 行并核对条数","Export ERROR lines and recount"]],"two");
+  selectOptions("cost-schema",[
+    ["once","会话中只发一次","Once per session"],
+    ["ready","已加载","Already loaded"],
+    ["repeat","每项任务都发","Once per task"]],"once");
+  txt("cost-caveat",t(
+    "Windows x64 热缓存，取 "+p.rounds+" 轮中位数。调用与 token 按次数估算，耗时为单项实测。用 o200k_base 计算参数、结构化回复及选定的额外定义，不含模型推理、提示词和客户端封装。",
+    "Warm cache on Windows x64. Totals extrapolate calls and tokens. Each time is a per-task median over "+p.rounds+" runs. Counts use o200k_base for arguments, structured replies and the selected extra schema. Inference, prompts and client framing are excluded."));
+  txt("cost-method",t("测量方法","Method"));
+  $("cost-method").href="docs/benchmarks.md#pipeline";
+  txt("cost-link",t("原始测量记录 ↗","Recorded measurements ↗"));
+  costEstimate();
+}
+for (const id of ["cost-task","cost-schema","cost-count"]) $(id).addEventListener("input",costEstimate);
 function render(){
   document.documentElement.lang = t("zh-CN","en");
   document.title = t("SpanPaw · 本地文件实验室","SpanPaw · Local file lab");
   setControl("language",Number(en));
   txt("kicker",t("本地文件实验室   /   CLI + MCP","Local file lab   /   CLI + MCP"));
   txt("headline",t("从五份文件里，找出那一次 503。","Trace one HTTP 503 across five files."));
-  txt("intro",t("从一份故障报告出发，看看智能体怎样核对原始记录。选择下方任务，试试同一套本地文件工具。",
-    "Start with an incident report and follow the evidence back to the log. Pick a task to see what a local agent would receive."));
+  txt("intro",t("选择一个任务，查看已核验的结果，切换 CLI 命令和 MCP 参数。页面不会运行命令。",
+    "Pick a task to see its recorded results. Switch between CLI commands and MCP arguments. This page never runs commands."));
   $("paths").setAttribute("aria-label",t("选择任务","Select a task"));
 
   buttons("paths",t(["定位","筛选","压缩包","统计","图片","编辑"],["Locate","Filter","ZIP","Count","Image","Edit"]),
@@ -486,6 +606,7 @@ function render(){
     "Offline demo · Synthetic examples · This page never runs commands or uploads files"));
   renderTask();
   comparisons();
+  setupCosts();
 }
 $("comparison").addEventListener("change",()=>{select[measure]=$("comparison").selectedIndex;chart();});
 Array.from($("language").children).forEach((b,i)=>b.addEventListener("click",()=>{en=Boolean(i);render();}));

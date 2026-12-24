@@ -1,0 +1,178 @@
+//! CLI examples run from the portable kit root. Keep selectors and flags
+//! in the shared contract. Only presentation belongs here.
+use crate::contract::Op;
+
+// Resolve the binary beside the bundled examples, even on a clean PATH.
+#[cfg(windows)]
+macro_rules! example {
+    ($args:literal) => {
+        concat!("  .\\spanpaw.exe ", $args, "\n")
+    };
+}
+
+#[cfg(not(windows))]
+macro_rules! example {
+    ($args:literal) => {
+        concat!("  ./spanpaw ", $args, "\n")
+    };
+}
+
+pub const MAIN: &str = concat!(
+    "Start in the kit folder. See 'spanpaw help --agent' for a short reference.\n",
+    "Use one command for one task. Batch files with the same options. Use a\n",
+    "pipeline when a later step needs an earlier result. Check each state.\n\n",
+    "Find a failed request across files\n",
+    example!("inspect examples/traffic.jsonl --fields"),
+    example!("search examples/incident.pdf examples/traffic.xlsx examples/traffic.jsonl.gz --contains web --locations --compact"),
+    example!(r#"query examples/traffic.jsonl --pointers --where "/http/status >= 500" --count-by service --limit 2 --compact"#),
+    example!("read examples/incident.zip --member reports/traffic.xlsx --cells A22:D22"),
+    example!("read examples/incident.pptx --slides 3"),
+    "\nRead a whole file, find the latest error or select fields\n",
+    example!("read examples/settings.json --full --compact"),
+    example!("search examples/build.log --contains ERROR --reverse --first --context 1"),
+    example!(r#"query examples/settings.json --array /targets --where "name = server" --select features --offsets"#),
+    "\nPreview a change or print a read-only MCP config. Neither saves a file.\n",
+    example!("edit examples/traffic.xlsx --cells C22 --json 200 --output review.xlsx --dry-run --show-changes"),
+    example!("mcp --root examples --print-config --client codex"),
+    "\nWith permission, create a bookmark and a raw copy at unused paths\n",
+    example!(r#"query examples/gallery.jsonl --where "done === false" --select en --limit 2 --compact --save-next page2.spanpaw"#),
+    example!("next page2.spanpaw"),
+    example!(r#"write failed.txt --from examples/jobs.csv --where "status = failed" --report-fields job,code"#),
+    "\nFor state=more, pass next to --cursor with the same selection. A partial\n",
+    "scan cannot establish absence. Use 'spanpaw help COMMAND' for options.",
+);
+
+pub fn operation(op: Op) -> &'static str {
+    match op {
+        Op::Inspect => concat!(
+            "Discover names and types before choosing a filter\n",
+            example!("inspect examples/traffic.jsonl --fields"),
+            example!("inspect examples/jobs.csv examples/traffic.xlsx"),
+            "CSV assumes a header. Use --no-header if the first row is data.\n",
+            "Check coverage and truncated before assuming a field is missing.",
+        ),
+        Op::Read => concat!(
+            "Select the position you need, or use --full on its own\n",
+            example!("read examples/traffic.jsonl --lines 21 --offsets"),
+            example!("read examples/incident.pdf --pages 2"),
+            example!("read examples/incident.docx --paragraphs 14"),
+            example!("read examples/incident.zip --member reports/traffic.xlsx --cells C22"),
+            example!("read examples/settings.json --full --compact"),
+            "With --full, keep the same version. Join text or decode data_b64 per\n",
+            "page until done. With more, repeat the request using --cursor NEXT.\n",
+            "Use '-' for stdin. In a batch, resume unfinished resources separately.",
+        ),
+        Op::Sample => concat!(
+            "Take a sample before choosing a range\n",
+            example!("sample examples/build.log --limit 2 --compact"),
+            "A sample cannot establish absence. Use read --full for the whole source.",
+        ),
+        Op::Search => concat!(
+            "Search a literal in one file or batch independent paths\n",
+            example!("search examples/build.log --contains ERROR --reverse --first --context 1"),
+            example!("search examples/jobs.csv examples/traffic.jsonl --contains failed --count"),
+            "A first hit does not prove uniqueness. For each count check exact.\n",
+            "Use query for column conditions. List directory entries with read first.",
+        ),
+        Op::Query => concat!(
+            "Filter first. Choose projected rows, a count or a ranking\n",
+            example!("query examples/jobs.csv --where status=failed --select job,code"),
+            example!(r#"query examples/traffic.jsonl --pointers --where "/http/status >= 500" --count-by service --limit 2"#),
+            "Repeat --where for AND. JSON keys are literal unless --pointers is set.\n",
+            "Check exact, other and missing before reporting a ranking.",
+        ),
+        Op::Diff => concat!(
+            "Compare text lines or original bytes\n",
+            example!("diff examples/old.conf examples/new.conf --view lines"),
+            example!("diff examples/old.conf examples/new.conf --view bytes --compact"),
+            "Use the same files and view on each page. Empty items only prove\n",
+            "equality within a completed comparison of the selected range.",
+        ),
+        Op::Write => concat!(
+            "Preview one export. The receipt shows two fields. The copy keeps every field.\n",
+            example!("write failed-copy.txt --from examples/jobs.csv --where status=failed --report-fields job,code --dry-run"),
+            "By default a filter must match once. Use --all-matches for all matching\n",
+            "lines or records. Use '-' as the destination for raw stdout. With a\n",
+            "file destination, review the plan and check committed before retrying.",
+        ),
+        Op::Edit => concat!(
+            "Preview a numeric cell change in a new copy\n",
+            example!("edit examples/traffic.xlsx --sheet Requests --cells C22 --json 200 --output review.xlsx --dry-run --show-changes"),
+            "Use --text for literal strings. After authorization remove --dry-run and\n",
+            "--show-changes, add --if-plan PLAN from the preview, and keep the same\n",
+            "paths and edits. Check committed and read the changed location again.",
+        ),
+    }
+}
+
+pub const NEXT: &str = concat!(
+    "After creating page2.spanpaw with the --save-next example in 'spanpaw --help'\n",
+    example!("next page2.spanpaw"),
+    "Bookmarks contain paths and selection details. Only use a trusted one.\n",
+    "After a source change, inspect it and start a new selection.",
+);
+
+pub const MCP: &str = concat!(
+    "Print a client configuration without connecting or changing settings\n",
+    example!("mcp --root examples --print-config --client codex"),
+    example!("mcp --root examples --tools read,search --print-config --client vscode"),
+    "Only share redacted output. The executable and root paths are local.\n\n",
+    "By default: inspect, read, search, query and diff. Add --write-root for\n",
+    "creation, then --allow-edit for guarded updates. With --tools name every\n",
+    "required operation. For plans include pipeline and the steps it may use.\n",
+    "Without --print-config, the process waits for JSON-RPC on stdin.",
+);
+
+pub const PIPELINE: &str = concat!(
+    "Review the example before running it. It creates failed.jsonl and verifies\n",
+    "its bytes against six selected records. All paths are relative to --root.\n",
+    example!("pipeline --file examples/verified-export.json"),
+    "\nUTF-8 JSON, up to 1 MiB. Use earlier step IDs only.\n",
+    r#"{"steps":[
+  {"id":"hits","op":"query","resource":"examples/traffic.jsonl",
+   "pointers":true,"where":["/http/status >= 500"],"return":"ref"},
+  {"id":"save","op":"write","resource":"failed.jsonl","from_ref":"hits"},
+  {"id":"check","op":"diff","resource":"failed.jsonl",
+   "from_ref":"hits","expect_equal":true}
+],"return":["save","check"]}"#,
+    "\n\nUse count:true or return:\"ref\" for a query or line search. A reference\n",
+    "lasts one call. Top-level return selects results (default last step).\n",
+    "Preview edits first. Send a reviewed if_plan in a separate request.\n",
+    "CLI limits can only tighten a plan. On failure check failed and committed.\n",
+    "Execution stops without rolling back published files.",
+);
+
+/// Group the flags of the selected command only. Avoid a second argument list.
+pub fn heading(key: &str) -> &'static str {
+    match key {
+        "as" | "encoding" | "delimiter" | "no_header" | "member" | "sheet" | "view" => {
+            "Source and format"
+        }
+        "lines" | "rows" | "pages" | "slides" | "paragraphs" | "cells" | "bytes" | "path"
+        | "array" | "reverse" | "full" => "Selection",
+        "where" | "pointers" | "contains" | "first" | "context" | "snippet" => "Matching",
+        "max_bytes" | "max_tokens" | "max_scan_bytes" | "max_input_bytes" | "limit" | "cursor"
+        | "save_next" => "Limits and continuation",
+        "dry_run" | "if_plan" | "if_version" | "if_source_version" | "backup" | "show_changes"
+        | "expect_bytes" | "expect_matches" | "output" | "mode" => "Preview and publication",
+        "old" | "new" | "insert" | "delete" | "text" | "json" | "base64" | "field" | "edits"
+        | "bom" | "from" | "kind" | "all_matches" | "include_header" => "Content",
+        _ => "Result",
+    }
+}
+
+/// Use only known command names in diagnostics. A path or selector can
+/// itself be a command name, so only consider the subcommand position.
+pub fn error_topic(args: &[String]) -> &str {
+    let command = match args {
+        [root, _, name, ..] if root == "--root" => name,
+        [root, name, ..] if root.starts_with("--root=") => name,
+        [name, ..] => name,
+        [] => return "--agent",
+    };
+    if Op::find(command).is_some() || matches!(command.as_str(), "mcp" | "pipeline" | "next") {
+        command
+    } else {
+        "--agent"
+    }
+}

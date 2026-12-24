@@ -119,6 +119,26 @@ def showcase(data):
         return [[r["tool"], r["median"]["stdout_tokens"]] for r in tasks[group]["results"]
                 if r["task"] == task]
 
+    # Compare two paths on the same 8 MiB input. Keep the extra schema
+    # separate so a client can model how often it actually sends it.
+    plans = json.loads((ROOT / "examples/pipelines-v0.8.0-dev.1.json").read_bytes())
+    costs = {}
+    if not plans["verified"] or plans["versions"]["encoding"] != "o200k_base":
+        raise ValueError("Expected a measured, verified MCP pipeline report")
+    for case in plans["cases"]:
+        if case["source_bytes"] != 8 * 1024**2:
+            continue
+        ctx = case["context"]
+        ms = case["milliseconds"]
+        costs[case["job"]] = {
+            "paths": [[ctx[k]["calls"], ctx[k]["total_tokens"], ms[k]["median"]]
+                      for k in ("mcp_direct", "mcp_pipeline")],
+            "cli": {k: ms[k]["median"] for k in ("cli_pipeline", "python_cli", "jq_cli", "rg_cli")
+                    if k in ms},
+        }
+    if set(costs) != {"two", "checked", "single", "nested", "log"}:
+        raise ValueError("Missing comparable pipeline tasks")
+
     common = [("SpanPaw CLI", "spanpaw_cli"), ("SpanPaw MCP", "spanpaw_mcp")]
     result = {
         "versions": data["versions"], "checks": data["verified"], "preview": data["preview"],
@@ -138,6 +158,8 @@ def showcase(data):
             "full": [[k, full[k]["tokens"]] for k in ("spanpaw", "cat", "jq")],
         },
         "rank_input": report("workflow")["cost"]["traffic_input"]["tokens"]["median"],
+        "pipeline": {"tasks": costs, "rounds": plans["rounds"],
+                     "schema": plans["pipeline_schema_tokens"], "version": plans["versions"]["exe"]},
     }
     return json.dumps(result, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c")
 

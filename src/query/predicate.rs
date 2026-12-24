@@ -3,6 +3,7 @@ use super::{validate_pointer, Decimal};
 use crate::error::{Fault, Result};
 use serde_json::Value;
 
+#[derive(Clone)]
 pub(super) struct Field {
     pub name: String,
     pub pointer: bool,
@@ -47,11 +48,14 @@ impl Field {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Condition {
     pub field: Field,
     comparison: Comparison,
+    integer: Option<i128>,
 }
 
+#[derive(Clone)]
 enum Comparison {
     Text {
         expected: String,
@@ -76,6 +80,15 @@ fn scalar(value: &Value) -> Option<&str> {
         Value::Bool(false) => Some("false"),
         Value::Null => Some("null"),
         _ => None,
+    }
+}
+
+fn ordered(op: &str, cmp: std::cmp::Ordering) -> bool {
+    match op {
+        ">" => cmp.is_gt(),
+        ">=" => cmp.is_ge(),
+        "<" => cmp.is_lt(),
+        _ => cmp.is_le(),
     }
 }
 
@@ -114,6 +127,12 @@ impl Condition {
                 Fault::arg("A numeric comparison needs a decimal with a 32-bit exponent.")
             })
         };
+        // Keep exact integer operands once. Text equality requires the
+        // literal spelling "1", while ordered comparisons also accept "+01".
+        let integer = scalar(&rhs).and_then(|s| {
+            let n = s.trim().parse::<i128>().ok()?;
+            (!matches!(op, "=" | "==" | "!=") || s == n.to_string()).then_some(n)
+        });
         let comparison = match op {
             "=" | "==" | "!=" => Comparison::Text {
                 expected: scalar(&rhs).ok_or_else(invalid)?.to_owned(),
@@ -146,6 +165,7 @@ impl Condition {
         Ok(Self {
             field: Field::new(field.into(), pointers)?,
             comparison,
+            integer,
         })
     }
 
@@ -171,6 +191,34 @@ impl Condition {
         }
     }
 
+    pub(super) fn matches_integer(&self, value: i128) -> bool {
+        match (&self.comparison, self.integer) {
+            (Comparison::Text { negated, .. }, n) => (Some(value) == n) != *negated,
+            (Comparison::Ordered { op, .. }, Some(n)) => ordered(op, value.cmp(&n)),
+            (
+                Comparison::Typed {
+                    number: None,
+                    negated,
+                    ..
+                },
+                _,
+            ) => *negated,
+            (Comparison::Typed { negated, .. }, Some(n)) => (value == n) != *negated,
+            // Fractions, exponents and operands outside i128 keep exact
+            // decimal semantics. No conversion goes through binary64.
+            _ => self.matches_json(&Value::from(value)),
+        }
+    }
+
+    pub(super) fn matches_string(&self, value: &str) -> bool {
+        match &self.comparison {
+            Comparison::Typed {
+                expected, negated, ..
+            } => (expected.as_str() == Some(value)) != *negated,
+            _ => self.matches_text(value),
+        }
+    }
+
     pub fn matches_text(&self, value: &str) -> bool {
         match &self.comparison {
             Comparison::Text { expected, negated } => (value == expected) != *negated,
@@ -178,13 +226,7 @@ impl Condition {
                 let Some(actual) = Decimal::parse(value) else {
                     return false;
                 };
-                let cmp = actual.compare(expected);
-                match op.as_str() {
-                    ">" => cmp.is_gt(),
-                    ">=" => cmp.is_ge(),
-                    "<" => cmp.is_lt(),
-                    _ => cmp.is_le(),
-                }
+                ordered(op, actual.compare(expected))
             }
             Comparison::Typed { .. } => false,
         }

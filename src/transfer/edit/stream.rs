@@ -201,13 +201,8 @@ impl Lines<'_> {
     }
 }
 
-fn complete(block: &[u8], enc: Encoding) -> Result<usize> {
+fn complete(block: &[u8], enc: Encoding) -> usize {
     match enc {
-        Encoding::Utf8 => match std::str::from_utf8(block) {
-            Ok(_) => Ok(block.len()),
-            Err(e) if e.error_len().is_none() => Ok(e.valid_up_to()),
-            Err(_) => Err(Fault::data("Invalid UTF-8. Check encoding or use bytes.")),
-        },
         Encoding::Utf16Le | Encoding::Utf16Be => {
             let n = block.len() & !1;
             let pair = [block[n - 2], block[n - 1]];
@@ -216,13 +211,13 @@ fn complete(block: &[u8], enc: Encoding) -> Result<usize> {
             } else {
                 u16::from_be_bytes(pair)
             };
-            Ok(if (0xd800..=0xdbff).contains(&u) {
+            if (0xd800..=0xdbff).contains(&u) {
                 n - 2
             } else {
                 n
-            })
+            }
         }
-        _ => Ok(enc.complete_prefix(block)),
+        _ => enc.complete_prefix(block),
     }
 }
 
@@ -290,12 +285,24 @@ pub(super) fn locate(
         buf.extend_from_slice(&pending);
         buf.resize(size, 0);
         file.read_exact(&mut buf[pending.len()..])?;
-        let n = if end { size } else { complete(&buf, enc)? };
         pending.clear();
-        pending.extend_from_slice(&buf[n..]);
-        buf.truncate(n);
-        enc.decode(&mut buf, pos)?;
-        let text = source::text(&buf, pos)?;
+        let (text, n) = if enc == Encoding::Utf8 {
+            let text = crate::transfer::utf8_window(&buf, end).ok_or_else(|| {
+                if end {
+                    source::invalid_utf8(pos)
+                } else {
+                    Fault::data("Invalid UTF-8. Check encoding or use bytes.")
+                }
+            })?;
+            pending.extend_from_slice(&buf[text.len()..]);
+            (text, text.len())
+        } else {
+            let n = if end { size } else { complete(&buf, enc) };
+            pending.extend_from_slice(&buf[n..]);
+            buf.truncate(n);
+            enc.decode(&mut buf, pos)?;
+            (source::text(&buf, pos)?, n)
+        };
         if text.contains('\0') || first && text.starts_with("%PDF-") {
             return Err(Fault::unsupported("Use byte ranges for binary or container files. Extracted document positions are not byte offsets."));
         }

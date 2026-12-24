@@ -130,7 +130,7 @@ fn word_page(
     let counting = req.args.contains_key("count");
     let locations = req.args.contains_key("locations");
     let needle = req.s("contains");
-    let keep = req.num("limit").unwrap_or(50) as usize + 1;
+    let keep = req.item_limit() as usize + 1;
     let mut selected = Vec::new();
     let mut hits = 0;
     let mut math = Omitted::default();
@@ -253,7 +253,7 @@ pub fn read(
             "Document exceeds 32 MiB. Use bytes or a dedicated document reader.",
         ));
     }
-    let data = input.bytes(cap.min(MAX_DOCUMENT as u64 + 1) as usize, true)?;
+    let data = input.bytes(cap.min(MAX_DOCUMENT as u64 + 1) as usize)?;
     if data.len() > MAX_DOCUMENT {
         return Err(Fault::limit(
             "Document exceeds 32 MiB. Use bytes or a dedicated document reader.",

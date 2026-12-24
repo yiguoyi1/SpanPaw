@@ -1,7 +1,8 @@
 """Rebuild original files from CLI and MCP full reads. Optionally compare GNU cat and jq.
 
 Use the six bundled cases by default. --tracked reads every regular file
-tracked by Git in this checkout. No file contents or cursors go in the report.
+tracked by Git in this checkout. jq gets the original bytes on stdin so CRLF
+survives its Windows input handling. No file contents or cursors go in the report.
 """
 import argparse
 import base64
@@ -100,7 +101,7 @@ def read_file(name, args):
         if args.cat:
             item["cat"] = measure(raw, args.encoder)
         if args.jq:
-            quoted = run([args.jq, "-bRs", ".", "--", name])
+            quoted = run([args.jq, "-bRs", "."], raw)
             check(json.loads(quoted).encode("utf-8") == raw, f"jq text for {name}")
             item["jq"] = measure(quoted, args.encoder)
     return item
