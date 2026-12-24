@@ -719,7 +719,12 @@ mod tests {
 
     #[test]
     fn a_displaced_open_target_is_a_conflict_not_a_second_link() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
         let scope = Scope::open(tmp.path(), false, None).unwrap();
         fs::write(tmp.path().join("file"), b"original").unwrap();
         let dst = Location::open(&scope, "file", false).unwrap();

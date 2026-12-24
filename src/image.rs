@@ -165,7 +165,12 @@ mod header_tests {
 
     #[test]
     fn jpeg_metadata_seeks_respect_the_input_read_budget() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
         let mut content = vec![0xff, 0xd8, 0xff, 0xe1, 0xea, 0x62];
         content.resize(60_006, 0);
         content.extend([

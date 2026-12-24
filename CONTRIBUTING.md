@@ -4,7 +4,12 @@ Start with a small reproducible task. Include a synthetic file or a generator, e
 
 请先给出能复现问题的最小任务，用合成输入或生成程序说明位置、预期结果、实际输出和对应命令。使用相对路径。提交前请阅读[许可](LICENSE)。
 
+On macOS point `TEST_TMPDIR` at a physical directory before running the tests. SpanPaw checks each component of a permitted root, including the temporary directories used for fixtures.
+
+macOS 上请先将 `TEST_TMPDIR` 指向解析符号链接后的真实目录。SpanPaw 会检查授权根目录的每一级路径，测试目录也遵循同一规则。
+
 ```sh
+export TEST_TMPDIR="$(python3 -c 'from pathlib import Path; import tempfile; print(Path(tempfile.gettempdir()).resolve())')"
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --release --locked
