@@ -7,8 +7,8 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | 先检查 `spanpaw --version` | 可用入口 |
 | --- | --- |
 | [v0.7.1 旧预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
-| [v0.8.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 另有[流水线与原文核验](pipeline.zh-CN.md)、可选的只读并发。当前帮助有 16 个模板 |
-| v0.9.0-dev.1 源码开发版 | 新增行与记录打包、多处字面替换和编辑回读核验。用下载版时先确认帮助中列出了相应选项 |
+| [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 新增[流水线与原文核验](pipeline.zh-CN.md)和可选的只读并发 |
+| [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
 
 ## Agent 首次使用
 
@@ -95,7 +95,7 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 - `diff` 默认按字节比较，也支持按行比较。按位置配对，插入一行可能影响后续所有结果。行比较忽略 LF 和 CRLF 的差异。二进制差异使用 `left_b64` 和 `right_b64`。 比较一个双方都有的字节需要 2 字节扫描额度。跨页分片保持同一范围。若新扫描上限不足以重读原差异段，会返回 `partial`。0.3.0 的字节差异分片游标缺少长度，请从头比较。
 - 对比零散的字节差异时用 `diff a.bin b.bin --packed --compact`。`at.offsets` 给出从 0 起算的绝对位置。两侧 Base64 解码后按同一索引逐一对应。例如偏移 `[0,2,4]` 只代表三个字节。遇到连续变化或单侧文件先结束时仍返回 `at.start`、`at.end` 的半开区间。先重组 `fragment` 再解释差异。续读时保留 `--packed`。
 
-### 读很多行，行号只写一次 · v0.9.0-dev.1
+### 读很多行，行号只写一次 · v0.9.0
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
@@ -445,7 +445,7 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 
 输出应为 `True`。恢复会保留备份，文件内容恢复到原始字节，文件身份和时间戳可能改变。只想交付修改后的新文件时，第一次 `edit` 就可用 `--output candidate.json`，省去复制和恢复步骤。`--output` 拒绝覆盖，也不与 `--backup` 同用。
 
-### 预览两处替换，核验新副本 · v0.9.0-dev.1
+### 预览两处替换，核验新副本 · v0.9.0
 
 选择尚不存在的输出名。可给 1–64 组 `--replace 旧文本 新文本`，每段旧文本在原件中必须恰好出现一次，各处不能重叠。新文本不会参与下一组匹配。同一字串出现多次时，改用 `--old`、`--new` 和 `--expect-matches`。需要混用选择器或传复杂引号时用 `--edits -`。
 
@@ -607,7 +607,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
-在 v0.9.0-dev.1 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+在 v0.9.0 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
 `--tools inspect,query` 同时限制工具列表和允许的调用。指定工具名单时，`--write-root` 需配合 `write` 或 `edit`。启用 `edit` 还要指定 `--allow-edit`。仅当客户端已能直接读取 `structuredContent` 时启用 `--structured-only`，它会省去兼容文本，原图仍通过 `content` 的图像块交付。默认保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
 
@@ -692,7 +692,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 ### 大日志还在扫，先读一份配置
 
-v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-RPC 的 `id` 对应回复。在便携目录运行下面的命令。
+从 v0.8.0 起，只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-RPC 的 `id` 对应回复。在便携目录运行下面的命令。
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools inspect,read,search,query,pipeline --parallel-reads --print-config
@@ -728,7 +728,7 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 - MCP 没有单独的 sample 或 next 工具。只读一部分可用 `io_read` 和 `limit`。继续上一个请求时，给原工具传回 `cursor`。`range` 是部分视图可用的 MCP 范围写法。
 - 表中“—”表示没有对应的同名 MCP 请求字段。服务启动选项由客户端配置。创建、编辑和计划各自检查工具列表及授权。
 - v0.8.0 增加 `pipeline` 和 `mcp --parallel-reads`。CLI 的 `--file`、`--stdin` 用于提交计划，MCP 的 `io_pipeline` 直接接收 `steps` 和可选的 `return`。[查看步骤与限制](pipeline.zh-CN.md)
-- v0.9.0-dev.1 为行和记录新增 `packed`，编辑新增 `replace`、`compact` 和 `verify`。仅启用相应能力的 `io_edit` 才会列出 `reuse`。
+- v0.9.0 为行和记录新增 `packed`，编辑新增 `replace`、`compact` 和 `verify`。仅启用相应能力的 `io_edit` 才会列出 `reuse`。
 - `inspect` 无 `--compact`。发现字段时先核对 `truncated`。只需一项时用 `read --path` 或按位置选择。做多项修改时使用一组 `edits`，坐标全部基于原件。
 
 <!-- spanpaw:options -->
@@ -905,7 +905,7 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 
 ## 核对文档里的单位、编号和公式
 
-v0.8.0 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
+v0.9.0 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
 
 - **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
 - **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。

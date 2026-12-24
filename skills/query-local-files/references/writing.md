@@ -76,7 +76,7 @@ The examples use a disposable copy of `examples/` as the root and an existing wr
 
 ## Edit several literals once · 一次提交多组替换
 
-Check the advertised `io_edit` fields first. v0.9.0-dev.1 accepts 1–64 `replace` pairs. Each old string must occur once in the original, with disjoint matches. For one repeated literal use `old`, `new` and the reviewed `expect_matches` count. For other selectors use `edits`. An `error.edit_index`, when present, starts at one in the input list.
+Check the advertised `io_edit` fields first. v0.9.0 accepts 1–64 `replace` pairs. Each old string must occur once in the original, with disjoint matches. For one repeated literal use `old`, `new` and the reviewed `expect_matches` count. For other selectors use `edits`. An `error.edit_index`, when present, starts at one in the input list.
 
 ```json
 {"name":"io_edit","arguments":{"resource":"build.log","output":"out/build.log","replace":[["ERROR","WARN"],["telemetry","metrics"]],"dry_run":true,"reuse":true,"compact":true}}

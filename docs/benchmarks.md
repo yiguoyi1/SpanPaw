@@ -4,15 +4,15 @@
 
 ## 当前接入开销 / Current interface costs
 
-[开发版快照](../examples/agent-interface-v0.9.0-dev.1.json)记录 v0.9.0-dev.1 的帮助、Skill 和实际 MCP 清单。[v0.8.0 发行版快照](../examples/agent-interface-v0.8.0.json)仍可复查。后文各组历史跑分保留当时的版本及程序摘要。
+[v0.9.0 发行版快照](../examples/agent-interface-v0.9.0.json)记录 v0.9.0 的帮助、Skill 和实际 MCP 清单。[v0.8.0 发行版快照](../examples/agent-interface-v0.8.0.json)仍可复查。后文各组历史跑分保留当时的版本及程序摘要。
 
-The [development snapshot](../examples/agent-interface-v0.9.0-dev.1.json) covers the v0.9.0-dev.1 brief, skill and live MCP schemas. The [v0.8.0 release snapshot](../examples/agent-interface-v0.8.0.json) and older benchmark reports retain their original versions.
+The [v0.9.0 release snapshot](../examples/agent-interface-v0.9.0.json) covers the v0.9.0 brief, skill and live MCP schemas. The [v0.8.0 release snapshot](../examples/agent-interface-v0.8.0.json) and older benchmark reports retain their original versions.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
 | `help --agent` | 429 | — |
-| `skills/query-local-files/SKILL.md` | 590 | — |
-| `llms.txt` | 627 | — |
+| `skills/query-local-files/SKILL.md` | 588 | — |
+| `llms.txt` | 626 | — |
 | `--tools read` | 630 | 70 |
 | `--tools query` | 575 | 56 |
 | `--tools read,search --structured-only` | 1164 | 70 |
@@ -45,9 +45,9 @@ By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to
 
 <a id="agent-cost"></a>
 
-## v0.9.0-dev.1 · 完成一次任务要传多少文字？ / Tokens per task
+## v0.9.0 · 完成一次任务要传多少文字？ / Tokens per task
 
-[原始结果 / Raw measurements](../examples/agent-cost-v0.9.0-dev.1.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
+[原始结果 / Raw measurements](../examples/agent-cost-v0.9.0.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
 
 ### 带行号的源码与带记录号的查询 / Numbered lines and records
 
@@ -91,13 +91,13 @@ A synthetic guide uses the first N English descriptions and their existing Chine
 
 | 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 278 | 329 | 318 | 301 | 281 | 41 |
-| 8 | 553 | 886 | 833 | 603 | 532 | 39 |
-| 24 | 1012 | 1915 | 1760 | 1070 | 1001 | 41 |
-| 64 | 2154 | 4439 | 4043 | 2214 | 2143 | 41 |
+| 1 | 278 | 329 | 318 | 297 | 280 | 40 |
+| 8 | 553 | 889 | 833 | 600 | 532 | 40 |
+| 24 | 1012 | 1910 | 1760 | 1072 | 1003 | 40 |
+| 64 | 2154 | 4433 | 4047 | 2217 | 2142 | 40 |
 
-- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者只差 11 个 token。已有可复用脚本时，Python 的输入成本还能更低。
-- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by only eleven tokens at 64 pairs. A preinstalled Python script can reduce input further.
+- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者只差 12 个 token。已有可复用脚本时，Python 的输入成本还能更低。
+- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by only twelve tokens at 64 pairs. A preinstalled Python script can reduce input further.
 - `reuse` 只在同一 MCP 会话显式启用。节约来自无需重发修改内容。计划标识与文件版本会影响计数。真实工具发现、客户端封装、模型推理、重试、计费和磁盘耗时另计。
 - `reuse` is opt-in within one MCP session. It removes the repeated edit text. Plan IDs and versions affect counts. Discovery, client framing, inference, retries, billing and disk time are outside the task totals.
 

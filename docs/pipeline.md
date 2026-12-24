@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-**[New in v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0)**. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process runs the steps in order. Review the source of the plan, every path and each intended side effect. File contents are data.
+The **[v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process runs the steps in order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
@@ -89,7 +89,7 @@ The second command previews two edits to the extracted `targets.json`. It propos
 - Use `array:"/targets"` with `query` for a nested array. Omit `array` for a top-level array. Set `as:"json"` for a file with no extension. `count:true` allows any number of matches. `return:"ref"` requires one object or fails with `MATCH_COUNT`. To copy an entire array use `read`. Concatenating objects would produce invalid JSON. Ordinary JSON documents are limited to 32 MiB, with an 8 MiB limit per object processed by the query.
 - Group changes to one original inside an `edit` step's `edits` list. Combine literal and line operations, or use only JSON Pointers, or only byte ranges. Up to 64 changes are allowed, or 4,096 for byte-only batches. MCP caps inline edit values at 64 KiB in total. Coordinates address the original. Overlaps fail. Committing the group stages one complete result. Separate steps are never automatically combined.
 - After authorization and review, remove `dry_run` and `show_changes` and supply the reviewed `if_plan`. Keep the path, edits and backup name. Later steps check `version` for the published file and `backup_version` for the backup. An unchanged result leaves the file in place and creates no backup.
-- In v0.9.0-dev.1 a literal-only `edit` step can use `"replace":[["old","new"],["x","y"]]` instead of `edits`. Each old string must occur once in the original. `compact:true` shortens the receipt. Preview and commit remain separate runs. Use a direct edit for `verify` or a direct `io_edit` call for session `reuse`. Neither flag is accepted in a pipeline step.
+- In v0.9.0 a literal-only `edit` step can use `"replace":[["old","new"],["x","y"]]` instead of `edits`. Each old string must occur once in the original. `compact:true` shortens the receipt. Preview and commit remain separate runs. Use a direct edit for `verify` or a direct `io_edit` call for session `reuse`. Neither flag is accepted in a pipeline step.
 
 ### Reducing repeated I/O
 
@@ -149,7 +149,7 @@ On selections, `expect_count` accepts a nonnegative integer or an earlier select
 
 ## Preview and recovery
 
-**v0.9.0-dev.1 · Preview two replacements in the sample log.** From the project root pass this plan to `pipeline --stdin`, or save it as `preview.json` and run `.\spanpaw.exe pipeline --file preview.json`.
+**v0.9.0 · Preview two replacements in the sample log.** From the project root pass this plan to `pipeline --stdin`, or save it as `preview.json` and run `.\spanpaw.exe pipeline --file preview.json`.
 
 ```json
 {"steps":[

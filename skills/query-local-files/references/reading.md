@@ -18,7 +18,7 @@ Check `coverage`, `truncated` and `truncation_reasons`. If the first row might b
 
 ## Repeated rows · 多行结果
 
-Use `count` for one total or `locations` for positions. When you need the values too, v0.9.0-dev.1 adds `packed` for lines and records. Check that the tool lists it. Older tools accept the same request without `packed`.
+Use `count` for one total or `locations` for positions. When you need the values too, v0.9.0 adds `packed` for lines and records. Check that the tool lists it. Older tools accept the same request without `packed`.
 
 ```json
 {"name":"io_query","arguments":{"resource":"traffic.jsonl","pointers":true,"select":["request","/http/status","service"],"packed":true,"compact":true}}

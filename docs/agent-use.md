@@ -8,9 +8,9 @@
 >
 > Identify the failed web request in the sample PDF, spreadsheet and log. Return the ID, status and locations. Do not write files.
 
-在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1 和 v0.8.0都支持下列只读调用。
+在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1、v0.8.0 和 v0.9.0 都支持下列只读调用。
 
-Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with both v0.7.1 and v0.8.0.
+Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with v0.7.1, v0.8.0 and v0.9.0.
 
 ```powershell
 .\spanpaw.exe --version
@@ -56,9 +56,9 @@ This prints local settings. Merge the entry into your configuration and restart 
 
 ## 先减少重复输入 · Avoid repeating arguments
 
-**v0.9.0-dev.1 源码版**。先检查程序版本与工具字段。下载的 v0.8.0 仍可用原来的按项读取和 `edits`。无需加载全部 MCP 工具，按任务给出最小工具集即可。
+**v0.9.0 预览版**。先检查程序版本与工具字段。用 v0.8.0 时可保留原来的按项读取和 `edits`。按任务启用需要的 MCP 工具。
 
-**v0.9.0-dev.1 source build**. Check the version and listed fields. The v0.8.0 download supports the original per-item layout and `edits`. Load only the MCP tools needed for the task.
+**v0.9.0 preview**. Check the version and listed fields. On v0.8.0 use per-item results and `edits`. Enable only the MCP tools needed for the task.
 
 | 需求 / Goal | 调用 / Call | 如何检查 / Check |
 | --- | --- | --- |
@@ -73,23 +73,23 @@ Stop after preview if that is all the user requested. `reuse` retains arguments 
 
 ## 在本项目里查证 · Verify this project’s own claims
 
-下面使用当前源码中的报告。用 v0.8.0 便携包时，将第二条命令的文件名换成 `agent-interface-v0.8.0.json`。第一条在两份 README 中查找已知单元格。第二条读速查用量，第三条只取性能报告中的三个字段。
+下列报告随 v0.9.0 源码和便携包提供。用 v0.8.0 便携包时，将第二条命令的文件名换成 `agent-interface-v0.8.0.json`。第一条在两份 README 中查找已知单元格。第二条读速查用量，第三条只取性能报告中的三个字段。
 
-Use the current checkout for these reports. In the v0.8.0 kit substitute `agent-interface-v0.8.0.json` in the second command. Locate a workbook reference across both homepages, read the brief’s token count and select three fields from the scaling test.
+These reports are in both the v0.9.0 source and the portable kit. In the v0.8.0 kit substitute `agent-interface-v0.8.0.json` in the second command. Locate a workbook reference across both homepages, read the brief’s token count and select three fields from the scaling test.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.0-dev.1.json --path /costs/agent/tokens --compact
+.\spanpaw.exe read examples/agent-interface-v0.9.0.json --path /costs/agent/tokens --compact
 .\spanpaw.exe query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-v0.9.0-dev.1 速查共 16 个模板、429 token。v0.8.0 为 404 token，两次均含末尾换行。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。
+v0.9.0 速查共 16 个模板、429 token。v0.8.0 为 404 token，两次均含末尾换行。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。
 
-The v0.9.0-dev.1 brief has 16 templates in 429 tokens. The v0.8.0 brief used 404 tokens. Both counts include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
+The v0.9.0 brief has 16 templates in 429 tokens. The v0.8.0 brief used 404 tokens. Both counts include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
 
-## v0.8.0 · 复用原文并核验 / Verify an exact export
+## 从 v0.8.0 起可复用原文并核验 / Verify an exact export since v0.8.0
 
 审阅[计划](../examples/verified-export.json)并确认允许在当前目录新建 `failed.jsonl`。检查 `committed` 后再决定是否重试。[中文说明](pipeline.zh-CN.md)
 
@@ -119,9 +119,9 @@ Use `--parallel-reads` on read-only servers for a small independent read during 
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-v0.9.0-dev.1 的 Skill 有 43 个示例，覆盖全部 8 个工具，包含打包读取、打包查询和两次调用的编辑审批。v0.8.0 便携包有 39 个示例。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+v0.9.0 的 Skill 有 43 个示例，覆盖全部 8 个工具，包含打包读取、打包查询和两次调用的编辑审批。v0.8.0 便携包有 39 个示例。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
 
-The v0.9.0-dev.1 skill has 43 examples across all eight tools, including packed reads and queries and a two-call reviewed edit. The v0.8.0 kit has 39 examples. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+The v0.9.0 skill has 43 examples across all eight tools, including packed reads and queries and a two-call reviewed edit. The v0.8.0 kit has 39 examples. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
 
 <details>
 <summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>

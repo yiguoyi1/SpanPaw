@@ -4,7 +4,7 @@
 <p align="center"><sub>Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders.</sub></p>
 
 <p align="center">
-  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0">v0.9.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.mcpb">MCPB</a>
 </p>
 
 # SpanPaw user guide
@@ -17,12 +17,12 @@ Read, search and edit local files from a terminal or an AI assistant. The CLI wo
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>
 
-<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SHA256SUMS">SHA-256</a></p>
+<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SHA256SUMS">SHA-256</a></p>
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.8.0-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -44,7 +44,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Use `--version` to distinguish the v0.8.0 download from v0.9.0-dev.1 in this checkout. Extract kit upgrades to a fresh directory.
+On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` and check for `spanpaw 0.9.0`.
 
 </details>
 
@@ -540,20 +540,20 @@ You can script each task. SpanPaw puts **position, version, coverage and outcome
 
 ### We use SpanPaw on this repository
 
-To update these pages we located old figures with `search`, reviewed each change with `edit --dry-run`, applied it with `--if-plan` and checked the saved bytes. Try these in the current checkout. In the v0.8.0 kit use `agent-interface-v0.8.0.json` in the second command.
+To update these pages we located old figures with `search`, reviewed each change with `edit --dry-run`, applied it with `--if-plan` and checked the saved bytes. Try these commands in the v0.9.0 kit or source directory.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.0-dev.1.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.0.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 429 tokens in this development build and 404 in v0.8.0.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 429 tokens in v0.9.0 and 404 in v0.8.0.
 
 ### Let the agent send the text once
 
-**v0.9.0-dev.1 development build** · Build from this checkout for the options below. Downloads above still point to v0.8.0.
+**New in v0.9.0** · Read consecutive lines with one starting number. Preview multiple edits together and reuse the reviewed arguments on approval. Try these commands in the kit. The samples stay unchanged.
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
@@ -565,7 +565,7 @@ The first command locates the first mention of the cell in both files and report
 - **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
 - **Keep search positions and project columns.** Read search results in `columns` order. `[4,74,140,…]` locates line 4 at source bytes `[74,140)`. The first query item `[1,[0,503,"api"]]` gives row 1 and its values in `value_fields` order. A missing field keeps the object keyed so it remains distinct from `null`. Keep `--packed --compact` on later pages.
 - **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint. Check `changes_omitted` beyond eight preview entries. An error’s `edit_index` counts from 1 in input order.
-- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested.
+- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.0.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
 
 **Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
 
@@ -1001,7 +1001,7 @@ $plan | .\spanpaw.exe pipeline --stdin --max-ranges 1
 
 Expect `count=1`, `ranges=1` and `bytes=66` in `results.hits`. An empty `committed` list confirms no writes. The reference expires at the end of this call.
 
-**New in v0.8.0** · Filter, export and verify the bytes in one call. Review the [three-step plan](examples/verified-export.json) first and authorize creation of `failed.jsonl` in the current directory. The v0.7.1 download has no pipeline command.
+**Available since v0.8.0** · Filter, export and verify the bytes in one call. Review the [three-step plan](examples/verified-export.json) first and authorize creation of `failed.jsonl` in the current directory. The v0.7.1 download has no pipeline command.
 
 ```powershell
 .\spanpaw.exe --version
@@ -1099,7 +1099,7 @@ These commands assume an existing `out` subdirectory inside `workspace`. They on
 2. Preview with `dry_run:true`. Include `show_changes:true` only when values can be shared. Check the location, count and output path. Stop for preview-only requests.
 3. After approval keep the arguments, remove `dry_run` and `show_changes`, and pass `plan` as `if_plan`. Verify `committed`, the output version and the saved contents. Inspect files after a conflict or interruption.
 
-CLI `--root` scopes paths. MCP defaults to read-only. The [43 tested skill examples](tools/check_skill.py) in this checkout cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.8.0 kit has 39.
+CLI `--root` scopes paths. MCP defaults to read-only. The [43 tested skill examples](tools/check_skill.py) in v0.9.0 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.8.0 kit has 39.
 
 </details>
 
@@ -1202,10 +1202,10 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.9.0-dev.1 entry point | Measured | When to use it |
+| v0.9.0 entry point | Measured | When to use it |
 | --- | ---: | --- |
 | `help --agent` | **429 tokens** | 16 CLI templates |
-| `SKILL.md` | **590 tokens** | Tool choice, completion, approval and recovery |
+| `SKILL.md` | **588 tokens** | Tool choice, completion, approval and recovery |
 | `--tools read` | **630 tokens** | Read by position |
 | `--tools read,search` | **1164 tokens** | Find a match and read its source |
 | Default MCP | **2334 tokens** | Five read-only tools |
@@ -1213,7 +1213,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 | Also add `--allow-edit` | **4027 tokens** | All seven regular tools |
 | With edit grants select only `--tools edit` | **990 tokens** | Preview, commit and verify through `io_edit` |
 
-Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 386 tokens with search or 592 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [Development snapshot](examples/agent-interface-v0.9.0-dev.1.json) · [v0.8.0 snapshot](examples/agent-interface-v0.8.0.json) · [Agent reference](llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 386 tokens with search or 592 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.0 snapshot](examples/agent-interface-v0.9.0.json) · [v0.8.0 snapshot](examples/agent-interface-v0.8.0.json) · [Agent reference](llms.txt)
 
 </details>
 
@@ -1280,7 +1280,7 @@ With `--write-root out --tools query,search,write,diff,pipeline --structured-onl
 <details>
 <summary><strong>How do we check our own numbers using SpanPaw?</strong></summary>
 
-From the v0.8.0 checkout or portable kit, query the two bundled development benchmark reports directly.
+From the v0.9.0 checkout or portable kit, query the two bundled development benchmark reports directly.
 
 ```powershell
 $r = 'examples/edits-v0.8.0-dev.1.json'

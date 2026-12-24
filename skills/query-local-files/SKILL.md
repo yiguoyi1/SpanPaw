@@ -22,7 +22,7 @@ Use `io_write` for one export. Filters copy entire records. Use a listed `io_pip
 
 Prefer a new output. Preview edits with `dry_run`. Check scope, count and values. **Stop for preview-only requests.** On approval repeat paths, selectors and guards, replacing `dry_run` and `show_changes` with `if_plan` from `plan`. Verify the result. Never retry an uncertain commit blindly. See [writing and recovery](references/writing.md).
 
-## If advertised (v0.9.0-dev.1)
+## When available (v0.9.0+)
 
 - For many lines or records use `packed` and `compact`. Consecutive lines start at `first_line`. Decode arrays by `columns` and dense projections by `value_fields`.
 - For distinct literal edits send `replace` pairs. On MCP opt into `reuse` on preview and approval to repeat just paths and `if_plan`. Add `verify` on approval for full byte readback.

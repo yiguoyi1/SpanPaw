@@ -7,8 +7,8 @@ Use the same selectors for local files, directories and standard streams. The CL
 | Check `spanpaw --version` first | Available entry points |
 | --- | --- |
 | [v0.7.1 previous preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
-| [v0.8.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads. The current brief has 16 templates |
-| v0.9.0-dev.1 · source build | Adds packed line and record results, literal pairs and verified edits. Check listed options before using them with a downloaded preview |
+| [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads |
+| [v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | Adds packed reads and queries, literal replacement pairs, MCP preview reuse and verified edits. The agent brief has 16 templates |
 
 ## First session with an agent
 
@@ -95,7 +95,7 @@ Text views recognize UTF-8 and marked UTF-16LE or UTF-16BE. Inspect a file to se
 - `diff` compares matching positions, using bytes by default. An inserted line can shift every later match. The lines view treats LF and CRLF as equivalent. Byte differences use `left_b64` and `right_b64`. Comparing one byte present on both sides costs two scan bytes. All fragments of a run keep the same range. A smaller scan allowance can return `partial` if it cannot reread the run. Restart an in-progress byte diff fragment from 0.3.0 because its cursor lacks the run length.
 - Use `diff a.bin b.bin --packed --compact` for scattered byte changes. Decode the two Base64 strings and pair their bytes by index with the absolute zero-based positions in `at.offsets`. For example, `[0,2,4]` names exactly three changed bytes. Contiguous changes and a missing side at EOF still use half-open `at.start` and `at.end`. Reassemble fragments first. Keep `--packed` when resuming.
 
-### Keep line numbers without repeating them · v0.9.0-dev.1
+### Keep line numbers without repeating them · v0.9.0
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
@@ -445,7 +445,7 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 
 Expect `True`. Restoration retains the backup and restores the original bytes. File identity and timestamps can change. To deliver an edited copy directly, use `edit --output candidate.json`. This requires an unused destination and excludes `--backup`.
 
-### Preview two literal changes and verify a new copy · v0.9.0-dev.1
+### Preview two literal changes and verify a new copy · v0.9.0
 
 Pick an unused output name. Each of the 1–64 old strings must match exactly once in the original. Matches cannot overlap. A new string never becomes input to another pair. For repeated occurrences of one literal use `--old`, `--new` and `--expect-matches`. Use `--edits -` for mixed selectors or complex quoting.
 
@@ -607,7 +607,7 @@ From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `p
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
-In the v0.9.0-dev.1 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
+In the v0.9.0 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
 `--tools inspect,query` restricts both listing and dispatch. With an explicit list, pair `--write-root` with `write` or `edit`. The `edit` tool also requires `--allow-edit`. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
@@ -692,7 +692,7 @@ The [command and option reference](#option-reference) maps CLI commands to MCP t
 
 ### Read a configuration while a scan is running
 
-For a read-only v0.8.0 server with a client that matches replies by JSON-RPC `id`, run the following in the portable directory.
+For a read-only server running v0.8.0 or later with a client that matches replies by JSON-RPC `id`, run the following in the portable directory.
 
 ```powershell
 .\spanpaw.exe mcp --root examples --tools inspect,read,search,query,pipeline --parallel-reads --print-config
@@ -728,7 +728,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 - MCP has no separate sample or next tool. Use `io_read` with `limit` for a short read. Continue on the original tool with `cursor`. Some MCP views also accept a `range` object.
 - A dash means there is no matching MCP argument. Server startup switches belong in the client configuration. Creation, edits and plans have separate tool and grant checks.
 - v0.8.0 adds `pipeline` and `mcp --parallel-reads`. CLI plans use `--file` or `--stdin`. MCP `io_pipeline` accepts `steps` and optional `return` directly. [Steps and limits](pipeline.md)
-- v0.9.0-dev.1 adds `packed` to line and record pages and `replace`, `compact` and `verify` to edits. `reuse` is only advertised by `io_edit` when enabled.
+- v0.9.0 adds `packed` to line and record pages and `replace`, `compact` and `verify` to edits. `reuse` is only advertised by `io_edit` when enabled.
 - `inspect` has no `--compact`. Check `truncated` on field discovery. To retrieve a value, use `read --path` or a position. Group disjoint changes in `edits` relative to the same original.
 
 <!-- spanpaw:options -->
@@ -905,7 +905,7 @@ Check `state` and `exact` first. Omission fields point to positions in the selec
 
 ## Check units, identifiers and equations
 
-v0.8.0 includes these v0.6.1 fixes. Read previously affected files again.
+v0.9.0 includes these v0.6.1 fixes. Read previously affected files again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.

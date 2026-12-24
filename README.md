@@ -4,7 +4,7 @@
 <p align="center"><sub>Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。</sub></p>
 
 <p align="center">
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0">v0.9.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.mcpb">MCPB</a>
 </p>
 
 # SpanPaw 使用说明
@@ -17,12 +17,12 @@
 <details>
 <summary><strong>下载、校验和源码编译步骤</strong></summary>
 
-<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SHA256SUMS">SHA-256</a></p>
+<p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SHA256SUMS">SHA-256</a></p>
 
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.0/SpanPaw-v0.9.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell
-$zip = 'SpanPaw-v0.8.0-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -44,7 +44,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。用 `--version` 区分上方下载的 v0.8.0 和当前源码的 v0.9.0-dev.1。升级便携包时解压到新目录。
+macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 确认显示 `spanpaw 0.9.0`。
 
 </details>
 
@@ -540,20 +540,20 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 ### 这个仓库也用 SpanPaw 维护
 
-整理两份 README 时，我们用 `search` 查找旧数据，用 `edit --dry-run` 预览每处修改，再按 `--if-plan` 提交并核对落盘字节。下面这两条可以在当前源码目录试。使用上方 v0.8.0 便携包时，把第二条的文件名换成 `agent-interface-v0.8.0.json`。
+整理两份 README 时，我们用 `search` 查找旧数据，用 `edit --dry-run` 预览每处修改，再按 `--if-plan` 提交并核对落盘字节。下面两条命令在 v0.9.0 便携包和源码目录都能用。
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.0-dev.1.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.0.json `
   --path /costs/agent/tokens --compact
 ```
 
-第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，开发版是 429 token，v0.8.0 是 404 token。
+第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.9.0 是 429 token，v0.8.0 是 404 token。
 
 ### 让 Agent 少抄一遍原文
 
-**v0.9.0-dev.1 开发版** · 下面的选项需要从当前源码构建。上方下载链接仍为 v0.8.0。
+**v0.9.0 新功能** · 多行读取只记一次起始行号。多处修改可以一次预览，批准时复用已核对的参数。下面的命令都可在便携包内试用，不改动样例。
 
 ```powershell
 .\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
@@ -564,8 +564,8 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 - **读 3 行，只记 1 个起点。** `first_line=2`，`items[2]` 的错误就在第 4 行。读取本项目 `src/read.rs` 前 50 行，每次上限 350 token，按行返回对象需要 4 次，打包后需要 2 次。行号和空行都能还原。
 - **搜索和查表也能打包。** 按 `columns` 解读搜索结果，`[4,74,140,…]` 表示第 4 行的原始字节区间 `[74,140)`。查询的第一项 `[1,[0,503,"api"]]` 表示第 1 条记录，内层值按 `value_fields` 排列。缺字段时保留带键的对象，能区分缺失和 `null`。跨页保留 `--packed --compact`。
-- **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。 预览最多列出 8 处，检查 `changes_omitted`。报错中的 `edit_index` 从 1 开始，指向输入顺序。
-- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。
+- **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。预览最多列出 8 处，检查 `changes_omitted`。报错中的 `edit_index` 从 1 开始，指向输入顺序。
+- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。 在[随包实测](examples/agent-cost-v0.9.0.json)中，64 处替换的批准请求中位数为 **40 token**，含工具名和参数。
 
 **如何确认写入结果？** 获准后，CLI 编辑可在 `--if-plan` 后带上计划值并加 `--verify`。若收到 `VERIFY_FAILED` 且 `committed:true`，先检查已经写出的文件，避免重复修改。MCP 的 `reuse` 只在同一进程内有效，限 5 分钟、一次提交尝试。收到 `PLAN_EXPIRED` 时重新预览并确认。
 
@@ -1001,7 +1001,7 @@ $plan | .\spanpaw.exe pipeline --stdin --max-ranges 1
 
 `results.hits` 应有 `count=1`、`ranges=1` 和 `bytes=66`。`committed=[]` 表示没有提交写入。引用随本次调用结束而失效。
 
-**v0.8.0 新功能** · 一次调用完成筛选、导出和逐字节复查。先审阅[三步计划](examples/verified-export.json)，确认允许在当前目录新建 `failed.jsonl`。旧版 v0.7.1 不含这个命令。
+**从 v0.8.0 起可用** · 一次调用完成筛选、导出和逐字节复查。先审阅[三步计划](examples/verified-export.json)，确认允许在当前目录新建 `failed.jsonl`。旧版 v0.7.1 不含这个命令。
 
 ```powershell
 .\spanpaw.exe --version
@@ -1099,7 +1099,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 2. 预览传 `dry_run:true`。只有允许展示值时才加 `show_changes:true`。核对位置、数量和副本路径。如果只要求预览，到此停止。
 3. 获准提交后保持原参数，移除 `dry_run` 与 `show_changes`，把 `plan` 作为 `if_plan` 传回。检查 `committed`、目标版本和实际内容。遇到冲突或中断先复查文件。
 
-CLI 的 `--root` 限制路径范围。MCP 默认只读。当前源码的 [43 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.8.0 便携包有 39 个。
+CLI 的 `--root` 限制路径范围。MCP 默认只读。v0.9.0 的 [43 个 Skill 示例](tools/check_skill.py)覆盖[读取](skills/query-local-files/references/reading.md)、[修改和恢复](skills/query-local-files/references/writing.md)以及可选流水线。v0.8.0 便携包有 39 个。
 
 </details>
 
@@ -1202,10 +1202,10 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 <details>
 <summary><strong>CLI、Skill 和 MCP 各自的接入成本</strong></summary>
 
-| v0.9.0-dev.1 入口 | 实测 | 适合的任务 |
+| v0.9.0 入口 | 实测 | 适合的任务 |
 | --- | ---: | --- |
 | `help --agent` | **429 token** | 16 条命令模板 |
-| `SKILL.md` | **590 token** | 选择工具、核对进度、审批与恢复 |
+| `SKILL.md` | **588 token** | 选择工具、核对进度、审批与恢复 |
 | `--tools read` | **630 token** | 只按位置读取 |
 | `--tools read,search` | **1164 token** | 在文件中定位，再回读原文 |
 | 默认 MCP | **2334 token** | 五个只读工具 |
@@ -1213,7 +1213,7 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 | 再加 `--allow-edit` | **4027 token** | 开放全部七个常规工具 |
 | 编辑授权下只选 `--tools edit` | **990 token** | 只用 `io_edit` 预览、提交并核验 |
 
-用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 386 token，搭配查询、搜索、写入和比较时为 592 token。会话说明、协议和客户端处理另计。[开发版快照](examples/agent-interface-v0.9.0-dev.1.json) · [v0.8.0 快照](examples/agent-interface-v0.8.0.json) · [Agent 速查](llms.txt)
+用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 386 token，搭配查询、搜索、写入和比较时为 592 token。会话说明、协议和客户端处理另计。[v0.9.0 快照](examples/agent-interface-v0.9.0.json) · [v0.8.0 快照](examples/agent-interface-v0.8.0.json) · [Agent 速查](llms.txt)
 
 </details>
 
@@ -1280,7 +1280,7 @@ Windows x64，每个命令启动新进程。前 4 项各 21 轮，最后一项 6
 <details>
 <summary><strong>我们怎么用 SpanPaw 核对上面这张表？</strong></summary>
 
-在 v0.8.0 仓库或便携包的根目录，直接从随包的两份开发版基准记录中取数。
+在 v0.9.0 仓库或便携包的根目录，直接从随包的两份开发版基准记录中取数。
 
 ```powershell
 $r = 'examples/edits-v0.8.0-dev.1.json'
