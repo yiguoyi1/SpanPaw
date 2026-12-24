@@ -148,7 +148,7 @@ def build(exe, output, source=False):
                  "tools/check_multiformat.py", "tools/office_cases.py", "tools/check_vision.py",
                  "tools/render_evidence.py", "tools/readme_charts.py", "tools/check_handoff.py",
                  "tools/check_examples.py", "tools/check_edits.py", "tools/check_document_edits.py",
-                 "tools/check_codex.py", "tools/check_agent_workflows.py", "tools/check_workflow.py",
+                 "tools/check_codex.py", "tools/check_agent_cost.py", "tools/check_agent_workflows.py", "tools/check_workflow.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py", "tools/compare_edits.py",
                  "tools/check_full_read.py", "tools/check_crlf.py", "tools/compare_documents.py", "tools/MeasureNative.cs",
                  "tools/compare_previews.py", "tools/PreviewNative.cs",

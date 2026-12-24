@@ -39,6 +39,8 @@ MCP_QUERY = {"name": "io_query", "arguments": {
 PROFILES = {
     "default": [], "read": ["--tools", "read"], "query": ["--tools", "query"],
     "create": ["--write-root", "out"], "edit": ["--write-root", "out", "--allow-edit"],
+    "find": ["--tools", "read,search", "--structured-only"],
+    "edit_only": ["--write-root", "out", "--allow-edit", "--tools", "edit", "--structured-only"],
     "verified_export": ["--write-root", "out", "--tools", "query,diff,write,pipeline"],
 }
 
@@ -84,7 +86,11 @@ def interfaces(exe, root, version, recount):
         names = [t["name"] for t in tools]
         profiles[key] = {"args": options, "tools": names}
         check(("io_pipeline" in names) == (key == "verified_export"), key)
-        check(("io_write" in names) == ("--write-root" in options), key)
+        if "--tools" in options:
+            selected = options[options.index("--tools") + 1].split(",")
+            check(sorted(names) == sorted("io_" + op for op in selected), f"Wrong grants for {key}")
+        else:
+            check(("io_write" in names) == ("--write-root" in options), key)
         check(("io_edit" in names) == ("--allow-edit" in options), key)
         costs[key] = metric(key, compact(tools))
         costs[key + "_instructions"] = metric(key + "_instructions", info["instructions"].encode())
@@ -102,17 +108,73 @@ def interfaces(exe, root, version, recount):
     check(costs["skill"]["tokens"] <= 700, "Move detailed skill recipes to references")
     check(costs["default"]["tokens"] <= 2500 and costs["edit"]["tokens"] <= 4096,
           "Check MCP tool descriptions and schema sizes")
+    check(costs["find"]["tokens"] < costs["default"]["tokens"] * .6
+          and costs["edit_only"]["tokens"] < costs["edit"]["tokens"] * .35,
+          "Review the small tool sets for search or guarded edits")
     return recorded, {"version": version, "encoding": "o200k_base",
                       "templates": brief.count(b"\nspanpaw "), "profiles": profiles, "costs": costs}
 
 
+def verify_short_calls(exe, root):
+    """Replay the development recipes on disposable copies of the bundled samples."""
+    samples = root / "examples"
+    source = (samples / "build.log").read_bytes()
+    page = cli(exe, root, "read", "examples/build.log", "--lines", "2-4", "--packed", "--compact")
+    check(page["first_line"] == 2 and page["items"] == source.decode().splitlines()[1:4]
+          and page["state"] == "done", "Guide line numbers changed")
+    args = ["edit", "examples/build.log", "--output", "reviewed.log", "--replace", "ERROR", "WARN",
+            "--replace", "telemetry", "metrics", "--compact"]
+    preview = cli(exe, root, *args, "--dry-run")
+    copy = root / "reviewed.log"
+    check(not copy.exists() and not preview["committed"] and preview["change_count"] == 2
+          and preview["spans"] == [[34, 43, 7], [74, 79, 4]] and preview["result_bytes"] == 183,
+          "Unexpected two-pair preview")
+    receipt = cli(exe, root, *args, "--if-plan", preview["plan"], "--verify")
+    expected = source.replace(b"ERROR", b"WARN").replace(b"telemetry", b"metrics")
+    check(receipt["verified"] and receipt["committed"] and copy.read_bytes() == expected
+          and (samples / "build.log").read_bytes() == source, "Wrong copy after reviewed edit")
+    for profile in ("find", "edit_only"):
+        flags = PROFILES[profile]
+        config = command(exe, root, "mcp", "--root", "examples", *flags, "--print-config", "--client", "codex")
+        check(all(compact(flag) in config for flag in flags), f"Incomplete {profile} configuration")
+    return {"lines": len(page["items"]), "verified_copy_bytes": len(expected)}
+
+
+def check_payloads(snapshot, table):
+    version = snapshot["version"]
+    path = ROOT / "examples" / f"agent-cost-v{version}.json"
+    data = json.loads(path.read_bytes())
+    check(data["version"] == version and data["encoding"] == snapshot["encoding"]
+          and data["edit_calls"] == 2 and data["edit_rounds"] >= 5, "Stale tool payload report")
+
+    def row(entries):
+        text = "| " + " | ".join(map(str, entries)) + " |"
+        check(text in table, f"Stale measurement in docs/benchmarks.md. Expected {text}")
+
+    for file, tool in (("tools/check_examples.py", "rg"), ("src/read.rs", "rg"), ("examples/traffic.jsonl", "jq")):
+        r = data["reads"][file]
+        row([f"`{file}`", r["items"], r["objects"]["total"], r["packed"]["total"], f"`{tool}` {r[tool]['total']}"])
+        if tool == "rg":
+            values = [r[k + "_350"] for k in ("objects", "packed")]
+            row([f"`{file}`", *[f"{v['calls']} / {v['total']}" for v in values]])
+    for label, result in data["mcp_query"].items():
+        row([f"`{label}`", result["input"], result["structured"], result["reply_bytes"], result["reply_tokens"]])
+    for n in ("1", "8", "24", "64"):
+        e = data["edits"][n]
+        row([n, e["python"]["total"], e["edits"]["total"], e["pairs"]["total"],
+             e["reuse"]["total"], e["compact"]["total"], e["compact"]["apply_input"]])
+
+
 def check_costs(snapshot):
     table = (ROOT / "docs/benchmarks.md").read_text("utf8")
+    check_payloads(snapshot, table)
     costs = snapshot["costs"]
     for key, label in (("agent", "help --agent"), ("skill", "skills/query-local-files/SKILL.md"),
                        ("llms", "llms.txt"), ("read", "--tools read"), ("query", "--tools query"),
                        ("default", None), ("create", "--write-root out"),
                        ("edit", "--write-root out --allow-edit"),
+                       ("find", " ".join(PROFILES["find"])),
+                       ("edit_only", " ".join(PROFILES["edit_only"])),
                        ("verified_export", "--write-root out --tools query,diff,write,pipeline")):
         title = f"\x60{label}\x60" if label else "默认只读 / Default read-only"
         extra = costs.get(key + "_instructions", {}).get("tokens", "—")
@@ -153,7 +215,8 @@ def check_pages(snapshot):
                          '--where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median '
                          '--offsets --compact'):
                 check(prefix + args in flat, f"Missing repository example in {page}: {args}")
-            for key in ("agent", "skill", "default", "read", "create", "edit", "pipeline_search", "pipeline_export"):
+            for key in ("agent", "skill", "default", "read", "create", "edit", "find", "edit_only",
+                        "pipeline_search", "pipeline_export"):
                 n = snapshot["costs"][key]["tokens"]
                 check(re.search(rf"(?<!\d){n} tokens?\b", raw), f"Stale {key} cost in {page}")
 
@@ -467,6 +530,7 @@ def main():
         if snapshot:
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
+            report["short_calls"] = verify_short_calls(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 
 

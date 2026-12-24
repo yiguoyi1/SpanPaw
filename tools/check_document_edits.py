@@ -61,7 +61,8 @@ def verify(exe, work):
         counters["preview_bytes"][output] = size
         require(not plan["committed"] and not (work / output).exists(), "Preview created output")
         require("before" not in plan["changes"][0], "Unrequested snippet")
-        saved, _ = cli(*base, "--if-plan", plan["plan"])
+        saved, _ = cli(*base, "--if-plan", plan["plan"], "--verify")
+        require(saved["verified"], "Result was not read back")
         require(saved["committed"] and saved["bytes_written"] == (work / output).stat().st_size,
                 "Wrong output size")
         require(src.read_bytes() == before, "Source modified")

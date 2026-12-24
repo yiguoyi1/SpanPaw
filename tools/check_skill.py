@@ -11,7 +11,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from check_edits import Workspace
+from check_edits import Workspace, structured_session
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,10 +40,18 @@ def check(ws, skill):
         shutil.copyfile(ROOT / "examples" / name, ws.root / name)
     out = ws.root / "out"
     out.mkdir()
+    with structured_session(ws.binary, ws.root, "--write-root", "out", "--allow-edit") as session:
+        return replay(ws, skill, session, fixtures, out)
+
+
+def replay(ws, skill, session, fixtures, out):
     values, results = {}, []
 
     def call(tool, args):
-        reply, = ws.mcp((tool, args), pipeline=tool == "io_pipeline")
+        if tool == "io_pipeline":
+            reply, = ws.mcp((tool, args), pipeline=True)
+        else:
+            reply = session(tool, args)
         assert reply.get("state") in {"done", "more"}, (tool, args, reply)
         return reply
 
@@ -56,7 +64,10 @@ def check(ws, skill):
             values["<read.version>"] = reply["version"]
         if args.get("dry_run"):
             assert reply["committed"] is False and reply["bytes_written"] == 0
-            if reply["mode"] == "image":
+            if args.get("replace"):
+                assert reply["change_count"] == len(args["replace"]) == 2
+                assert reply["spans"] == [[34, 43, 7], [74, 79, 4]]
+            elif reply["mode"] == "image":
                 assert (reply["width"], reply["height"], reply["change_count"]) == (4, 6, 3)
                 assert reply["format"] == "webp" and not reply["metadata_copied"]
             else:
@@ -68,6 +79,8 @@ def check(ws, skill):
             values["<preview.plan>"] = reply["plan"]
         elif tool in {"io_edit", "io_write"}:
             assert reply["committed"] is True and reply["version"]
+            if args.get("verify"):
+                assert reply["verified"]
             if "backup" in args:
                 assert reply["changed"] and reply["backup_version"]
                 values["<edit.version>"] = reply["version"]
@@ -90,6 +103,18 @@ def check(ws, skill):
         return match
 
     assert {t for t, _, _ in results} == ALL
+    log = find("io_read", resource="build.log", packed=True)
+    assert log["first_line"] == 2 and log["state"] == "done"
+    assert log["items"] == (ws.root / "build.log").read_text("utf8").splitlines()[1:4]
+    packed = find("io_query", packed=True)
+    assert packed["columns"] == ["row", "value"]
+    assert packed["value_fields"] == ["request", "/http/status", "service"]
+    assert packed["items"][0] == [1, [0, 503, "api"]]
+    assert len(packed["items"]) == 24 and packed["state"] == "done"
+    updated = find("io_edit", reuse=True, verify=True)
+    assert updated["resource"] == "out/build.log" and updated["verified"]
+    original_log = (ws.root / "build.log").read_bytes()
+    assert (out / "build.log").read_bytes() == original_log.replace(b"ERROR", b"WARN").replace(b"telemetry", b"metrics")
     flow = find("io_pipeline")
     assert flow["committed"] == ["save"] and flow["completed"] == 3
     saved = flow["results"]["save"]

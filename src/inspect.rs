@@ -239,7 +239,7 @@ fn edit_hint(req: &Request, info: &Value) -> Value {
         "gzip"=>return json!({"next":"Inspect the uncompressed data with member and edit_hints.","member":info["member"]}),
         "binary"=>return json!({"next":"Check exact byte offsets with read. Use bytes plus base64 only for an intentional raw edit."}),
         "json"=>(json!({"path":"/<key>","json":"42"}),"Replace an existing JSON Pointer. Send the value as JSON source."),
-        _=>(json!({"old":"<source>","new":"<text>"}),"Exact match, unique by default. Also accepts a one-based lines range.")
+        _=>(json!({"old":"<source>","new":"<text>"}),"Unique literal. For multiple edits use replace pairs on the original, or edits with lines.")
     };
     example["resource"] = req.resource().into();
     if let Some(member) = req.member() {
@@ -247,5 +247,5 @@ fn edit_hint(req: &Request, info: &Value) -> Value {
     }
     example["dry_run"] = true.into();
     example["if_version"] = info["version"].clone();
-    json!({"preview":example,"note":note,"apply":"Review, remove dry_run and add if_plan from the preview. Keep output or backup identical."})
+    json!({"preview":example,"note":note,"apply":"After approval swap dry_run for if_plan. Keep paths fixed. Add verify for a full readback."})
 }

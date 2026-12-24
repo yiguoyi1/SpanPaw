@@ -46,6 +46,25 @@ impl<'a> Location<'a> {
         }
         Ok(())
     }
+    // Reopen the published name instead of hashing the temporary file twice.
+    // Check the same object before and after reading the full physical result.
+    fn readback(&self, scope: &Scope, expected: &Stamp, digest: [u8; 32]) -> Result<()> {
+        self.confirm(scope)?;
+        let (file, stamp) = scope.open_stamped(&self.path)?;
+        if &stamp != expected {
+            return Err(Fault::conflict());
+        }
+        let mut current = Original {
+            file,
+            stamp,
+            path: self.path.clone(),
+        };
+        if current.digest()? != digest {
+            return Err(Fault::conflict());
+        }
+        current.check(scope)?;
+        self.confirm(scope)
+    }
     fn dir(&self) -> Result<&Path> {
         self.path.parent().ok_or_else(Fault::denied)
     }
@@ -206,7 +225,7 @@ impl Staged {
         }
         Ok(Self { path, stamp })
     }
-    fn install(mut self, scope: &Scope, dst: &Location, overwrite: bool) -> Result<()> {
+    fn install(mut self, scope: &Scope, dst: &Location, overwrite: bool) -> Result<Stamp> {
         dst.confirm(scope)?;
         if Self::observed(scope, &mut self.path, self.stamp.file_id())? != self.stamp {
             return Err(Fault::conflict());
@@ -224,7 +243,7 @@ impl Staged {
         {
             return Err(Fault::unknown());
         }
-        Ok(())
+        Ok(self.stamp)
     }
 }
 
@@ -521,6 +540,21 @@ impl<'a> Destination<'a> {
                 receipt["dry_run"] = true.into();
             }
         }
+        if req.args.contains_key("compact") {
+            let fields = receipt.as_object_mut().expect("edit receipt");
+            fields.remove("op");
+            if req.s("output").is_none() && req.member().is_none() {
+                fields.remove("resource");
+            }
+        }
+        // The plan already has a digest of all intended output. Include the
+        // success flag in the budget calculation before any publication.
+        let readback = if req.args.contains_key("verify") {
+            receipt["verified"] = true.into();
+            Some(after.ok_or_else(Fault::conflict)?)
+        } else {
+            None
+        };
         if self.dry || !changed {
             receipt["committed"] = false.into();
             receipt["result_bytes"] = size.into();
@@ -535,8 +569,13 @@ impl<'a> Destination<'a> {
             }
             // Trim optional locations first, keeping the plan, total and an
             // explicit count of any omitted changes. Never truncate a patch.
+            let detail = if receipt.get("spans").is_some() {
+                "spans"
+            } else {
+                "changes"
+            };
             while !budget.fits(&receipt) {
-                let Some(items) = receipt.get_mut("changes").and_then(Value::as_array_mut) else {
+                let Some(items) = receipt.get_mut(detail).and_then(Value::as_array_mut) else {
                     return Err(Fault::budget());
                 };
                 if items.len() <= 1 {
@@ -548,6 +587,10 @@ impl<'a> Destination<'a> {
             }
             verify()?;
             self.check()?;
+            if let Some(digest) = readback {
+                let old = self.old.as_ref().ok_or_else(Fault::conflict)?;
+                self.dst.readback(self.scope, &old.stamp, digest)?;
+            }
             return Ok(receipt);
         }
         let staged = Staged::close(
@@ -561,6 +604,15 @@ impl<'a> Destination<'a> {
         if let Some(backup) = &self.backup {
             receipt["backup"] = backup.name.into();
         }
+        // Reserve both outcomes. A failed readback after publication must
+        // never turn into a generic budget error or an invitation to retry.
+        let check = if let Some(digest) = readback {
+            let failure = Fault::verification(req.s("backup"));
+            ensure_budget(budget, &failure.response("edit"))?;
+            Some((digest, failure))
+        } else {
+            None
+        };
         // A budget refusal is still reversible here, including the backup.
         ensure_budget(budget, &receipt)?;
         if self.backup.is_none() {
@@ -612,7 +664,8 @@ impl<'a> Destination<'a> {
         // Once created, never delete a backup on a later commit failure.
         // install re-resolves the destination and checks the held parent
         // immediately before publication. Check the original here as well.
-        self.old
+        let installed = self
+            .old
             .as_ref()
             .map_or(Ok(()), |old| old.check(self.scope))
             .and_then(|()| staged.install(self.scope, &self.dst, replacing))
@@ -622,6 +675,11 @@ impl<'a> Destination<'a> {
                 }
                 e
             })?;
+        if let Some((digest, failure)) = check {
+            self.dst
+                .readback(self.scope, &installed, digest)
+                .map_err(|_| failure)?;
+        }
         Ok(receipt)
     }
 }
@@ -629,6 +687,40 @@ impl<'a> Destination<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readback_reopens_the_destination_and_preserves_publication_on_failure() {
+        let tmp = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let dst = Location::open(&scope, "target", true).unwrap();
+        let mut temp = dst.temp(None).unwrap();
+        temp.write_all(b"saved").unwrap();
+        let saved = Staged::close(&scope, temp, 5, None)
+            .unwrap()
+            .install(&scope, &dst, false)
+            .unwrap();
+        let expected = Sha256::digest(b"saved").into();
+        dst.readback(&scope, &saved, expected).unwrap();
+        assert!(dst
+            .readback(&scope, &saved, Sha256::digest(b"other").into())
+            .is_err());
+        fs::rename(&dst.path, tmp.path().join("parked")).unwrap();
+        fs::write(&dst.path, b"saved").unwrap();
+        assert!(dst.readback(&scope, &saved, expected).is_err());
+        let e = Fault::verification(Some("original"));
+        let result = e.response("edit");
+        assert_eq!(e.exit, 6);
+        assert_eq!(result["state"], "unknown");
+        assert_eq!(result["committed"], true);
+        assert_eq!(result["verified"], false);
+        assert_eq!(result["backup"], "original");
+        assert_eq!(result["error"]["retryable"], false);
+    }
 
     #[test]
     fn closing_an_unpublished_copy_checks_length_and_keeps_cleanup() {

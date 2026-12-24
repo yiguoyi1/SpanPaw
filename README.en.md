@@ -494,16 +494,31 @@ You can script each task. SpanPaw puts **position, version, coverage and outcome
 
 ### We use SpanPaw on this repository
 
-We used `search` to find stale usage figures, `edit --dry-run` to review the changes and `--if-plan` to save these two READMEs. We then checked the saved bytes against the reviewed text with `diff`. Run these read-only commands in the v0.8.0 checkout or kit.
+To update these pages we located old figures with `search`, reviewed each change with `edit --dry-run`, applied it with `--if-plan` and checked the saved bytes. Try these in the current checkout. In the v0.8.0 kit use `agent-interface-v0.8.0.json` in the second command.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.8.0.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.0-dev.1.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first result gives the first cell reference in each file with its own version. The second reads a single number from our interface report. The brief measured 404 tokens.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 429 tokens in this development build and 404 in v0.8.0.
+
+### Let the agent send the text once
+
+**v0.9.0-dev.1 development build** · Build from this checkout for the options below. Downloads above still point to v0.8.0.
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe edit examples/build.log --replace ERROR WARN --replace telemetry metrics --compact --dry-run
+```
+
+- **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
+- **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint.
+- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested.
+
+[Two real requests](skills/query-local-files/references/writing.md) · [Measurements with rg, jq and Python](docs/benchmarks.md#agent-cost)
 
 ## What else can it handle?
 
@@ -1119,16 +1134,18 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.8.0 entry point | Measured | What you load |
+| v0.9.0-dev.1 entry point | Measured | When to use it |
 | --- | ---: | --- |
-| `help --agent` | **404 tokens** | 16 CLI templates |
-| `SKILL.md` | **543 tokens** | Tool choice, completion, preview and recovery |
-| `--tools read` | **649 tokens** | Read by position |
-| Default MCP | **2396 tokens** | Five read-only tools |
-| Add `--write-root out` | **3076 tokens** | Create under an existing directory |
-| Also add `--allow-edit` | **4020 tokens** | Modify existing files under that directory |
+| `help --agent` | **429 tokens** | 16 CLI templates |
+| `SKILL.md` | **590 tokens** | Tool choice, completion, approval and recovery |
+| `--tools read` | **630 tokens** | Read by position |
+| `--tools read,search` | **1164 tokens** | Find a match and read its source |
+| Default MCP | **2334 tokens** | Five read-only tools |
+| Add `--write-root out` | **2995 tokens** | Create under an existing directory |
+| Also add `--allow-edit` | **4027 tokens** | All seven regular tools |
+| With edit grants select only `--tools edit` | **990 tokens** | Preview, commit and verify through `io_edit` |
 
-Each row is an alternative, measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array only. Protocol framing, session instructions and results cost extra. The v0.7.1 brief has 15 templates in 359 tokens. [Current measurements](examples/agent-interface-v0.8.0.json) · [Agent reference](llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 386 tokens with search or 592 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [Development snapshot](examples/agent-interface-v0.9.0-dev.1.json) · [v0.8.0 snapshot](examples/agent-interface-v0.8.0.json) · [Agent reference](llms.txt)
 
 </details>
 

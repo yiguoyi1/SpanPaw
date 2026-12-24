@@ -287,7 +287,7 @@ pub(crate) fn change_time(file: &File) -> Option<(i64, i64)> {
     (ok != 0 && info.ChangeTime != 0).then_some((info.ChangeTime, 0))
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
     id: [u8; 16],
     pub len: u64,

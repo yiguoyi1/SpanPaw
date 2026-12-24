@@ -49,7 +49,7 @@ context	搭配 first，返回前后各 1–50 行	With first, include 1–50 sur
 @	回应、分页与预算	Responses, pagination and budgets
 offsets	可用时附原文区间，行和记录包含结束符	Include source spans where available. Lines and records include terminators
 locations	只要位置，省略值	Return positions without values
-packed	按各自偏移量合并稀疏字节差异，避免填入间隙	Group sparse byte differences by offset without filling gaps
+packed	顺序读行从 first_line 起逐行返回字符串。搜索、记录、反向或带偏移时按 columns 返回数组。字节 diff 按绝对偏移合并稀疏差异	Forward lines start at first_line. Hits, records, reverse and offsets use arrays in columns order. Byte diffs group sparse changes by absolute offset
 compact	省略重复说明，保留定位与续读信息	Trim repeated metadata while retaining positions and continuation
 limit	限制每页条数或显示组数。默认值取决于操作	Cap page items or displayed groups. Defaults depend on the operation
 max-bytes	限制单份 JSON 回复的 UTF-8 字节，包含末尾换行	Cap UTF-8 bytes of one JSON reply, including the final newline
@@ -69,6 +69,7 @@ json	JSON 源文本，可表示数字、矩阵或图片操作。MCP 传字符串
 base64	提供标准带填充 Base64 编码的原始字节	Provide raw bytes as standard padded Base64
 bom	新建或替换文本文件时添加 Unicode 字节序标记	Add a byte order mark when creating or replacing text
 field	配合 where 修改 CSV 或 TSV 中的指定列	Change one named CSV or TSV column with where
+replace	重复传入 OLD NEW，一次替换原文中 1–64 处唯一、不重叠的字面量。MCP 传二元数组列表	Repeat OLD NEW for 1–64 unique, disjoint literals on one original. MCP accepts a list of pairs
 old	指定非空原文，默认只允许一处	Require a nonempty literal, unique by default
 new	替换 old 的内容。空字符串移除匹配文本	Replace old. An empty string removes the match
 insert	在行区间或 Word 段落之前或之后插入	Insert before or after a line range or a Word paragraph
@@ -79,7 +80,8 @@ receipt	原始字节写向标准输出时，成功回执发到标准错误	With 
 @	写入保护	Write guards
 dry-run	只预览，保留返回的 plan 供审批	Preview without committing. Keep the plan for review
 show-changes	仅预览时返回前后值片段，可能含敏感信息	Include before and after snippets in a preview. Values may be sensitive
-if-plan	按已审批的 plan 提交，保持路径和参数不变	Commit the approved plan with unchanged paths and selectors
+if-plan	按已审批的 plan 提交，保持路径、选择和保护条件不变	Apply a reviewed plan with identical paths, selectors and guards
+verify	与 if-plan 一起使用，重新打开完整结果并核对字节。另查 committed 与 verified	With if-plan, reopen the full result and verify its bytes. Check both committed and verified
 if-version	要求被改文件仍符合已知版本	Require the expected version of the file being changed
 if-source-version	复制前核对来源版本，防止复用过期位置	Guard a copy against stale source positions
 expect-bytes	要求最终字节数与预期一致	Require the expected final byte count

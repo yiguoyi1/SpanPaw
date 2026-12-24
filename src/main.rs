@@ -85,6 +85,12 @@ fn operation(mut sub: Command) -> Command {
             Type::Switch => arg = arg.action(ArgAction::SetTrue),
             Type::Number => arg = arg.value_name("N"),
             Type::Conditions => arg = arg.action(ArgAction::Append).value_name("EXPRESSION"),
+            Type::Pairs => {
+                arg = arg
+                    .action(ArgAction::Append)
+                    .num_args(2)
+                    .value_names(["OLD", "NEW"])
+            }
             Type::Fields => arg = arg.value_delimiter(',').value_name("COLS"),
             _ => {}
         }
@@ -160,12 +166,12 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
     let mut args = Map::new();
     if matches!(op, Op::Write | Op::Edit)
         && opts.get_one::<String>("json").is_some_and(|v| v == "-")
-        && ["from", "edits", "text", "base64"]
+        && ["from", "edits", "replace", "text", "base64"]
             .iter()
             .any(|k| opts.try_contains_id(k).unwrap_or(false))
     {
         return Err(Fault::arg(
-            "Use one source with --json - and omit from, edits, text and base64.",
+            "Use one source with --json - and omit from, edits, replace, text and base64.",
         ));
     }
     for k in ["resource", "other"] {
@@ -188,6 +194,16 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
                     continue;
                 }
             }
+            Type::Pairs => {
+                let Some(pairs) = opts.get_occurrences::<String>(f.key) else {
+                    continue;
+                };
+                Value::Array(
+                    pairs
+                        .map(|pair| Value::Array(pair.cloned().map(Value::String).collect()))
+                        .collect(),
+                )
+            }
             Type::Conditions | Type::Fields => {
                 let Some(v) = opts.get_many::<String>(f.key) else {
                     continue;
@@ -203,7 +219,11 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
                 } else if f.key == "json" && s == "-" {
                     transfer::edit::cli_json()?.into()
                 } else if f.ty == Type::Number {
-                    contract::natural(s)?.into()
+                    contract::natural(s)
+                        .map_err(|_| {
+                            Fault::arg(format!("Expected a nonnegative integer for --{}.", f.long))
+                        })?
+                        .into()
                 } else {
                     s.clone().into()
                 }
@@ -368,6 +388,7 @@ fn run() -> u8 {
                 .chars()
                 .take(256)
                 .collect::<String>();
+            let msg = cli_help::correction(&e).unwrap_or(msg);
             let err = Fault::arg(msg);
             return argument_error("cli", err, raw_hint());
         }

@@ -1,6 +1,7 @@
 //! Cursor encoding and final response sizing. No cursor grants access.
 mod full;
 mod groups;
+mod packed;
 use crate::{
     budget::{Budget, Payload},
     contract::Request,
@@ -9,6 +10,7 @@ use crate::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub(crate) use groups::Histogram;
+use packed::Layout;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -101,12 +103,26 @@ impl Window {
             data: Vec::new(),
         }
     }
-    fn append(&mut self, item: &Item) -> Result<()> {
-        serde_json::to_writer(self, item).map_err(|_| Fault::data("Could not serialize the item."))
+    fn append(&mut self, item: &Item, layout: Layout<'_>) -> Result<()> {
+        match layout {
+            Layout::Objects => serde_json::to_writer(self, item),
+            Layout::Rows(fields) => serde_json::to_writer(self, &packed::Row(item, fields)),
+            Layout::Lines => {
+                let Item::Located {
+                    at: At::Line { .. },
+                    value: Value::String(text),
+                } = item
+                else {
+                    return Err(Fault::data("Expected a consecutive line."));
+                };
+                serde_json::to_writer(self, text)
+            }
+        }
+        .map_err(|_| Fault::data("Could not serialize the item."))
     }
-    fn encode(item: &Item, start: usize, cap: usize) -> Result<Self> {
+    fn encode(item: &Item, start: usize, cap: usize, layout: Layout<'_>) -> Result<Self> {
         let mut out = Self::new(start, cap);
-        out.append(item)?;
+        out.append(item, layout)?;
         Ok(out)
     }
 }
@@ -135,6 +151,7 @@ pub struct Page {
     budget: Budget,
     stream: bool,
     compact: bool,
+    packed: bool,
     first_only: bool,
     limit: usize,
 }
@@ -173,6 +190,7 @@ impl Page {
             base["other"] = json!(req.s("other"));
             base["other_version"] = other.into();
         }
+        let packed = packed::describe(req, view, &mut base)?;
         let empty = base.to_string();
         let binding = Sha256::new()
             // This v1 domain separator is part of saved cursors, independent of branding.
@@ -207,6 +225,7 @@ impl Page {
         let mut page = Self {
             base,
             compact,
+            packed,
             empty_len,
             binding,
             resume: None,
@@ -216,7 +235,14 @@ impl Page {
             limit: req.item_limit() as usize,
         };
         if let Some(cursor) = req.s("cursor") {
-            page.resume = Some(page.parse(cursor)?);
+            let pos = page.parse(cursor)?;
+            page.resume = Some(pos);
+            // Bind the original selection, then size the envelope for this
+            // page's actual line number (including on a fragmented line).
+            if let Some(first) = page.base.get_mut("first_line") {
+                *first = pos.index.checked_add(1).ok_or_else(Fault::stale)?.into();
+                page.empty_len = page.base.to_string().len();
+            }
         }
         Ok(page)
     }
@@ -365,6 +391,21 @@ impl Page {
         self.budget.pack(body)
     }
 
+    fn layout(&self) -> Layout<'_> {
+        if !self.packed {
+            Layout::Objects
+        } else if self.base.get("first_line").is_some() {
+            Layout::Lines
+        } else {
+            Layout::Rows(
+                self.base
+                    .get("value_fields")
+                    .and_then(Value::as_array)
+                    .map_or(&[][..], Vec::as_slice),
+            )
+        }
+    }
+
     /// Keep the lookahead position, even when a smaller budget moves a whole item
     /// to the next page. Never speculatively read beyond a stream's item limit.
     pub fn collect<T: Into<Item>>(
@@ -378,6 +419,7 @@ impl Page {
         &self,
         mut next: impl FnMut() -> Result<Option<(Pos, T)>>,
     ) -> Result<Collected> {
+        let layout = self.layout();
         let mut first = None;
         let mut count = 0;
         let mut positions = Vec::new();
@@ -417,7 +459,7 @@ impl Page {
                     } else {
                         // Still count and validate the original lookahead even
                         // when the token limit rules out retaining more bytes.
-                        items.append(&item)?;
+                        items.append(&item, layout)?;
                         // Account for separators, using the final comma's
                         // position for the LF required by the wire budget.
                         if items.size < items.cap {
@@ -460,7 +502,11 @@ impl Page {
             if self.resume.is_some() && matches!(end, End::Done) {
                 return Err(Fault::stale());
             }
-            return self.budget.pack(self.envelope(end));
+            let mut envelope = self.envelope(end);
+            if let Some(first) = envelope.get_mut("first_line") {
+                *first = Value::Null;
+            }
+            return self.budget.pack(envelope);
         };
         if offset == 0 {
             if let Some(mut body) = self.try_items(end, &items, items.size, None) {
@@ -544,7 +590,7 @@ impl Page {
         } else {
             self.budget.base64_input_limit()
         };
-        let window = Window::encode(item, start, cap)?;
+        let window = Window::encode(item, start, cap, self.layout())?;
         if start >= window.size {
             return Err(Fault::stale());
         }
@@ -780,6 +826,7 @@ mod tests {
                 },
                 stream: false,
                 compact: true,
+                packed: false,
                 first_only: false,
                 limit: 1,
             };

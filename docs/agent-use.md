@@ -54,23 +54,40 @@ This prints local settings. Merge the entry into your configuration and restart 
 | 一次导出 / One export | 只需 `io_write`。A filtered copy keeps every source field. `report_fields` affects the receipt only. |
 | 修改 / Edit | 授权后预览。只要求预览就停止。Review a dry run. For an approved commit remove `dry_run` and `show_changes`, send the approved `plan` as `if_plan`, then re-read. |
 
+## 先减少重复输入 · Avoid repeating arguments
+
+**v0.9.0-dev.1 源码版**。先检查程序版本与工具字段。下载的 v0.8.0 仍可用原来的按项读取和 `edits`。无需加载全部 MCP 工具，按任务给出最小工具集即可。
+
+**v0.9.0-dev.1 source build**. Check the version and listed fields. The v0.8.0 download supports the original per-item layout and `edits`. Load only the MCP tools needed for the task.
+
+| 需求 / Goal | 调用 / Call | 如何检查 / Check |
+| --- | --- | --- |
+| 连续 50 行 / 50 consecutive lines | `io_read`, `lines:"1-50"`, `compact:true`, `packed:true` | `first_line + i`，下标从 0 开始。空行也算。 / Add the zero-based index and count empty lines. |
+| 多条记录 / Many records | `io_query`, `select`, `packed:true`, `compact:true` | 外层按 `columns`，内层数组按 `value_fields`。缺字段保留对象。 / Decode both orders. Sparse values stay keyed. |
+| 多个字串 / Unique literals | `io_edit`, `replace:[["ERROR","WARN"],["telemetry","metrics"]]`, `dry_run:true` | 核对原文每处恰好一次，先看 `changes_omitted`。 / Each must match once in the original. Check omitted changes. |
+| 批准已预览的修改 / Approve a reviewed edit | `reuse:true` on both requests, `if_plan` and `verify:true` on approval | 同会话重发全部路径，核对 `committed` 与 `verified`。 / Repeat all paths in the same session. Check both fields. |
+
+只要求预览就停止。`reuse` 会在服务进程暂存参数，敏感任务可省略它并在批准后重发修改内容。超时或冲突需要重新预览。回读核验增加一次完整文件读取。`VERIFY_FAILED` 且 `committed:true` 时目标已发布，先检查文件。详见[读取](../skills/query-local-files/references/reading.md)、[修改](../skills/query-local-files/references/writing.md)和[实测](benchmarks.md#agent-cost)。
+
+Stop after preview if that is all the user requested. `reuse` retains arguments in server memory. For sensitive requests omit it and repeat the edit after approval. Preview again on expiry or conflict. Verification costs a full read. On `VERIFY_FAILED` with `committed:true`, inspect the published file before acting. See [reading](../skills/query-local-files/references/reading.md), [editing](../skills/query-local-files/references/writing.md) and [measurements](benchmarks.md#agent-cost).
+
 ## 在本项目里查证 · Verify this project’s own claims
 
-以下命令读取 v0.8.0 仓库或便携包中的实测报告。第一条在两份 README 中查找已知单元格。第二条查帮助文本的 token 数。第三条按任务筛选性能报告，只返回目标字段。
+下面使用当前源码中的报告。用 v0.8.0 便携包时，将第二条命令的文件名换成 `agent-interface-v0.8.0.json`。第一条在两份 README 中查找已知单元格。第二条读速查用量，第三条只取性能报告中的三个字段。
 
-Use the v0.8.0 checkout or kit for these reports. Locate a workbook reference across both homepages, read the brief’s token cost and select one case from the scaling benchmark.
+Use the current checkout for these reports. In the v0.8.0 kit substitute `agent-interface-v0.8.0.json` in the second command. Locate a workbook reference across both homepages, read the brief’s token count and select three fields from the scaling test.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.8.0.json --path /costs/agent/tokens --compact
+.\spanpaw.exe read examples/agent-interface-v0.9.0-dev.1.json --path /costs/agent/tokens --compact
 .\spanpaw.exe query examples/scaling-v0.8.0-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-v0.8.0 速查有 16 个模板、404 token。v0.7.1 是 15 个模板、359 token。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。每版帮助的测量都包含末尾换行。
+v0.9.0-dev.1 速查共 16 个模板、429 token。v0.8.0 为 404 token，两次均含末尾换行。性能报告第 7 条是 125,000 行中修改 64 处的结果，CLI 中位数 40.303 ms。
 
-The v0.8.0 brief has 16 templates in 404 tokens. The v0.7.1 brief has 15 in 359 tokens. Both include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
+The v0.9.0-dev.1 brief has 16 templates in 429 tokens. The v0.8.0 brief used 404 tokens. Both counts include the final newline. Case 7 records 64 changes in 125,000 rows, with a CLI median of 40.303 ms.
 
 ## v0.8.0 · 复用原文并核验 / Verify an exact export
 

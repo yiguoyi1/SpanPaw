@@ -262,18 +262,25 @@ impl Report {
             return Err(Fault::arg("Expected old and new."));
         };
         if self.found[index] >= expected {
-            return Err(mismatch());
+            return Err(self.mismatch_at(index));
         }
         self.record(index, new.len(), at, &json!(old), &json!(new))
     }
+    fn mismatch_at(&self, index: usize) -> Fault {
+        if self.found.len() > 1 {
+            mismatch().at_edit(index + 1)
+        } else {
+            mismatch()
+        }
+    }
     pub fn check(&self, steps: &[Step]) -> Result<()> {
-        for (s, &n) in steps.iter().zip(&self.found) {
+        for (i, (s, &n)) in steps.iter().zip(&self.found).enumerate() {
             if let Change::Literal { expected, .. } = s.change {
                 if n != expected {
-                    return Err(mismatch());
+                    return Err(self.mismatch_at(i));
                 }
             } else if n == 0 {
-                return Err(mismatch());
+                return Err(self.mismatch_at(i));
             }
         }
         Ok(())
@@ -319,6 +326,8 @@ pub(super) const COMMON: &[&str] = &[
     "if_version",
     "backup",
     "dry_run",
+    "verify",
+    "compact",
     "max_bytes",
     "max_tokens",
     "max_input_bytes",
@@ -391,7 +400,7 @@ fn edits<'a>(req: &'a Request, fmt: Format, mcp: bool) -> Result<Vec<Step<'a>>> 
             }
             Span::ALL
         } else if let Some(value) = get(fmt.key()) {
-            let range = Span::one_based(value)?;
+            let range = Span::one_based(value, fmt.key())?;
             if range.end == Span::ALL.end {
                 return Err(Fault::arg("Invalid document range."));
             }

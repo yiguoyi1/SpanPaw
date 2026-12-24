@@ -8,13 +8,53 @@ use crate::{
     error::{Fault, Result},
     source,
 };
+use aho_corasick::packed::Searcher;
 use memchr::memmem::Finder;
 use std::{
     io::{Read, Seek, SeekFrom},
+    ops::Range,
     rc::Rc,
 };
 
+// Use the last eight bytes of a short needle to avoid common indentation
+// and field prefixes. Bound the displacement for long needles. A probe can
+// start inside a UTF-8 character because the filter only sees bytes.
+const MAX_SKIP: usize = 248;
+fn probe(needle: &[u8]) -> &[u8] {
+    let skip = needle.len().saturating_sub(8).min(MAX_SKIP);
+    &needle[skip..needle.len().min(skip + 8)]
+}
+
+/// Only a filter for *possible starts*. The exact finders still check every
+/// needle, including duplicates, same-start prefixes and overlapping hits.
+/// Scanning a few KiB around each candidate amortizes the per-finder cost.
+/// A dense block falls back to one uninterrupted pass per needle.
+fn candidate_starts(buf: &[u8], filter: Option<&Searcher>, ranges: &mut Vec<Range<usize>>) {
+    ranges.clear();
+    if let Some(filter) = filter {
+        let mut pos = 0;
+        while pos < buf.len() {
+            let Some(hit) = filter.find(&buf[pos..]) else {
+                break;
+            };
+            // No needle starting at or beyond pos can precede the
+            // earliest probe by more than MAX_SKIP bytes.
+            let start = pos + hit.start().saturating_sub(MAX_SKIP);
+            pos = (start + 4096).min(buf.len());
+            ranges.push(start..pos);
+            if ranges.len() == 8 {
+                ranges.clear();
+                ranges.push(0..buf.len());
+                break;
+            }
+        }
+    } else {
+        ranges.push(0..buf.len());
+    }
+}
+
 struct Literal<'a> {
+    index: Option<usize>,
     pattern: Finder<'a>,
     old: &'a str,
     new: &'a str,
@@ -30,18 +70,23 @@ impl Literal<'_> {
         } else {
             self.found.to_string()
         };
-        Fault::new(
+        let e = Fault::new(
             "MATCH_COUNT",
             format!(
-                "Expected {} matches, found {actual}. Narrow the literal or supply expect_matches.",
+                "Expected {} matches, found {actual}. Narrow the literal or use old/new with expect_matches.",
                 self.expect
             ),
             4,
-        )
+        );
+        match self.index {
+            Some(i) => e.at_edit(i),
+            None => e,
+        }
     }
     fn scan(
         &mut self,
         window: &str,
+        starts: &[Range<usize>],
         overlap: usize,
         base: u64,
         enc: Encoding,
@@ -49,30 +94,38 @@ impl Literal<'_> {
     ) -> Result<()> {
         // Count only matches ending in the new block. Advance one byte at a
         // time after a hit so overlapping starts cannot masquerade as unique.
-        let mut cursor = (overlap + 1).saturating_sub(self.old.len());
+        let first = (overlap + 1).saturating_sub(self.old.len());
         let mut last = 0;
         let mut byte = base;
-        while let Some(index) = self.pattern.find(&window.as_bytes()[cursor..]) {
-            let at = cursor + index;
-            self.found += 1;
-            if self.found > self.expect {
-                return Err(self.mismatch());
+        for span in starts {
+            let mut cursor = first.max(span.start);
+            // A candidate in the last byte must see the rest of its needle.
+            let end = (span.end + self.old.len() - 1).min(window.len());
+            while cursor < span.end {
+                let Some(index) = self.pattern.find(&window.as_bytes()[cursor..end]) else {
+                    break;
+                };
+                let at = cursor + index;
+                self.found += 1;
+                if self.found > self.expect {
+                    return Err(self.mismatch());
+                }
+                byte += enc.source_len(&window[last..at]) as u64;
+                if byte < self.last_end {
+                    return Err(overlap_error());
+                }
+                self.last_end = byte + enc.source_len(self.old) as u64;
+                patches.push(
+                    Span {
+                        start: byte,
+                        end: self.last_end,
+                    },
+                    self.bytes.clone(),
+                    patches.show.then(|| preview(self.old, self.new)),
+                )?;
+                last = at;
+                cursor = at + 1;
             }
-            byte += enc.source_len(&window[last..at]) as u64;
-            if byte < self.last_end {
-                return Err(overlap_error());
-            }
-            self.last_end = byte + enc.source_len(self.old) as u64;
-            patches.push(
-                Span {
-                    start: byte,
-                    end: self.last_end,
-                },
-                self.bytes.clone(),
-                patches.show.then(|| preview(self.old, self.new)),
-            )?;
-            last = at;
-            cursor = at + 1;
         }
         Ok(())
     }
@@ -245,12 +298,13 @@ pub(super) fn locate(
     };
     let mut literals = Vec::new();
     let mut overlap = 0;
-    for action in actions {
+    for (i, action) in actions.iter().enumerate() {
         match action {
             Action::Lines(span, body) => lines.selections.push((*span, *body)),
             Action::Literal { old, new, count } => {
                 overlap = overlap.max(old.len() - 1);
                 literals.push(Literal {
+                    index: (actions.len() > 1).then_some(i + 1),
                     pattern: Finder::new(old.as_bytes()),
                     old,
                     new,
@@ -273,6 +327,20 @@ pub(super) fn locate(
     {
         return Err(overlap_error());
     }
+    // Amortize setup over many needles and a large file. The packed
+    // implementation returns None on unsupported CPUs.
+    let mut filter = if len >= 512 * 1024 && literals.len() >= 32 {
+        let mut keys: Vec<_> = literals
+            .iter()
+            .map(|lit| probe(lit.old.as_bytes()))
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        Searcher::new(keys)
+    } else {
+        None
+    };
+    let mut starts = Vec::new();
     let window = (4 * source::BLOCK).max(2 * overlap);
     let mut buf = Vec::new();
     let mut pending = Vec::new();
@@ -319,8 +387,15 @@ pub(super) fn locate(
                 tail.push_str(text);
                 &tail
             };
-            for lit in &mut literals {
-                lit.scan(slice, shared, base, enc, patches)?;
+            candidate_starts(slice.as_bytes(), filter.as_ref(), &mut starts);
+            if filter.is_some() && starts.len() == 1 && starts[0] == (0..slice.len()) {
+                // Stop paying for a filter that admits the entire block.
+                filter = None;
+            }
+            if !starts.is_empty() {
+                for lit in &mut literals {
+                    lit.scan(slice, &starts, shared, base, enc, patches)?;
+                }
             }
             if !end {
                 let mut i = slice.len().saturating_sub(overlap);
@@ -348,4 +423,81 @@ pub(super) fn locate(
     }
     patches.sort(len)?;
     Ok(enc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_starts_keep_matches_across_probe_and_chunk_boundaries() {
+        let mut buf = vec![0; 600_000];
+        let keys: Vec<_> = (1..=64)
+            .map(|n| format!("{}🌐{n:02}尾", "x".repeat(n * 5)))
+            .collect();
+        let filter = Searcher::new(keys.iter().map(|s| probe(s.as_bytes())));
+        let mut wanted = Vec::new();
+        for (i, s) in keys.iter().enumerate() {
+            let at = (i + 1) * 4096 - (i % 7);
+            buf[at..at + s.len()].copy_from_slice(s.as_bytes());
+            wanted.push(at);
+        }
+        let mut ranges = Vec::new();
+        for start in (0..buf.len()).step_by(16384) {
+            let end = (start + 16384 + 360).min(buf.len());
+            candidate_starts(&buf[start..end], filter.as_ref(), &mut ranges);
+            for &at in wanted.iter().filter(|&&at| at >= start && at + 350 <= end) {
+                assert_eq!(
+                    ranges.iter().filter(|r| r.contains(&(at - start))).count(),
+                    1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn candidate_starts_cover_overlaps_and_skip_empty_blocks_when_supported() {
+        let keys = [
+            "prefix",
+            "prefix-long",
+            "fix-long",
+            "x-long",
+            "中文🌐",
+            "文🌐",
+        ];
+        let filter = Searcher::new(keys.iter().map(|k| probe(k.as_bytes())));
+        let mut ranges = Vec::new();
+        let mut bytes = vec![b'.'; 256 * 1024];
+        candidate_starts(&bytes, filter.as_ref(), &mut ranges);
+        if filter.is_some() {
+            assert!(ranges.is_empty());
+        } else {
+            assert_eq!(ranges.len(), 1);
+            assert_eq!(ranges[0], 0..bytes.len());
+        }
+        for (i, word) in [
+            (0, "prefix-long"),
+            (4095, "中文🌐"),
+            (8191, "prefix-long"),
+            (15000, "prefix-long"),
+            (256 * 1024 - 6, "prefix"),
+        ] {
+            bytes[i..i + word.len()].copy_from_slice(word.as_bytes());
+        }
+        for matcher in [filter.as_ref(), None] {
+            candidate_starts(&bytes, matcher, &mut ranges);
+            for pat in keys {
+                for at in memchr::memmem::find_iter(&bytes, pat.as_bytes()) {
+                    assert_eq!(ranges.iter().filter(|r| r.contains(&at)).count(), 1);
+                }
+            }
+        }
+        candidate_starts(
+            &"prefix".repeat(12000).into_bytes(),
+            filter.as_ref(),
+            &mut ranges,
+        );
+        assert!(ranges.windows(2).all(|p| p[0].end <= p[1].start));
+        assert_eq!(ranges.last().unwrap().end, 72000);
+    }
 }

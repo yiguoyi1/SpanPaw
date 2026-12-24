@@ -70,6 +70,12 @@ async def exercise(program, root, writable):
         last = await call("io_query", dict(query, cursor=first["next"]))
         assert last["state"] == "done"
         assert [r["at"]["row"] for r in first["items"] + last["items"]] == [2, 4, 5]
+        log = await call("io_read", {"resource": "build.log", "lines": "2-4", "packed": True, "compact": True})
+        assert log["first_line"] == 2 and log["items"] == (root / "build.log").read_text("utf8").splitlines()[1:4]
+        packed = await call("io_query", dict(query, packed=True, compact=True, limit=3, max_tokens=512))
+        assert packed["state"] == "done" and packed["columns"] == ["row", "value"]
+        assert packed["value_fields"] == ["zh"]
+        assert packed["items"] == [[r["at"]["row"], [r["value"]["zh"]]] for r in first["items"] + last["items"]]
         short = await call("io_search", {"resource": "build.log", "contains": "ERROR",
                                          "max_scan_bytes": 64}, error=True)
         assert short["state"] == "partial" and not short["items"]
@@ -165,13 +171,15 @@ async def edits(program, root):
         denied = await edit(dict(opts, dry_run=True), error=True)
         assert denied["error"]["code"] == "ACCESS_DENIED"
         args = dict(opts, output="out/reviewed.csv")
-        draft = await edit(dict(args, dry_run=True, show_changes=True))
+        draft = await edit(dict(args, dry_run=True, show_changes=True, reuse=True, compact=True))
         hit, = draft["changes"]
         assert (hit["row"], hit["start"], hit["end"], hit["before"]) == (2, 56, 62, "failed")
         assert not (root / args["output"]).exists()
         bad = await edit(dict(args, if_plan=draft["plan"], text="other"), error=True)
         assert bad["error"]["code"] == "PLAN_CONFLICT"
-        done = await edit(dict(args, if_plan=draft["plan"]))
+        done = await edit({"resource": args["resource"], "output": args["output"],
+                           "if_plan": draft["plan"], "verify": True, "reuse": True})
+        assert done["verified"]
         assert done["committed"] and done["bytes_written"] == 464
         assert (root / "jobs.csv").read_bytes() == original
         assert (root / args["output"]).read_bytes() == original[:56] + b"reviewed" + original[62:]

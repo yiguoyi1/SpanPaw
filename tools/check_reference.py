@@ -90,6 +90,8 @@ def inventory(exe, folder):
                 keys.add("range")
             if name == "diff":
                 keys.add("other")
+            if name == "edit":
+                keys.add("reuse")  # Only direct calls in one MCP session can retain a preview.
         same_keys(schema, keys, f"io_{name} arguments")
     return commands, fields, cli, mcp
 
@@ -165,6 +167,10 @@ def sections(data, en):
         key = flag.replace("-", "_")
         wire = f"`{key}`" if any(key in props for props in mcp.values()) else "—"
         options.append(f"| `--{flag}` | {scope} | {wire} | {pick(zh, english)} |")
+        if flag == "if-plan" and "reuse" in mcp["edit"]:
+            note = pick("仅 MCP。预览时明确启用，在同一进程内保留参数 5 分钟。获批后用相同路径、reuse 和 if_plan 提交一次",
+                        "MCP only. Opt in on preview to keep arguments in memory for 5 minutes. After approval repeat the paths with reuse and if_plan once")
+            options.append(f"| — | io_edit | `reuse` | {note} |")
     return {"commands": command_table, "options": command_table + "\n\n" + "\n".join(options).strip()}
 
 
@@ -189,8 +195,9 @@ def update_page(exe, path, old, new):
     preview = json.loads(command(exe, ROOT, *args, "--dry-run",
                                  "--if-version=" + status["version"], stdin=body))
     check(not preview["committed"] and preview["change_count"] == 1, f"Preview failed for {rel}")
-    receipt = json.loads(command(exe, ROOT, *args, "--if-plan=" + preview["plan"], stdin=body))
-    check(receipt["committed"] and path.read_bytes() == new.encode(), f"Check {rel} before retrying")
+    receipt = json.loads(command(exe, ROOT, *args, "--if-plan=" + preview["plan"], "--verify", stdin=body))
+    check(receipt["committed"] and receipt["verified"] and path.read_bytes() == new.encode(),
+          f"Check {rel} before retrying")
 
 
 def main():

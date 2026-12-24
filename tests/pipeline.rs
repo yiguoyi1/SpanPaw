@@ -1222,6 +1222,70 @@ fn shipped_json_workflows_export_then_only_preview_changes_to_the_copy() {
 }
 
 #[test]
+fn packed_literal_previews_in_a_plan_preserve_the_same_guards() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let file = root.join("guide");
+    fs::write(&file, "dog cat").unwrap();
+    let request = json!({"steps":[{"id":"review","op":"edit","resource":"guide",
+        "replace":[["cat","paw"],["dog","cat"]],"dry_run":true,"compact":true}]});
+    let preview = plan(root, &request, 0);
+    let report = &preview["results"]["review"];
+    assert_eq!(report["spans"], json!([[0, 3, 3], [4, 7, 3]]));
+    assert_eq!(report["change_count"], 2);
+    let explicit = run(
+        root,
+        &[
+            "edit",
+            "guide",
+            "--dry-run",
+            "--replace",
+            "cat",
+            "paw",
+            "--replace",
+            "dog",
+            "cat",
+        ],
+    );
+    assert_eq!(report["plan"], explicit["plan"]);
+    let opts = [
+        "--tools",
+        "edit,pipeline",
+        "--allow-edit",
+        "--write-root",
+        ".",
+    ];
+    let results = session(root, &opts, &request);
+    assert_eq!(results[2]["result"]["structuredContent"], preview);
+    let tool = results[1]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "io_pipeline")
+        .unwrap();
+    let props = &tool["inputSchema"]["properties"]["steps"]["items"]["properties"];
+    assert_eq!(props["replace"]["items"]["maxItems"], 2);
+    assert_eq!(props["compact"]["type"], "boolean");
+    for key in ["reuse", "verify"] {
+        let mut invalid = request.clone();
+        invalid["steps"][0][key] = true.into();
+        assert_eq!(plan(root, &invalid, 2)["error"]["code"], "INVALID_ARGUMENT");
+        assert!(props.get(key).is_none());
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"dog cat");
+    let mut bad = request.clone();
+    bad["steps"][0]["replace"][1][0] = json!("missing");
+    let failure = plan(root, &bad, 4);
+    assert_eq!(failure["failed"], "review");
+    assert_eq!(failure["error"]["edit_index"], 2);
+    let mut apply = request;
+    apply["steps"][0].as_object_mut().unwrap().remove("dry_run");
+    apply["steps"][0]["if_plan"] = report["plan"].clone();
+    assert_eq!(plan(root, &apply, 0)["committed"], json!(["review"]));
+    assert_eq!(fs::read(&file).unwrap(), b"cat paw");
+}
+
+#[test]
 fn mcp_grouped_edit_requires_grants_and_pins_the_reviewed_backup() {
     let tmp = workspace();
     let root = tmp.path();

@@ -8,6 +8,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | --- | --- |
 | [v0.7.1 旧预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
 | [v0.8.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 另有[流水线与原文核验](pipeline.zh-CN.md)、可选的只读并发。当前帮助有 16 个模板 |
+| v0.9.0-dev.1 源码开发版 | 新增行与记录打包、多处字面替换和编辑回读核验。用下载版时先确认帮助中列出了相应选项 |
 
 ## Agent 首次使用
 
@@ -93,6 +94,17 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 - `query` 支持 XLSX、CSV、TSV、JSONL 对象和普通 JSON 对象数组。先判断全部 `--where` 条件，再由 `--select` 决定返回哪些字段。有表头时，CSV 和 TSV 的列名须非空且唯一。每条 JSONL 记录须为有效 JSON。
 - `diff` 默认按字节比较，也支持按行比较。按位置配对，插入一行可能影响后续所有结果。行比较忽略 LF 和 CRLF 的差异。二进制差异使用 `left_b64` 和 `right_b64`。 比较一个双方都有的字节需要 2 字节扫描额度。跨页分片保持同一范围。若新扫描上限不足以重读原差异段，会返回 `partial`。0.3.0 的字节差异分片游标缺少长度，请从头比较。
 - 对比零散的字节差异时用 `diff a.bin b.bin --packed --compact`。`at.offsets` 给出从 0 起算的绝对位置。两侧 Base64 解码后按同一索引逐一对应。例如偏移 `[0,2,4]` 只代表三个字节。遇到连续变化或单侧文件先结束时仍返回 `at.start`、`at.end` 的半开区间。先重组 `fragment` 再解释差异。续读时保留 `--packed`。
+
+### 读很多行，行号只写一次 · v0.9.0-dev.1
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact
+```
+
+- 正向读行且未要求字节位置时，第一页从 `first_line` 开始。这里是 2，加上从零开始的数组下标，`items[2]` 的编译错误就在第 4 行。空行也占一个位置。读取结束且没有结果时 `first_line:null`。
+- 其他布局按 `columns` 解读。搜索结果可以跳行，逆序行带 `from_end` 和字节范围。查询首项 `[1,[0,503,"api"]]` 对应源数据第 1 行，内层数组按 `value_fields` 排列。缺字段时保留带键的对象，能分清字段缺失和显式的 JSON `null`。
+- 续读时保持 `packed` 和 `compact` 不变。分片的 JSON 字符串或数组要拼完整再解析。只需要总数用 `--count`。只读一条短记录、片段、上下文、完整文件或文档位置时，省去打包。字节差异的 `--packed` 有自己的布局。
 
 ### 读完整原文，还是提取文档里的文字？
 
@@ -430,6 +442,29 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 
 输出应为 `True`。恢复会保留备份，文件内容恢复到原始字节，文件身份和时间戳可能改变。只想交付修改后的新文件时，第一次 `edit` 就可用 `--output candidate.json`，省去复制和恢复步骤。`--output` 拒绝覆盖，也不与 `--backup` 同用。
 
+### 预览两处替换，核验新副本 · v0.9.0-dev.1
+
+选择尚不存在的输出名。可给 1–64 组 `--replace 旧文本 新文本`，每段旧文本在原件中必须恰好出现一次，各处不能重叠。新文本不会参与下一组匹配。同一字串出现多次时，改用 `--old`、`--new` 和 `--expect-matches`。需要混用选择器或传复杂引号时用 `--edits -`。
+
+```powershell
+$review = .\spanpaw.exe edit examples/build.log --output reviewed.log `
+  --replace ERROR WARN --replace telemetry metrics --compact --dry-run | ConvertFrom-Json
+$review
+```
+
+随包 LF 样例应有 `change_count=2`、`committed=false`、`result_bytes=183`。`spans` 按原文件位置排序，这里是 `[[34,43,7],[74,79,4]]`，每项表示起始字节、结束字节（不含）和插入字节数。检查 `changes_omitted`。要看原文和新文片段，预览时加 `--show-changes`。报错若含 `error.edit_index`，它是输入列表中从 1 开始的序号。**只要求预览时到此为止。**
+
+确认授权后，保持路径和替换内容一致，单独运行下面的命令创建副本。
+
+```powershell
+.\spanpaw.exe edit examples/build.log --output reviewed.log `
+  --replace ERROR WARN --replace telemetry metrics --compact --if-plan $review.plan --verify
+```
+
+`--verify` 会额外完整读取一次结果。`verified:true` 表示文件身份和字节摘要已核对。内容是否符合业务预期仍需判断。无变化时可以同时得到 `verified:true`、`committed:false`。如果发布后回读失败，`VERIFY_FAILED` 且 `committed:true`，先检查目标文件。
+
+在独立 MCP 会话中，`io_edit` 的预览与提交都可以显式设置 `reuse:true`。审核通过后只重发全部原路径（`resource` 和用过的 `output`、`member`、`backup`）、`reuse:true` 和 `if_plan`，可另带 `verify`、`compact` 和回复预算。每份暂存请求只能用一次，提交冲突也会消耗它。`PLAN_EXPIRED` 时重新预览。参见[两次调用示例](../skills/query-local-files/references/writing.md)和[内存保留限制](../SECURITY.md)。
+
 ### 选择修改方式
 
 | 意图 | 参数与行为 |
@@ -569,6 +604,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
+在 v0.9.0-dev.1 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+
 `--tools inspect,query` 同时限制工具列表和允许的调用。指定工具名单时，`--write-root` 需配合 `write` 或 `edit`。启用 `edit` 还要指定 `--allow-edit`。仅当客户端已能直接读取 `structuredContent` 时启用 `--structured-only`，它会省去兼容文本，原图仍通过 `content` 的图像块交付。默认保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
 
 ```json
@@ -584,6 +621,17 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 这三行应包含第 4 行的 `error[E0308]`。MCP 要求路径相对于读取根，不能用 `-`。
 
 优先读取 `structuredContent`。兼容文本块包含同样的紧凑 JSON。预算只计算一份 SpanPaw 响应，MCP 包装和重复文本会另外占用上下文。`io_query` 接受 `"where":[{"field":"ms","op":">=","value":200}],"select":["service","ms"]`。
+
+### 按任务加载工具
+
+下面两种配置选一条。第一条只读。第二条只启用 `io_edit`，需事先得到授权并备好 `examples/out` 目录。两条命令都只打印配置。实际接入时换成自己的工作目录。如果客户端只读文本块，省去 `--structured-only`。
+
+```powershell
+.\spanpaw.exe mcp --root examples --tools read,search --structured-only --print-config --client codex
+.\spanpaw.exe mcp --root examples --write-root out --allow-edit --tools edit --structured-only --print-config --client codex
+```
+
+`--tools` 限定客户端能看到和调用的工具。支持 `structuredContent` 的客户端可用 `--structured-only` 省去重复的 JSON 文本块，工具列表保持不变。[查看测量结果](benchmarks.md)。
 
 ### 在指定目录新建副本
 
@@ -661,7 +709,7 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 | `more` | 0 | 使用 `next` 续读 |
 | `error` | 2 / 3 / 4 | 依次检查参数、字段或预算，输入输出或权限，版本、创建冲突或命中数 |
 | `partial` | 5 | 读取或输出未完成。检查 `bytes_written`，必要时用稳定文件重新执行 |
-| `unknown` | 6 | 提交结果无法确认。先检查目标，避免盲目重试 |
+| `unknown` | 6 | 先检查目标。`VERIFY_FAILED` 且 `committed:true` 表示已发布，回读核验未通过 |
 
 预算不足时，部分输出和未知提交的回执会优先保留状态、已写字节数或提交信息。若连最小回执都放不下，CLI 在标准错误提示，仍保留退出码 5 或 6。管道可能已经收到数据，先核对再重试。MCP 对失败、部分结果和未知提交设置 `isError`。
 
@@ -677,6 +725,7 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 - MCP 没有单独的 sample 或 next 工具。只读一部分可用 `io_read` 和 `limit`。继续上一个请求时，给原工具传回 `cursor`。`range` 是部分视图可用的 MCP 范围写法。
 - 表中“—”表示没有对应的同名 MCP 请求字段。服务启动选项由客户端配置。创建、编辑和计划各自检查工具列表及授权。
 - v0.8.0 增加 `pipeline` 和 `mcp --parallel-reads`。CLI 的 `--file`、`--stdin` 用于提交计划，MCP 的 `io_pipeline` 直接接收 `steps` 和可选的 `return`。[查看步骤与限制](pipeline.zh-CN.md)
+- v0.9.0-dev.1 为行和记录新增 `packed`，编辑新增 `replace`、`compact` 和 `verify`。仅启用相应能力的 `io_edit` 才会列出 `reuse`。
 - `inspect` 无 `--compact`。发现字段时先核对 `truncated`。只需一项时用 `read --path` 或按位置选择。做多项修改时使用一组 `edits`，坐标全部基于原件。
 
 <!-- spanpaw:options -->
@@ -745,8 +794,8 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 | --- | --- | --- | --- |
 | `--offsets` | sample, read, search, query | `offsets` | 可用时附原文区间，行和记录包含结束符 |
 | `--locations` | search, query | `locations` | 只要位置，省略值 |
-| `--packed` | diff | `packed` | 按各自偏移量合并稀疏字节差异，避免填入间隙 |
-| `--compact` | sample, read, search, query, diff | `compact` | 省略重复说明，保留定位与续读信息 |
+| `--packed` | read, search, query, diff | `packed` | 顺序读行从 first_line 起逐行返回字符串。搜索、记录、反向或带偏移时按 columns 返回数组。字节 diff 按绝对偏移合并稀疏差异 |
+| `--compact` | sample, read, search, query, diff, edit | `compact` | 省略重复说明，保留定位与续读信息 |
 | `--limit` | sample, read, search, query, diff, next | `limit` | 限制每页条数或显示组数。默认值取决于操作 |
 | `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | 限制单份 JSON 回复的 UTF-8 字节，包含末尾换行 |
 | `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | 按 o200k_base 限制一份回复。协议封装另计 |
@@ -769,6 +818,7 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 | `--base64` | write, edit | `base64` | 提供标准带填充 Base64 编码的原始字节 |
 | `--bom` | write | `bom` | 新建或替换文本文件时添加 Unicode 字节序标记 |
 | `--field` | edit | `field` | 配合 where 修改 CSV 或 TSV 中的指定列 |
+| `--replace` | edit | `replace` | 重复传入 OLD NEW，一次替换原文中 1–64 处唯一、不重叠的字面量。MCP 传二元数组列表 |
 | `--old` | edit | `old` | 指定非空原文，默认只允许一处 |
 | `--new` | edit | `new` | 替换 old 的内容。空字符串移除匹配文本 |
 | `--insert` | edit | `insert` | 在行区间或 Word 段落之前或之后插入 |
@@ -783,7 +833,9 @@ v0.8.0 的只读服务可启用 `--parallel-reads`。客户端需要能按 JSON-
 | --- | --- | --- | --- |
 | `--dry-run` | write, edit | `dry_run` | 只预览，保留返回的 plan 供审批 |
 | `--show-changes` | edit | `show_changes` | 仅预览时返回前后值片段，可能含敏感信息 |
-| `--if-plan` | write, edit | `if_plan` | 按已审批的 plan 提交，保持路径和参数不变 |
+| `--if-plan` | write, edit | `if_plan` | 按已审批的 plan 提交，保持路径、选择和保护条件不变 |
+| — | io_edit | `reuse` | 仅 MCP。预览时明确启用，在同一进程内保留参数 5 分钟。获批后用相同路径、reuse 和 if_plan 提交一次 |
+| `--verify` | edit | `verify` | 与 if-plan 一起使用，重新打开完整结果并核对字节。另查 committed 与 verified |
 | `--if-version` | write, edit | `if_version` | 要求被改文件仍符合已知版本 |
 | `--if-source-version` | write | `if_source_version` | 复制前核对来源版本，防止复用过期位置 |
 | `--expect-bytes` | write, edit | `expect_bytes` | 要求最终字节数与预期一致 |

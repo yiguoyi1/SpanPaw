@@ -8,6 +8,7 @@ Use the same selectors for local files, directories and standard streams. The CL
 | --- | --- |
 | [v0.7.1 previous preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
 | [v0.8.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads. The current brief has 16 templates |
+| v0.9.0-dev.1 · source build | Adds packed line and record results, literal pairs and verified edits. Check listed options before using them with a downloaded preview |
 
 ## First session with an agent
 
@@ -93,6 +94,17 @@ Text views recognize UTF-8 and marked UTF-16LE or UTF-16BE. Inspect a file to se
 - `query` accepts XLSX, CSV, TSV, JSONL objects and regular JSON arrays of objects. All `--where` conditions must pass before `--select` picks the output fields. When present, CSV and TSV column names must be unique and nonempty. Each JSONL record must be valid JSON.
 - `diff` compares matching positions, using bytes by default. An inserted line can shift every later match. The lines view treats LF and CRLF as equivalent. Byte differences use `left_b64` and `right_b64`. Comparing one byte present on both sides costs two scan bytes. All fragments of a run keep the same range. A smaller scan allowance can return `partial` if it cannot reread the run. Restart an in-progress byte diff fragment from 0.3.0 because its cursor lacks the run length.
 - Use `diff a.bin b.bin --packed --compact` for scattered byte changes. Decode the two Base64 strings and pair their bytes by index with the absolute zero-based positions in `at.offsets`. For example, `[0,2,4]` names exactly three changed bytes. Contiguous changes and a missing side at EOF still use half-open `at.start` and `at.end`. Reassemble fragments first. Keep `--packed` when resuming.
+
+### Keep line numbers without repeating them · v0.9.0-dev.1
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe query examples/traffic.jsonl --pointers --select request,/http/status,service --packed --compact
+```
+
+- For forward lines without offsets, `first_line` is 2 here. Add the zero-based item index. The compiler error in `items[2]` is on line 4. Empty lines count. A finished empty page has `first_line:null`.
+- Otherwise read `columns`. A search may skip lines. Reverse lines use `from_end` and offsets. For this query the first item `[1,[0,503,"api"]]` is row 1. The inner values follow `value_fields`. Missing fields leave a keyed object, so an absent value stays distinct from JSON `null`.
+- Keep `packed` and `compact` unchanged when resuming. Reassemble a fragmented JSON string or array before interpreting it. For totals use `--count`. Skip packing for one short result, snippets, context, whole files and document positions. Byte diff has its own `--packed` layout.
 
 ### Choose between the complete source and extracted text
 
@@ -430,6 +442,29 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 
 Expect `True`. Restoration retains the backup and restores the original bytes. File identity and timestamps can change. To deliver an edited copy directly, use `edit --output candidate.json`. This requires an unused destination and excludes `--backup`.
 
+### Preview two literal changes and verify a new copy · v0.9.0-dev.1
+
+Pick an unused output name. Each of the 1–64 old strings must match exactly once in the original. Matches cannot overlap. A new string never becomes input to another pair. For repeated occurrences of one literal use `--old`, `--new` and `--expect-matches`. Use `--edits -` for mixed selectors or complex quoting.
+
+```powershell
+$review = .\spanpaw.exe edit examples/build.log --output reviewed.log `
+  --replace ERROR WARN --replace telemetry metrics --compact --dry-run | ConvertFrom-Json
+$review
+```
+
+Check `change_count=2`, `committed=false` and `result_bytes=183` with the bundled LF sample. Its sorted `spans` are `[[34,43,7],[74,79,4]]`. Each entry gives start byte, exclusive end and inserted byte count. Check `changes_omitted`. Use `--show-changes` on the preview for snippets. When present, `error.edit_index` is the one-based input index. **Stop here for a preview.**
+
+After approval, keep the same paths and replacements. Run this separately.
+
+```powershell
+.\spanpaw.exe edit examples/build.log --output reviewed.log `
+  --replace ERROR WARN --replace telemetry metrics --compact --if-plan $review.plan --verify
+```
+
+`--verify` adds one full read of the result. Check `verified:true` for file identity and byte digest. Validate the meaning separately. An unchanged result can be verified with `committed:false`. A failed readback after publication returns `VERIFY_FAILED` with `committed:true`. Inspect the target before retrying.
+
+On a private MCP connection, opt in with `reuse:true` on `io_edit` preview and approval. Resend only the exact paths (`resource`, `output`, `member` and `backup` as applicable), `reuse:true` and `if_plan`. You can add `verify`, `compact` and response caps. Each saved request is usable once, even a conflicting attempt consumes it. On `PLAN_EXPIRED` preview again. See the [two requests](../skills/query-local-files/references/writing.md) and [memory limits](../SECURITY.md).
+
 ### Choose a selector
 
 | Intent | Options and behavior |
@@ -569,6 +604,8 @@ From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `p
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
+In the v0.9.0-dev.1 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
+
 `--tools inspect,query` restricts both listing and dispatch. With an explicit list, pair `--write-root` with `write` or `edit`. The `edit` tool also requires `--allow-edit`. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
 ```json
@@ -584,6 +621,17 @@ The default read-only profile can run this query. Expect six failures, three for
 The three lines include `error[E0308]` on line 4. MCP requires paths relative to the read root and rejects `-`.
 
 Read `structuredContent` when available. The compatibility text block contains the same compact JSON. The budget covers one SpanPaw payload. MCP framing and the duplicate text block consume additional context. For `io_query`, use arguments such as `"where":[{"field":"ms","op":">=","value":200}],"select":["service","ms"]`.
+
+### Limit what the client loads
+
+Choose one configuration. The first is read-only. The second enables only `io_edit` and needs an existing approved `examples/out` directory. Either command prints settings without changing them. Replace the sample paths before use. Omit `--structured-only` if the client relies on text blocks.
+
+```powershell
+.\spanpaw.exe mcp --root examples --tools read,search --structured-only --print-config --client codex
+.\spanpaw.exe mcp --root examples --write-root out --allow-edit --tools edit --structured-only --print-config --client codex
+```
+
+`--tools` limits the advertised and callable tools. `--structured-only` drops the duplicate JSON text block for clients that consume `structuredContent`. It leaves the tool list unchanged. See [measured costs](benchmarks.md).
 
 ### Create a copy under an approved folder
 
@@ -661,7 +709,7 @@ The command prints a launch configuration. Omit `--print-config` to serve stdio.
 | `more` | 0 | Resume with `next`. |
 | `error` | 2 / 3 / 4 | Check fields or budget, input or access, then version, destination or expected matches |
 | `partial` | 5 | Incomplete read or output. Check `bytes_written` when present and restart from a stable source if necessary. |
-| `unknown` | 6 | The commit could not be confirmed. Inspect the target before retrying. |
+| `unknown` | 6 | Inspect the target. On `VERIFY_FAILED` with `committed:true`, the result has already been published. |
 
 Tight error budgets prioritize status, bytes written or commit information for incomplete writes and unknown commits. If even a minimal receipt cannot fit, the CLI reports on stderr and preserves exit 5 or 6. Check the receiver before retrying. MCP sets `isError` for errors, partial results and uncertain commits.
 
@@ -677,6 +725,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 - MCP has no separate sample or next tool. Use `io_read` with `limit` for a short read. Continue on the original tool with `cursor`. Some MCP views also accept a `range` object.
 - A dash means there is no matching MCP argument. Server startup switches belong in the client configuration. Creation, edits and plans have separate tool and grant checks.
 - v0.8.0 adds `pipeline` and `mcp --parallel-reads`. CLI plans use `--file` or `--stdin`. MCP `io_pipeline` accepts `steps` and optional `return` directly. [Steps and limits](pipeline.md)
+- v0.9.0-dev.1 adds `packed` to line and record pages and `replace`, `compact` and `verify` to edits. `reuse` is only advertised by `io_edit` when enabled.
 - `inspect` has no `--compact`. Check `truncated` on field discovery. To retrieve a value, use `read --path` or a position. Group disjoint changes in `edits` relative to the same original.
 
 <!-- spanpaw:options -->
@@ -745,8 +794,8 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | --- | --- | --- | --- |
 | `--offsets` | sample, read, search, query | `offsets` | Include source spans where available. Lines and records include terminators |
 | `--locations` | search, query | `locations` | Return positions without values |
-| `--packed` | diff | `packed` | Group sparse byte differences by offset without filling gaps |
-| `--compact` | sample, read, search, query, diff | `compact` | Trim repeated metadata while retaining positions and continuation |
+| `--packed` | read, search, query, diff | `packed` | Forward lines start at first_line. Hits, records, reverse and offsets use arrays in columns order. Byte diffs group sparse changes by absolute offset |
+| `--compact` | sample, read, search, query, diff, edit | `compact` | Trim repeated metadata while retaining positions and continuation |
 | `--limit` | sample, read, search, query, diff, next | `limit` | Cap page items or displayed groups. Defaults depend on the operation |
 | `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | Cap UTF-8 bytes of one JSON reply, including the final newline |
 | `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | Limit one reply using o200k_base. Protocol framing costs extra |
@@ -769,6 +818,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--base64` | write, edit | `base64` | Provide raw bytes as standard padded Base64 |
 | `--bom` | write | `bom` | Add a byte order mark when creating or replacing text |
 | `--field` | edit | `field` | Change one named CSV or TSV column with where |
+| `--replace` | edit | `replace` | Repeat OLD NEW for 1–64 unique, disjoint literals on one original. MCP accepts a list of pairs |
 | `--old` | edit | `old` | Require a nonempty literal, unique by default |
 | `--new` | edit | `new` | Replace old. An empty string removes the match |
 | `--insert` | edit | `insert` | Insert before or after a line range or a Word paragraph |
@@ -783,7 +833,9 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | --- | --- | --- | --- |
 | `--dry-run` | write, edit | `dry_run` | Preview without committing. Keep the plan for review |
 | `--show-changes` | edit | `show_changes` | Include before and after snippets in a preview. Values may be sensitive |
-| `--if-plan` | write, edit | `if_plan` | Commit the approved plan with unchanged paths and selectors |
+| `--if-plan` | write, edit | `if_plan` | Apply a reviewed plan with identical paths, selectors and guards |
+| — | io_edit | `reuse` | MCP only. Opt in on preview to keep arguments in memory for 5 minutes. After approval repeat the paths with reuse and if_plan once |
+| `--verify` | edit | `verify` | With if-plan, reopen the full result and verify its bytes. Check both committed and verified |
 | `--if-version` | write, edit | `if_version` | Require the expected version of the file being changed |
 | `--if-source-version` | write | `if_source_version` | Guard a copy against stale source positions |
 | `--expect-bytes` | write, edit | `expect_bytes` | Require the expected final byte count |

@@ -93,6 +93,7 @@ fn run(
         write_root: None,
         structured_only: session.structured_only,
         legacy_initialized: false,
+        plans: None,
     };
     let send = |response| {
         responses

@@ -563,7 +563,8 @@ def check(portable, temp, rebuilt=None):
     assert brief == (ROOT / "src/agent_help.txt").read_bytes()
     assert brief.count(b"\nspanpaw ") == 16
     assert b"spanpaw pipeline --file examples/verified-export.json" in brief
-    assert all(item in brief for item in (b"--if-plan", b"--cursor", b"partial"))
+    assert all(item in brief for item in (b"--if-plan", b"--cursor", b"partial",
+                                          b"--packed", b"--replace", b"--verify"))
     measured = json.loads((app / "examples/pipelines-v0.8.0-dev.1.json").read_bytes())
     assert measured["verified"] and measured["versions"]["encoding"] == "o200k_base"
     sizes = measured["help"]
@@ -623,7 +624,7 @@ def check(portable, temp, rebuilt=None):
     assert (app / "tools/check_codex.py").read_bytes() == (ROOT / "tools/check_codex.py").read_bytes()
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
-                 interface,
+                 interface, f"examples/agent-cost-v{package['version']}.json",
                  "tools/compare_pipelines.py", "tools/compare_scaling.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
                  "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
                  "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
@@ -635,7 +636,7 @@ def check(portable, temp, rebuilt=None):
                  "examples/routes-v0.8.0-dev.1.json",
                  "tools/compare_overlap.py", "tools/compare_routes.py", "tools/agent_trials.py", "docs/agent-trials.md",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md",
-                 "tools/check_agent_workflows.py", "tools/check_workflow.py",
+                 "tools/check_agent_cost.py", "tools/check_agent_workflows.py", "tools/check_workflow.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py", "tools/compare_edits.py",
                  "tools/baselines.py", "tools/workloads.py", "tools/compare.py", "tools/benchmark.py",
                  "tools/check_interop.py", "tools/check_mcp2.py",
@@ -704,6 +705,7 @@ def check(portable, temp, rebuilt=None):
         cwd=app, timeout=90))
     assert edit == {
         "source_bytes": 1048658, "removed_bytes": 4, "inserted_bytes": 2, "row": 2,
+        "reviewed_pairs": True,
         "stale_retry": "VERSION_CONFLICT",
         "restored_sha256": "c406c5292d17e1f009edd7828b06f89ee9dd680c933bc3aba08ddf97037390f9",
     }

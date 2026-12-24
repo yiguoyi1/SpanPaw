@@ -89,6 +89,7 @@ spanpaw pipeline --file examples/preview-edits.json
 - `query` 用 `array:"/targets"` 定位嵌套数组。顶层数组可省略 `array`，无扩展名时可加 `as:"json"`。`count:true` 允许零个或多个匹配。`return:"ref"` 要求恰好一个对象，否则返回 `MATCH_COUNT`。整个数组用 `read` 选择，不能把多个对象直接拼成一个 JSON 文档。普通 JSON 文件上限 32 MiB，每个参与查询的对象上限 8 MiB。
 - 同一文件的多处修改可放进一个 `edit` 步骤的 `edits` 数组。字面替换和行操作可以混用，JSON 指针和字节范围各自成组。普通批次最多 64 项，纯字节范围最多 4,096 项，MCP 内联编辑值合计最多 64 KiB。所有坐标以原件为准，重叠会失败。一次提交只暂存一份完整结果。已有的不同步骤不会被自动合并。
 - 确认授权和预览后，提交时移除 `dry_run`、`show_changes`，加上审核过的 `if_plan`。保留目标、修改列表和备份路径。后续重新打开目标或备份时，执行器分别核对 `version` 和 `backup_version`。没有变化时既不换文件也不创建备份。
+- 在 v0.9.0-dev.1 中，只做字面替换的 `edit` 步骤可以把 `edits` 简写成 `"replace":[["原文","新文"],["甲","乙"]]`。每个原文在原件中必须恰好出现一次。`compact:true` 可缩短回执。预览和提交仍分开运行。要做 `verify` 回读，请直接调用编辑命令。会话内 `reuse` 仅限直接调用 `io_edit`。流水线步骤不接受这两个参数。
 
 ### 如何减少重复读写
 

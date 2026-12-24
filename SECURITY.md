@@ -33,6 +33,16 @@ Preview before committing to a trusted local directory. `--show-changes` may rev
 
 v0.7 只有额外启用 `--allow-edit` 才能通过 MCP 修改写入根内的文件。只在可信本地目录提交。`--show-changes` 可能带出敏感内容，备份包含完整原件，应同样限制访问。只需副本时使用 `--output`。预览计划用于核对目标和内容，不授予访问权限。单独的版本号可能漏掉保留文件身份、大小和修改时间的改动。其他程序可能在最后核对后替换路径。中断或提交状态不明时，先检查目标和备份。恢复时同时核对两份文件的版本。
 
+### Saved previews and readback · 暂存预览与回读核验
+
+In v0.9.0-dev.1, `io_edit` with `reuse:true` retains the submitted arguments in that server process. These may include paths, old text and proposed values. Use a private stdio session. Omit `reuse` for sensitive data or set `SPANPAW_NO_CACHE=1` before starting the server. Up to four entries of 128 KiB each can be reused for five minutes. Expiry is checked on incoming frames. Idle memory may outlive the window. The server writes no saved request to disk. Client logs and system paging are separate.
+
+在 v0.9.0-dev.1 中，`io_edit` 显式指定 `reuse:true` 后，服务进程会保留调用参数，可能包括路径、旧文本和新值。请使用独立的 stdio 会话。涉及秘密时省略 `reuse`，或在启动前设置 `SPANPAW_NO_CACHE=1`。同一会话最多保留 4 项，每项上限 128 KiB，可复用 5 分钟。服务收到消息时检查过期，空闲期间数据可能继续驻留内存。服务不把复用请求写入磁盘。客户端日志、系统换页需另行考虑。
+
+`verify` reopens the result and checks its identity and full byte digest. It cannot establish semantic correctness or guard against later changes. `VERIFY_FAILED` with `committed:true` means publication already occurred. Inspect the target and any backup before taking further action.
+
+`verify` 会重新打开结果，核对文件身份和完整字节摘要。内容含义和后续变动还需另行检查。看到 `VERIFY_FAILED` 且 `committed:true` 表示文件已经发布。先检查目标及备份，再决定如何处理。
+
 ### File contents and metadata · 文件内容与元数据
 
 A document edit rebuilds a complete local file. Unselected Office parts can include notes, annotations, embedded media, links and unused strings. PDF text can have additional visual or searchable representations. A ZIP backup contains every entry. Check the entire result before sharing. Neither editing text nor painting rectangles guarantees redaction. Keep a backup when converting images. Re-encoding strips the original metadata and can change colors or quality. Unsupported protected or signed inputs can be refused. Do not bypass a refusal by editing container bytes.

@@ -494,16 +494,31 @@ if (-not $r.committed) { throw 'Check the write receipt' }
 
 ### 这个仓库也用 SpanPaw 维护
 
-整理这两份 README 时，我们用 `search` 找出过期的用量说明，用 `edit --dry-run` 审核修改范围，再按 `--if-plan` 写入。最后用 `diff` 逐字节检查落盘内容和审阅稿。下面两条只读命令就能在 v0.8.0 仓库或便携包里复查出处。
+整理两份 README 时，我们用 `search` 查找旧数据，用 `edit --dry-run` 预览每处修改，再按 `--if-plan` 提交并核对落盘字节。下面这两条可以在当前源码目录试。使用上方 v0.8.0 便携包时，把第二条的文件名换成 `agent-interface-v0.8.0.json`。
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.8.0.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.0-dev.1.json `
   --path /costs/agent/tokens --compact
 ```
 
-第一条返回两个文件中最先出现该单元格的位置和各自的版本。第二条从测量报告里只取一个数，当前的 `help --agent` 是 404 token。
+第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，开发版是 429 token，v0.8.0 是 404 token。
+
+### 让 Agent 少抄一遍原文
+
+**v0.9.0-dev.1 开发版** · 下面的选项需要从当前源码构建。上方下载链接仍为 v0.8.0。
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 2-4 --packed --compact
+.\spanpaw.exe edit examples/build.log --replace ERROR WARN --replace telemetry metrics --compact --dry-run
+```
+
+- **读 3 行，只记 1 个起点。** `first_line=2`，`items[2]` 的错误就在第 4 行。读取本项目 `src/read.rs` 前 50 行，每次上限 350 token，按行返回对象需要 4 次，打包后需要 2 次。行号和空行都能还原。
+- **改 2 处，只用 1 份预览。** `spans` 为 `[[34,43,7],[74,79,4]]`。第一处把原件的第 34 到 42 字节换成 7 字节，第二处把 5 字节换成 4 字节。此时写入 0 字节。每段旧文本必须唯一，范围不能重叠。
+- **审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。
+
+[看两次真实请求](skills/query-local-files/references/writing.md) · [和 rg、jq、Python 的实测](docs/benchmarks.md#agent-cost)
 
 ## 还能处理哪些文件？
 
@@ -1119,16 +1134,18 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 <details>
 <summary><strong>CLI、Skill 和 MCP 各自的接入成本</strong></summary>
 
-| v0.8.0 入口 | 实测 | 什么时候需要 |
+| v0.9.0-dev.1 入口 | 实测 | 适合的任务 |
 | --- | ---: | --- |
-| `help --agent` | **404 token** | 16 条命令模板 |
-| `SKILL.md` | **543 token** | 选择工具、判断何时完成、预览和失败处理 |
-| `--tools read` | **649 token** | 只按位置读取 |
-| 默认 MCP | **2396 token** | 五个只读工具 |
-| 加 `--write-root out` | **3076 token** | 允许在指定目录新建 |
-| 再加 `--allow-edit` | **4020 token** | 允许在指定目录修改已有文件 |
+| `help --agent` | **429 token** | 16 条命令模板 |
+| `SKILL.md` | **590 token** | 选择工具、核对进度、审批与恢复 |
+| `--tools read` | **630 token** | 只按位置读取 |
+| `--tools read,search` | **1164 token** | 在文件中定位，再回读原文 |
+| 默认 MCP | **2334 token** | 五个只读工具 |
+| 加 `--write-root out` | **2995 token** | 允许在指定目录新建 |
+| 再加 `--allow-edit` | **4027 token** | 开放全部七个常规工具 |
+| 编辑授权下只选 `--tools edit` | **990 token** | 只用 `io_edit` 预览、提交并核验 |
 
-用 `o200k_base` 统计各自的文本。前两项按完整文件计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。实际客户端还可能加入协议、工具说明和调用结果。每行是独立选项，无需相加。v0.7.1 的帮助有 15 条模板、359 token。[当前入口实测](examples/agent-interface-v0.8.0.json) · [Agent 速查](llms.txt)
+用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 386 token，搭配查询、搜索、写入和比较时为 592 token。会话说明、协议和客户端处理另计。[开发版快照](examples/agent-interface-v0.9.0-dev.1.json) · [v0.8.0 快照](examples/agent-interface-v0.8.0.json) · [Agent 速查](llms.txt)
 
 </details>
 

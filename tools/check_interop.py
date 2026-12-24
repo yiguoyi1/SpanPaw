@@ -235,7 +235,13 @@ async def verify(exe: Path, root: Path) -> None:
             full = await session.call_tool("io_read", {"resource": "sample.log", "full": True})
             assert not full.isError and full.structuredContent["state"] == "done"
             assert full.structuredContent["text"].encode() == (root / "sample.log").read_bytes()
-            print("Verified full read, ZIP, Office, gzip, original and reduced PNG blocks")
+            sample = await session.call_tool("io_read", {
+                "resource": "sample.log", "lines": "9-13", "packed": True, "compact": True})
+            data = sample.structuredContent
+            assert not sample.isError and data["first_line"] == 9 and data["state"] == "done"
+            assert data["items"] == full.structuredContent["text"].splitlines()[8:13]
+            assert json.loads(sample.content[0].text) == data
+            print("Verified full and packed reads, ZIP, Office, gzip, original and reduced PNG blocks")
             checked = 0
             for resource, options in (
                 ("sample.log", {}), ("sample.log", {"view": "bytes"}), ("long.log", {})
@@ -322,10 +328,12 @@ async def guarded_edit(exe: Path, root: Path, env: dict) -> None:
             create = await call("io_write", {"resource": target, "text": "one\r\ntwo"})
             edit = {"resource": target, "backup": backup,
                     "edits": [{"old": "one", "new": "一"}, {"lines": "2", "text": "two!"}]}
-            draft = await call("io_edit", dict(edit, dry_run=True))
+            draft = await call("io_edit", dict(edit, dry_run=True, reuse=True))
             assert not draft["committed"] and draft["change_count"] == 2
             assert "before" not in draft["changes"][0] and not (root / backup).exists()
-            done = await call("io_edit", dict(edit, if_plan=draft["plan"]))
+            done = await call("io_edit", {"resource": target, "backup": backup, "reuse": True,
+                                          "if_plan": draft["plan"], "verify": True})
+            assert done["verified"]
             assert done["committed"] and (root / target).read_bytes() == "一\r\ntwo!".encode()
             update = {"resource": target, "mode": "append", "text": "!"}
             stale = await call("io_write", dict(update, if_version=create["version"]), error=True)

@@ -74,6 +74,26 @@ The examples use a disposable copy of `examples/` as the root and an existing wr
 {"name":"io_read","arguments":{"resource":"out/review.zip","member":"reports/traffic.xlsx","sheet":"Requests","cells":"C22"}}
 ```
 
+## Edit several literals once · 一次提交多组替换
+
+Check the advertised `io_edit` fields first. v0.9.0-dev.1 accepts 1–64 `replace` pairs. Each old string must occur once in the original, with disjoint matches. For one repeated literal use `old`, `new` and the reviewed `expect_matches` count. For other selectors use `edits`. An `error.edit_index`, when present, starts at one in the input list.
+
+```json
+{"name":"io_edit","arguments":{"resource":"build.log","output":"out/build.log","replace":[["ERROR","WARN"],["telemetry","metrics"]],"dry_run":true,"reuse":true,"compact":true}}
+```
+
+Expect two changes with `spans:[[34,43,7],[74,79,4]]` in file order. Each span gives the original start, exclusive end and inserted byte count. Check `changes_omitted`. Use `show_changes` for permitted text samples. Stop here for preview-only work.
+
+Only after approval, in the same MCP session, repeat `resource` and any `output`, `member` and `backup` paths exactly. Substitute the returned plan. Do not resend the replacements.
+
+```json
+{"name":"io_edit","arguments":{"resource":"build.log","output":"out/build.log","if_plan":"<preview.plan>","reuse":true,"verify":true}}
+```
+
+`reuse` opts into retaining edit arguments, including literals, in this server's memory for one attempt. Up to four previews, 128 KiB each, five minutes, same protocol. Omit it on both calls for sensitive edits, a disabled cache, CLI or pipeline. Repeat the original edits and guards on commit in that case. A `PLAN_EXPIRED` response requires a fresh preview.
+
+`verify` with `if_plan` reopens the destination and checks all bytes against the planned result. Expect `committed:true` and `verified:true` here. An unchanged in-place result may be verified without a commit. For `VERIFY_FAILED` publication already occurred. Inspect the target and any backup before retrying. Reopen the relevant cells or text when the task requires a semantic check.
+
 ## Target the smallest change
 
 ```json

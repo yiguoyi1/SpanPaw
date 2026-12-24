@@ -29,6 +29,7 @@ pub enum Type {
     Conditions,
     Fields,
     Edits,
+    Pairs,
 }
 pub struct Field {
     pub key: &'static str,
@@ -127,6 +128,9 @@ impl Op {
                 field!("no_header","no-header",Switch,"CSV/TSV without a header. Address fields as col1, col2, ..."),
                 field!("delimiter","delimiter",String,"Custom CSV/TSV field separator, or tab"),
                 field!("output","output",String,"Create the edited result at an unused path. The source remains unchanged"),
+                field!("replace","replace",Pairs,"Replace OLD exactly once. Repeat up to 64 times on the original text. For flags or complex values use --edits -"),
+                field!("compact","compact",Switch,"Trim repeated metadata. Bare preview spans are [start,end,insert_bytes]. Keep detailed changes with --show-changes"),
+                field!("verify","verify",Switch,"With --if-plan, reopen and hash the entire result before reporting success"),
                 field!("edits","edits",Edits,"1..64 changes or up to 4096 byte ranges on one original. CLI accepts JSON or - for stdin"),
                 field!("show_changes","show-changes",Switch,"Include short before/after values with --dry-run only. May disclose sensitive text"),
                 field!("max_input_bytes","max-input-bytes",Number,"Limit the total replacement bytes after encoding"),
@@ -188,6 +192,15 @@ impl Op {
                 Switch,
                 "Whole file as text or Base64, preserving whitespace. 32 KiB per reply by default. Join pages until done. No item limit or selectors."
             ));
+        }
+        if matches!(self, Read | Search | Query) {
+            v.push(field!("packed","packed",Switch,if self == Query {
+                "Records as arrays in columns order. With --select, value arrays follow value_fields. Sparse values stay objects"
+            } else if self == Read {
+                "Forward lines as strings starting at first_line. Records, reverse or offsets use arrays in columns order"
+            } else {
+                "Hits as arrays in columns order, e.g. [line,value]. Omit count, context and snippet"
+            }));
         }
         if self == Diff {
             v.push(field!("packed","packed",Switch,"Group scattered byte differences by absolute zero-based offsets. Decode left_b64 and right_b64 in that order."));
@@ -586,6 +599,14 @@ impl Request {
                 continue;
             }
             let field = defs.iter().find(|f| f.key == k).ok_or_else(|| {
+                // CLI flags pasted into MCP are common. Suggest only known
+                // transport keys and never reflect a caller's arbitrary text.
+                if mcp && k.len() <= 64 && k.contains('-') {
+                    let flag = k.strip_prefix("--").unwrap_or(k);
+                    if let Some(f) = defs.iter().find(|f| f.long == flag || f.key == flag) {
+                        return Fault::arg(format!("Use {} in io_{}.", f.key, op.name()));
+                    }
+                }
                 if mcp && !args.contains_key("max_bytes") && !args.contains_key("max_tokens") {
                     Fault::arg(format!(
                         "Unknown option. Check io_{} inputSchema in tools/list.",
@@ -599,11 +620,20 @@ impl Request {
                 Type::String => v.is_string(),
                 Type::Number => v.is_u64(),
                 Type::Switch => v.is_boolean(),
-                Type::Conditions | Type::Edits => v.is_array(),
+                Type::Conditions | Type::Edits | Type::Pairs => v.is_array(),
                 Type::Fields => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
             };
             if !ok {
-                return Err(Fault::arg(format!("Invalid type for {k}.")));
+                let expected = match field.ty {
+                    Type::String => "a string",
+                    Type::Number => "a nonnegative integer",
+                    Type::Switch => "a boolean",
+                    Type::Conditions => "an array of conditions",
+                    Type::Edits => "an array of edits",
+                    Type::Pairs => "an array of [old,new] pairs",
+                    Type::Fields => "an array of strings",
+                };
+                return Err(Fault::arg(format!("Expected {expected} for {k}.")));
             }
         }
         for k in ["resource", "other", "from"] {
@@ -622,6 +652,7 @@ impl Request {
         for key in [
             "dry_run",
             "show_changes",
+            "verify",
             "bom",
             "delete",
             "all_matches",
@@ -642,6 +673,23 @@ impl Request {
         ] {
             if args.get(key).and_then(Value::as_bool) == Some(false) {
                 args.remove(key);
+            }
+        }
+        if op == Edit {
+            if let Some(Value::Array(pairs)) = args.remove("replace") {
+                if args.contains_key("edits") {
+                    return Err(Fault::arg("Use replace or edits separately."));
+                }
+                args.insert("edits".into(), crate::transfer::edit::pairs(pairs)?);
+            }
+            if args.contains_key("verify")
+                && (args.contains_key("dry_run")
+                    || args
+                        .get("if_plan")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty))
+            {
+                return Err(Fault::arg("Use verify with a reviewed if_plan on commit."));
             }
         }
         if op == Inspect {
@@ -739,10 +787,27 @@ impl Request {
                 ));
             }
         }
-        if req.args.contains_key("packed")
-            && (req.s("lines").is_some() || req.s("view").is_some_and(|s| s != "bytes"))
-        {
-            return Err(Fault::arg("Use packed only with byte differences."));
+        if req.args.contains_key("packed") {
+            if op == Diff {
+                if req.s("lines").is_some() || req.s("view").is_some_and(|s| s != "bytes") {
+                    return Err(Fault::arg("Use packed only with byte differences."));
+                }
+            } else if [
+                "full", "ocr", "count", "count_by", "snippet", "context", "cells",
+            ]
+            .iter()
+            .any(|&key| req.args.contains_key(key))
+                || req
+                    .s("view")
+                    .is_some_and(|v| !matches!(v, "lines" | "records"))
+                || req
+                    .selection()?
+                    .is_some_and(|(v, _)| !matches!(v, "lines" | "records"))
+            {
+                return Err(Fault::arg(
+                    "Use packed for lines or records without counts, snippets or context.",
+                ));
+            }
         }
         if !matches!(op, Write | Edit) {
             crate::office::validate(&req)?;
@@ -920,7 +985,7 @@ impl Request {
                     match key {
                         "bytes" => Span::bytes(s)?,
                         "path" => Span::ALL,
-                        _ => Span::one_based(s)?,
+                        _ => Span::one_based(s, key)?,
                     },
                 ));
             }
@@ -967,22 +1032,26 @@ impl Span {
         end: u64::MAX,
     };
     pub(crate) fn bytes(s: &str) -> Result<Self> {
-        let (a, b) = s
-            .split_once(':')
-            .ok_or_else(|| Fault::arg("Use START:END for bytes."))?;
-        let start = natural(a)?;
-        let end = natural(b)?;
+        let invalid = || Fault::arg("Use bytes 0:8 for the first 8 bytes. End is exclusive.");
+        let (a, b) = s.split_once(':').ok_or_else(invalid)?;
+        let start = natural(a).map_err(|_| invalid())?;
+        let end = natural(b).map_err(|_| invalid())?;
         if end < start {
-            return Err(Fault::arg("Byte range is reversed."));
+            return Err(invalid());
         }
         Ok(Self { start, end })
     }
-    pub(crate) fn one_based(s: &str) -> Result<Self> {
+    pub(crate) fn one_based(s: &str, key: &'static str) -> Result<Self> {
+        let invalid = || {
+            Fault::arg(format!(
+                "Use {key} 1 or 1-3. Both ends are one-based and inclusive."
+            ))
+        };
         let (a, b) = s.split_once('-').unwrap_or((s, s));
-        let first = natural(a)?;
-        let end = natural(b)?;
+        let first = natural(a).map_err(|_| invalid())?;
+        let end = natural(b).map_err(|_| invalid())?;
         if first == 0 || first > end {
-            return Err(Fault::arg("Use a one-based inclusive range."));
+            return Err(invalid());
         }
         Ok(Self {
             start: first - 1,

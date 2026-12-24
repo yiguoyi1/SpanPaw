@@ -10,6 +10,7 @@ pub struct Fault {
     pub exit: u8,
     pub written: Option<u64>,
     pub backup: Option<String>,
+    edit_index: Option<usize>,
 }
 
 impl Fault {
@@ -20,6 +21,7 @@ impl Fault {
             exit,
             written: None,
             backup: None,
+            edit_index: None,
         }
     }
     pub fn arg(message: impl Into<String>) -> Self {
@@ -71,6 +73,19 @@ impl Fault {
             6,
         )
     }
+    pub fn verification(backup: Option<&str>) -> Self {
+        let mut e = Self::new(
+            "VERIFY_FAILED",
+            "Published but could not verify the result. Inspect it before retrying.",
+            6,
+        );
+        e.backup = backup.map(str::to_owned);
+        e
+    }
+    pub fn at_edit(mut self, index: usize) -> Self {
+        self.edit_index = Some(index);
+        self
+    }
     pub fn after_output(mut self, count: u64) -> Self {
         self.exit = 5;
         self.written = Some(count);
@@ -92,6 +107,13 @@ impl Fault {
             } else {
                 Value::Bool(false)
             };
+        }
+        if self.code == "VERIFY_FAILED" {
+            v["committed"] = true.into();
+            v["verified"] = false.into();
+        }
+        if let Some(index) = self.edit_index {
+            v["error"]["edit_index"] = index.into();
         }
         if let Some(name) = &self.backup {
             v["backup"] = name.clone().into();

@@ -54,13 +54,14 @@ pub fn operation(op: Op) -> &'static str {
         Op::Read => concat!(
             "Select the position you need, or use --full on its own\n",
             example!("read examples/traffic.jsonl --lines 21 --offsets"),
+            example!("read examples/build.log --lines 1-5 --packed --compact"),
             example!("read examples/incident.pdf --pages 2"),
             example!("read examples/incident.docx --paragraphs 14"),
             example!("read examples/incident.zip --member reports/traffic.xlsx --cells C22"),
             example!("read examples/settings.json --full --compact"),
             "With --full, keep the same version. Join text or decode data_b64 per\n",
             "page until done. With more, repeat the request using --cursor NEXT.\n",
-            "Use '-' for stdin. In a batch, resume unfinished resources separately.",
+            "For stdin use - --view lines. Resume unfinished batch paths separately.",
         ),
         Op::Sample => concat!(
             "Take a sample before choosing a range\n",
@@ -76,7 +77,7 @@ pub fn operation(op: Op) -> &'static str {
         ),
         Op::Query => concat!(
             "Filter first. Choose projected rows, a count or a ranking\n",
-            example!("query examples/jobs.csv --where status=failed --select job,code"),
+            example!("query examples/jobs.csv --where status=failed --select job,code --packed"),
             example!(r#"query examples/traffic.jsonl --pointers --where "/http/status >= 500" --count-by service --limit 2"#),
             "Repeat --where for AND. JSON keys are literal unless --pointers is set.\n",
             "Check exact, other and missing before reporting a ranking.",
@@ -96,11 +97,13 @@ pub fn operation(op: Op) -> &'static str {
             "file destination, review the plan and check committed before retrying.",
         ),
         Op::Edit => concat!(
+            "Replace two unique literals in one original. Review before committing.\n",
+            example!("edit examples/build.log --replace ERROR WARN --replace telemetry metrics --dry-run"),
             "Preview a numeric cell change in a new copy\n",
             example!("edit examples/traffic.xlsx --sheet Requests --cells C22 --json 200 --output review.xlsx --dry-run --show-changes"),
             "Use --text for literal strings. After authorization remove --dry-run and\n",
             "--show-changes, add --if-plan PLAN from the preview, and keep the same\n",
-            "paths and edits. Check committed and read the changed location again.",
+            "paths and edits. Add --verify for a full readback. Check committed.",
         ),
     }
 }
@@ -120,6 +123,8 @@ pub const MCP: &str = concat!(
     "By default: inspect, read, search, query and diff. Add --write-root for\n",
     "creation, then --allow-edit for guarded updates. With --tools name every\n",
     "required operation. For plans include pipeline and the steps it may use.\n",
+    "For io_edit, reuse:true on dry_run keeps arguments in memory for up to\n",
+    "5 min. After approval repeat reuse and paths with if_plan, omit edits.\n",
     "Without --print-config, the process waits for JSON-RPC on stdin.",
 );
 
@@ -154,11 +159,44 @@ pub fn heading(key: &str) -> &'static str {
         "max_bytes" | "max_tokens" | "max_scan_bytes" | "max_input_bytes" | "limit" | "cursor"
         | "save_next" => "Limits and continuation",
         "dry_run" | "if_plan" | "if_version" | "if_source_version" | "backup" | "show_changes"
-        | "expect_bytes" | "expect_matches" | "output" | "mode" => "Preview and publication",
+        | "verify" | "expect_bytes" | "expect_matches" | "output" | "mode" => {
+            "Preview and publication"
+        }
         "old" | "new" | "insert" | "delete" | "text" | "json" | "base64" | "field" | "edits"
-        | "bom" | "from" | "kind" | "all_matches" | "include_header" => "Content",
+        | "replace" | "bom" | "from" | "kind" | "all_matches" | "include_header" => "Content",
         _ => "Result",
     }
+}
+
+/// Give an unambiguous spelling or operation on common mistakes. Never
+/// execute a correction or include a supplied value in the proposed fix.
+pub fn correction(error: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if error.kind() != ErrorKind::UnknownArgument {
+        return None;
+    }
+    let ContextValue::String(arg) = error.get(ContextKind::InvalidArg)? else {
+        return None;
+    };
+    let flag = arg.strip_prefix("--")?.split('=').next()?;
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let op = Op::find(error_topic(&args))?;
+    if let Some(field) = op
+        .fields(false)
+        .iter()
+        .find(|f| f.key == flag && f.long != flag)
+    {
+        return Some(format!("Use --{} with {}.", field.long, op.name()));
+    }
+    let use_in = match (op, flag) {
+        (Op::Read | Op::Query, "contains") => "search --contains",
+        (Op::Read | Op::Search, "where") => "query --where",
+        _ => return None,
+    };
+    Some(format!("Unknown option for {}. Use {use_in}.", op.name()))
 }
 
 /// Use only known command names in diagnostics. A path or selector can

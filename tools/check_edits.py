@@ -5,6 +5,7 @@ The default workflow crosses CLI and MCP and restores the reviewed original.
 No network, extra Python packages or changes to client settings are required.
 """
 import argparse
+from contextlib import contextmanager
 import base64
 import csv
 import hashlib
@@ -14,6 +15,41 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+
+@contextmanager
+def structured_session(exe, root, *flags, env=None):
+    """One stdio process, so review and approval can share a real session."""
+    args = [exe, "mcp", "--root", ".", "--structured-only", *flags]
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}}
+    n = 0
+    with subprocess.Popen(args, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+        def call(name, arguments, error=None):
+            nonlocal n
+            n += 1
+            params = {"_meta": meta, "name": name, "arguments": arguments}
+            frame = {"jsonrpc": "2.0", "method": "tools/call", "id": n, "params": params}
+            server.stdin.write((json.dumps(frame, ensure_ascii=False) + "\n").encode())
+            server.stdin.flush()
+            reply = json.loads(server.stdout.readline())
+            result = reply["result"]
+            data = result["structuredContent"]
+            if (reply["id"] != n or result["content"] or result["isError"] != (error is not None)
+                    or data.get("error", {}).get("code") != error):
+                raise ValueError(f"{name} response {n} did not match the expected outcome")
+            return data
+
+        try:
+            yield call
+        finally:
+            server.stdin.close()
+            try:
+                if server.wait(timeout=10):
+                    raise ValueError("MCP server exited with an error")
+            except subprocess.TimeoutExpired:
+                server.kill()
+                raise
 
 
 class Workspace:
@@ -104,6 +140,41 @@ def review_and_restore(ws):
             "stale_retry": stale["error"]["code"]}
 
 
+def review_literals(ws):
+    """Intervening writes, replay, eviction and disabling the saved arguments."""
+    flags = ["--write-root", "out", "--allow-edit", "--tools", "edit"]
+    path = ws.root / "out/guide.md"
+    source = b"version A\r\nerror E1\r\n"
+    path.write_bytes(source)
+    draft = {"resource": "out/guide.md", "replace": [["A", "B"], ["E1", "E2"]],
+             "dry_run": True, "reuse": True, "compact": True, "backup": "out/guide.bak"}
+    approval = {"resource": draft["resource"], "backup": draft["backup"], "reuse": True, "verify": True}
+    with structured_session(ws.binary, ws.root, *flags) as call:
+        preview = call("io_edit", draft)
+        assert preview["spans"] == [[8, 9, 1], [17, 19, 2]], preview
+        saved = path.stat()
+        changed = source.replace(b"error", b"ERROR")
+        path.write_bytes(changed)
+        os.utime(path, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+        stale = dict(approval, if_plan=preview["plan"])
+        assert not call("io_edit", stale, "PLAN_CONFLICT")["committed"]
+        call("io_edit", stale, "PLAN_EXPIRED")
+        assert path.read_bytes() == changed and not (ws.root / draft["backup"]).exists()
+        plans = [call("io_edit", dict(draft, replace=[["A", str(i)]]))["plan"] for i in range(5)]
+        call("io_edit", dict(approval, if_plan=plans[0]), "PLAN_EXPIRED")
+        preview = call("io_edit", draft)
+        token = dict(approval, if_plan=preview["plan"])
+        call("io_edit", dict(token, backup="out/different.bak"), "INVALID_ARGUMENT")
+        committed = call("io_edit", token)
+        assert committed["verified"] and committed["committed"]
+        assert path.read_bytes() == b"version B\r\nERROR E2\r\n"
+        assert (ws.root / draft["backup"]).read_bytes() == changed
+        call("io_edit", token, "PLAN_EXPIRED")
+    with structured_session(ws.binary, ws.root, *flags, env=dict(os.environ, SPANPAW_NO_CACHE="1")) as call:
+        call("io_edit", draft, "INVALID_ARGUMENT")
+        call("io_edit", token, "INVALID_ARGUMENT")
+
+
 def boundary_cases(ws):
     tested = 0
     for codec in ("utf-8", "utf-16le", "utf-16be", "windows-1252", "gbk", "gb18030"):
@@ -123,7 +194,9 @@ def boundary_cases(ws):
             body = json.dumps(steps, ensure_ascii=False).encode()
             receipt = ws.cli("edit", file.name, *hints, "--edits", "-", "--dry-run", data=body)
             assert receipt["changes"][0]["start"] == len((marker + pad).encode(codec))
-            ws.cli("edit", file.name, *hints, "--edits", "-", "--if-plan", receipt["plan"], data=body)
+            result = ws.cli("edit", file.name, *hints, "--edits", "-", "--if-plan", receipt["plan"],
+                            "--verify", data=body)
+            assert result["verified"]
             expected = f"{marker}{pad}{letter}!\r\nA\r\nB\r\nlast\r\n{letter}\r\nend"
             assert file.read_bytes() == expected.encode(codec)
             tested += 1
@@ -170,6 +243,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=args.temp_dir, prefix="spanpaw-edit-") as folder:
         ws = Workspace(Path(folder), binary)
         report = review_and_restore(ws)
+        review_literals(ws)
+        report["reviewed_pairs"] = True
         if args.stress:
             report["boundary_cases"] = boundary_cases(ws)
         print(json.dumps(report, sort_keys=True))

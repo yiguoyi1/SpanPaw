@@ -124,7 +124,17 @@ def exercise_sample(request, project):
             and base64.b64decode(item["left_b64"], validate=True) == b"abc"
             and base64.b64decode(item["right_b64"], validate=True) == b"xyz",
             "Unexpected packed differences")
+    packed = call(19, "io_query", {"pointers": True, "packed": True, "compact": True,
+                                   "select": ["request", "/http/status", "service"]})
+    require(packed["columns"] == ["row", "value"]
+            and packed["value_fields"] == ["request", "/http/status", "service"]
+            and packed["version"] == schema["version"] and len(packed["items"]) == 24
+            and packed["items"][20] == [21, [20, 503, "web"]], "Wrong packed row")
+    lines = call(55, "io_read", {"lines": "2-4", "packed": True, "compact": True})
+    require(lines["first_line"] == 2 and lines["items"] == full["text"].splitlines()[1:4],
+            "Lost physical line positions")
     return {"rows": schema["rows_sampled"], **sample, "full_bytes": full["end"],
+            "packed_rows": len(packed["items"]), "first_line": lines["first_line"],
             "locations": positions, "changed_offsets": item["at"]["offsets"],
             "excel_row": row["at"]["row"], "slide": slides["items"][0]["at"]["slide"],
             "member": member["member"], "gzip_count": zipped["count"],
@@ -225,13 +235,25 @@ def exercise_edits(request, project):
                                        if_version=template["if_version"], dry_run=True))
     require(not matched["committed"] and matched["changes"][0]["cell"] == "C22"
             and not (project / "out/from-hint.zip").exists(), "Member version did not bind")
+    note = "out/log.txt"
+    call(47, "io_write", {"resource": note, "text": "alpha beta"})
+    plan = call(48, "io_edit", {"resource": note, "replace": [["alpha", "甲"], ["beta", "乙"]],
+                                "dry_run": True, "reuse": True, "compact": True})
+    require(not plan["committed"] and plan["spans"] == [[0, 5, 3], [6, 10, 3]]
+            and (project / note).read_bytes() == b"alpha beta", "Wrong saved preview")
+    approval = {"resource": note, "reuse": True, "if_plan": plan["plan"], "verify": True}
+    verified = call(49, "io_edit", approval)
+    require(verified["committed"] and verified["verified"]
+            and (project / note).read_bytes() == "甲 乙".encode(), "Wrong result on approval")
+    call(50, "io_edit", approval, "PLAN_EXPIRED")
     return {"native": ["docx", "pdf", "pptx", "xlsx", "zip", "gzip", "png", "webp"],
+            "verified_reuse": verified["verified"],
             "member_hint": True,
             "row": hit["row"], "edits": preview["change_count"], "restored_bytes": len(original),
-            "blocked": ["ACCESS_DENIED", "PLAN_CONFLICT", "VERSION_CONFLICT"]}
+            "blocked": ["ACCESS_DENIED", "PLAN_CONFLICT", "VERSION_CONFLICT", "PLAN_EXPIRED"]}
 
 
-def check(app, codex, home, exercise=False, edits=False):
+def check(app, codex, home, exercise=False, edits=False, structured_only=False):
     exe = (app / ("spanpaw.exe" if os.name == "nt" else "spanpaw")).resolve(strict=True)
     project = home / "project"
     project.mkdir()
@@ -254,14 +276,15 @@ def check(app, codex, home, exercise=False, edits=False):
         (project / "out").mkdir()
         tools += ",write,edit"
         grant = ["--write-root", "out", "--allow-edit"]
+    extra = ["--structured-only"] if structured_only else []
     config = subprocess.check_output(
-        [exe, "mcp", "--root", project, *grant, "--tools", tools, "--print-config", "--client", "codex"],
+        [exe, "mcp", "--root", project, *grant, "--tools", tools, *extra, "--print-config", "--client", "codex"],
         cwd=home, env=env, timeout=15)
     server = tomllib.loads(config.decode())["mcp_servers"]["spanpaw"]
     require(Path(server["command"]).samefile(exe), "Unexpected binary path")
-    require(len(server["args"]) == 5 + len(grant) and server["args"][:2] == ["mcp", "--root"]
+    require(len(server["args"]) == 5 + len(grant) + len(extra) and server["args"][:2] == ["mcp", "--root"]
             and Path(server["args"][2]).samefile(project), "Unexpected read root")
-    require(server["args"][3:] == [*grant, "--tools", tools], "Profile changed")
+    require(server["args"][3:] == [*grant, "--tools", tools, *extra], "Profile changed")
     config_dir = Path(env["CODEX_HOME"])
     config_dir.mkdir()
     (config_dir / "config.toml").write_bytes(config)
@@ -321,7 +344,7 @@ def check(app, codex, home, exercise=False, edits=False):
         require(set(entry["tools"]) == {"io_" + v for v in tools.split(",")}, "Tool selection mismatch")
         require(entry.get("serverCapabilities") is not None, "SpanPaw was not initialized")
         report = {"client": version.decode().strip(), "skill": found[0]["name"],
-                  "scope": found[0]["scope"], "tools": sorted(entry["tools"])}
+                  "scope": found[0]["scope"], "tools": sorted(entry["tools"]), "structured_only": structured_only}
         if exercise:
             report["sample"] = exercise_sample(request, project)
         if edits:
@@ -343,6 +366,8 @@ if __name__ == "__main__":
     parser.add_argument("app", type=Path, help="Extracted folder containing spanpaw and .agents")
     parser.add_argument("--codex", default="codex", help="Trusted local Codex CLI")
     parser.add_argument("--temp-dir", type=Path)
+    parser.add_argument("--structured-only", action="store_true",
+                        help="Ask SpanPaw to omit the redundant JSON text block")
     parser.add_argument("--exercise", action="store_true",
                         help="Check all five read-only tools on mixed files via Codex")
     parser.add_argument("--exercise-edits", action="store_true",
@@ -353,4 +378,4 @@ if __name__ == "__main__":
         parser.error("Cannot find the Codex CLI")
     with tempfile.TemporaryDirectory(dir=args.temp_dir, prefix="spanpaw-client-") as folder:
         check(args.app.resolve(strict=True), Path(binary).resolve(strict=True), Path(folder).resolve(),
-              exercise=args.exercise, edits=args.exercise_edits)
+              exercise=args.exercise, edits=args.exercise_edits, structured_only=args.structured_only)

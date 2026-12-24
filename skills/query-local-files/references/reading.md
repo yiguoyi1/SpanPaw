@@ -16,6 +16,24 @@ This lists one level. Filter `items` by `kind` and `path`, follow `next`, and de
 
 Check `coverage`, `truncated` and `truncation_reasons`. If the first row might be private data, send `no_header:true` from the start and refer to `col1`, `col2` and so on. Retain header, delimiter and encoding options throughout. For known legacy sources set `encoding` explicitly, including `gbk` or BOM-less `utf-16le` where appropriate.
 
+## Repeated rows · 多行结果
+
+Use `count` for one total or `locations` for positions. When you need the values too, v0.9.0-dev.1 adds `packed` for lines and records. Check that the tool lists it. Older tools accept the same request without `packed`.
+
+```json
+{"name":"io_query","arguments":{"resource":"traffic.jsonl","pointers":true,"select":["request","/http/status","service"],"packed":true,"compact":true}}
+```
+
+The 24 rows share `columns:["row","value"]`. The first item `[1,[0,503,"api"]]` means source row 1, request 0, HTTP 503, service api. Use `value_fields` for the order of dense arrays. A row missing a field keeps a keyed object. Never substitute null for a missing field.
+
+```json
+{"name":"io_read","arguments":{"resource":"build.log","lines":"2-4","packed":true,"compact":true}}
+```
+
+Here `first_line` is 2. The compiler error in `items[2]` is on line 4.
+
+On a forward text read without offsets, `items` contains strings. Line number = `first_line` + zero-based array index, including empty lines. With offsets, reverse reads, records or search hits use `columns` instead. A reverse line starts with `from_end`. Retain the layout when resuming. With `compact` join `fragment.text` chunks from a single item before parsing the JSON string or array. Skip `packed` for whole files, snippets, counts, context or document positions. A single short result may be smaller without the column names.
+
 ## Count across independent files
 
 Use a single batch when all files take the same operation and options. A batch shares a 32 KiB default response cap. To count lines containing the literal `failed` in two files, send one call.

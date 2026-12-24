@@ -190,6 +190,8 @@ pub(super) fn keys(op: Op) -> &'static [&'static str] {
             "if_plan",
         ],
         Op::Edit => &[
+            "replace",
+            "compact",
             "edits",
             "array",
             "old",

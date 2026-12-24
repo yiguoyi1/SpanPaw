@@ -126,7 +126,7 @@ fn parse(step: &Map<String, Value>, fields: usize) -> Result<Action<'_>> {
                 ))
             }
         };
-        return Ok(Action::Lines(Span::one_based(lines)?, change));
+        return Ok(Action::Lines(Span::one_based(lines, "lines")?, change));
     }
     if n != 2 {
         return Err(bad());
@@ -162,6 +162,27 @@ fn parse(step: &Map<String, Value>, fields: usize) -> Result<Action<'_>> {
     Err(bad())
 }
 
+/// Expand the short spelling once so every transport uses the normal
+/// selector checks, encoding limits, overlap detection and plan binding.
+pub(crate) fn pairs(mut pairs: Vec<Value>) -> Result<Value> {
+    if !(1..=MAX_STEPS).contains(&pairs.len()) {
+        return Err(Fault::arg("Use 1..64 replace pairs."));
+    }
+    for (i, pair) in pairs.iter_mut().enumerate() {
+        let bad = || Fault::arg("Use [old, new] strings with a nonempty old.").at_edit(i + 1);
+        let parts = pair.as_array_mut().ok_or_else(bad)?;
+        if parts.len() != 2 || parts[0].as_str().is_none_or(str::is_empty) || !parts[1].is_string()
+        {
+            return Err(bad());
+        }
+        let mut step = Map::new();
+        step.insert("old".into(), parts[0].take());
+        step.insert("new".into(), parts[1].take());
+        *pair = Value::Object(step);
+    }
+    Ok(Value::Array(pairs))
+}
+
 fn actions(req: &Request, mcp: bool) -> Result<Vec<Action<'_>>> {
     let defs = edit_fields();
     let keys = |k: &str| defs.iter().any(|f| f.key == k);
@@ -185,15 +206,17 @@ fn actions(req: &Request, mcp: bool) -> Result<Vec<Action<'_>>> {
             ));
         }
         list.iter()
-            .map(|v| {
+            .enumerate()
+            .map(|(i, v)| {
                 v.as_object()
-                    .ok_or_else(|| Fault::arg("Every edit must be an object."))
+                    .ok_or_else(|| Fault::arg("Every edit must be an object.").at_edit(i + 1))
             })
             .collect::<Result<Vec<_>>>()?
     } else {
         vec![&req.args]
     };
-    for step in steps {
+    for (i, step) in steps.into_iter().enumerate() {
+        let indexed = |e: Fault| if batch { e.at_edit(i + 1) } else { e };
         for (k, v) in step {
             if !batch && !keys(k) {
                 continue;
@@ -207,14 +230,14 @@ fn actions(req: &Request, mcp: bool) -> Result<Vec<Action<'_>>> {
                         _ => false,
                     }
             }) {
-                return Err(Fault::arg("Unknown or invalid field in an edit."));
+                return Err(indexed(Fault::arg("Unknown or invalid field in an edit.")));
             }
             size += v.as_str().map_or(0, str::len);
         }
         if mcp && size > INLINE_MAX {
             return Err(Fault::limit("Inline edits exceed 64 KiB."));
         }
-        result.push(parse(step, if batch { step.len() } else { single })?);
+        result.push(parse(step, if batch { step.len() } else { single }).map_err(indexed)?);
     }
     Ok(result)
 }
@@ -281,11 +304,19 @@ impl Patches {
         &mut self,
         file: &mut (impl Read + Seek),
         bytes: bool,
+        compact: bool,
         receipt: &mut Value,
     ) -> Result<()> {
+        // Omit repeated keys only if *all* we have are byte spans. Never
+        // discard row numbers, line ranges, insert directions or snippets.
+        let spans = compact && !self.show && self.items.iter().all(|p| p.preview.is_none());
         let mut changes = Vec::new();
         for item in self.items.iter_mut().take(MAX_PREVIEWS) {
             let Span { start, end } = item.range;
+            if spans {
+                changes.push(json!([start, end, item.data.len()]));
+                continue;
+            }
             let mut desc = item.preview.take().unwrap_or_else(|| json!({}));
             desc["start"] = start.into();
             desc["end"] = end.into();
@@ -307,7 +338,7 @@ impl Patches {
         if self.items.len() > changes.len() {
             receipt["changes_omitted"] = (self.items.len() - changes.len()).into();
         }
-        receipt["changes"] = changes.into();
+        receipt[if spans { "spans" } else { "changes" }] = changes.into();
         Ok(())
     }
     fn preserves_widths(&self) -> bool {
@@ -704,7 +735,7 @@ fn prepare<T: Read + Seek>(
     }
     receipt["change_count"] = patches.items.len().into();
     if req.args.contains_key("dry_run") {
-        patches.describe(file, bytes, &mut receipt)?;
+        patches.describe(file, bytes, req.args.contains_key("compact"), &mut receipt)?;
     }
     Ok((patches, size, receipt))
 }

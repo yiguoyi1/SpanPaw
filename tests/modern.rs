@@ -631,7 +631,16 @@ fn agent_help_is_a_short_executable_reference() {
         .encode_ordinary(&help)
         .len();
     assert!((300..=500).contains(&count), "{count} tokens");
-    for word in ["more", "partial", "--cursor", "--if-plan", "--max-tokens"] {
+    for word in [
+        "more",
+        "partial",
+        "--cursor",
+        "--if-plan",
+        "--max-tokens",
+        "--replace",
+        "--packed",
+        "--verify",
+    ] {
         assert!(help.contains(word), "missing {word}");
     }
     // Use the portable layout. Do not mask a broken template by duplicating
@@ -668,6 +677,7 @@ fn agent_help_is_a_short_executable_reference() {
             assert_eq!(fs::metadata(root.join("failed.jsonl")).unwrap().len(), 321);
         }
         if parts[0] == "edit" {
+            assert_eq!(body["change_count"], 2);
             assert_eq!(body["committed"], false);
             assert!(body["plan"].is_string());
         }
@@ -801,6 +811,71 @@ fn query_help_only_advertises_live_record_overrides() {
             !line.contains(bad) && !formats.contains(&json!(bad)),
             "{line}"
         );
+    }
+}
+
+#[test]
+fn range_and_flag_mistakes_show_an_applicable_correction() {
+    let w = workspace();
+    fs::write(w.path().join("a.txt"), "alpha\nbeta\n").unwrap();
+    for (args, hint) in [
+        (vec!["read", "a.txt", "--lines", "1:5"], "lines"),
+        (vec!["read", "a.txt", "--lines", "0"], "1-3"),
+        (vec!["read", "a.txt", "--bytes", "2-5"], "0:8"),
+        (
+            vec![
+                "edit",
+                "a.txt",
+                "--lines",
+                "0:1",
+                "--text",
+                "private",
+                "--dry-run",
+            ],
+            "1-3",
+        ),
+        (vec!["read", "a.txt", "--limit", "private"], "--limit"),
+        (
+            vec!["read", "a.txt", "--max_tokens=private"],
+            "--max-tokens",
+        ),
+        (
+            vec!["query", "a.txt", "--contains", "private"],
+            "search --contains",
+        ),
+        (vec!["read", "a.txt", "--where", "private"], "query --where"),
+    ] {
+        let reply = pipe(w.path(), &args, b"");
+        assert_eq!(reply.status.code(), Some(2), "{args:?}");
+        let v: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        let msg = v["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(hint) && !msg.contains("private"), "{msg}");
+    }
+    assert_eq!(fs::read(w.path().join("a.txt")).unwrap(), b"alpha\nbeta\n");
+}
+
+#[test]
+fn mcp_corrections_use_wire_types_and_enabled_option_names_only() {
+    let w = workspace();
+    fs::write(w.path().join("a.csv"), "name,city\nA,X\n").unwrap();
+    for (arg, hint) in [
+        (json!({"max-tokens":128}), "max_tokens"),
+        (json!({"--no-header":true}), "no_header"),
+        (json!({"select":"private"}), "array of strings"),
+        (json!({"where":"private"}), "array"),
+        (json!({"rows":2}), "string"),
+        (json!({"rows":"1:3"}), "1-3"),
+        (json!({"limit":"12"}), "integer"),
+        (json!({"packed":"true"}), "boolean"),
+        (json!({"secret-private":true}), "io_query inputSchema"),
+    ] {
+        let mut args = arg;
+        args["resource"] = "a.csv".into();
+        let frame = modern(1, "tools/call", json!({"name":"io_query","arguments":args}));
+        let reply = exchange(w.path(), false, &[frame]);
+        let v = &reply[0]["result"]["structuredContent"];
+        let msg = v["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(hint) && !msg.contains("private"), "{msg}");
     }
 }
 

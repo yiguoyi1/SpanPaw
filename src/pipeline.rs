@@ -146,8 +146,9 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
         for &key in plan::keys(op) {
             fields[key] = match key {
                 "edits" => crate::mcp::edits_schema(false),
+                "replace" => crate::mcp::pairs_schema(),
                 "count" | "include_header" | "no_header" | "pointers" | "expect_equal"
-                | "dry_run" | "show_changes" => json!({"type":"boolean"}),
+                | "dry_run" | "show_changes" | "compact" => json!({"type":"boolean"}),
                 "expect_bytes" | "expect_matches" => json!({"type":"integer","minimum":0}),
                 "where" => {
                     json!({"type":"array","minItems":1,"items":{"type":["string","object"]}})
@@ -197,7 +198,7 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
         help.push_str(" write from_ref creates a new file, retaining a CSV/TSV header by default.");
     }
     if edit {
-        help.push_str(" edit: group changes to one original in edits, or use a record selector. dry_run first, reviewed if_plan in a separate call.");
+        help.push_str(" For edit use replace pairs [old,new], edits or a record selector. Preview with dry_run. Apply with if_plan in a separate call.");
     }
     if writes {
         help.push_str(" Reopening an output checks its version. Stops on failure without rollback. Check committed before retrying.");

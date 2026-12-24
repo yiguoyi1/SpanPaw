@@ -4,21 +4,23 @@
 
 ## 当前接入开销 / Current interface costs
 
-[读数与内容指纹](../examples/agent-interface-v0.8.0.json)来自 v0.8.0 发行程序的帮助、随包 Skill 和实际 MCP 工具清单。下文的八组性能数据保留原测试版本 v0.8.0-dev.1 及其程序摘要。
+[开发版快照](../examples/agent-interface-v0.9.0-dev.1.json)记录 v0.9.0-dev.1 的帮助、Skill 和实际 MCP 清单。[v0.8.0 发行版快照](../examples/agent-interface-v0.8.0.json)仍可复查。后文各组历史跑分保留当时的版本及程序摘要。
 
-[Interface measurements](../examples/agent-interface-v0.8.0.json) cover the v0.8.0 release executable, its bundled skill and live MCP schemas. The eight timing reports below retain the version and fingerprint of their original v0.8.0-dev.1 benchmark executable.
+The [development snapshot](../examples/agent-interface-v0.9.0-dev.1.json) covers the v0.9.0-dev.1 brief, skill and live MCP schemas. The [v0.8.0 release snapshot](../examples/agent-interface-v0.8.0.json) and older benchmark reports retain their original versions.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
-| `help --agent` | 404 | — |
-| `skills/query-local-files/SKILL.md` | 543 | — |
-| `llms.txt` | 701 | — |
-| `--tools read` | 649 | 58 |
-| `--tools query` | 576 | 44 |
-| 默认只读 / Default read-only | 2396 | 58 |
-| `--write-root out` | 3076 | 68 |
-| `--write-root out --allow-edit` | 4020 | 88 |
-| `--write-root out --tools query,diff,write,pipeline` | 2168 | 66 |
+| `help --agent` | 429 | — |
+| `skills/query-local-files/SKILL.md` | 590 | — |
+| `llms.txt` | 627 | — |
+| `--tools read` | 630 | 70 |
+| `--tools query` | 575 | 56 |
+| `--tools read,search --structured-only` | 1164 | 70 |
+| 默认只读 / Default read-only | 2334 | 70 |
+| `--write-root out` | 2995 | 80 |
+| `--write-root out --allow-edit --tools edit --structured-only` | 990 | 58 |
+| `--write-root out --allow-edit` | 4027 | 96 |
+| `--write-root out --tools query,diff,write,pipeline` | 2133 | 78 |
 
 MCP 各行统计 `tools/list` 的紧凑 UTF-8 JSON `tools` 数组。会话说明另计。未包含协议封装、调用结果或客户端添加的内容。前三行分别统计完整文本，包括末尾换行。
 
@@ -40,6 +42,72 @@ python -B tools/check_entrypoints.py ./target/release/spanpaw --tokens
 默认模式用字节数和 SHA-256 检查文本与清单。加 `--tokens` 时用 tiktoken 重新计数，`--measure` 仅把新测量打印到标准输出。请先审核差异再更新快照。
 
 By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to recount with tiktoken or `--measure` to print a candidate snapshot for review.
+
+<a id="agent-cost"></a>
+
+## v0.9.0-dev.1 · 完成一次任务要传多少文字？ / Tokens per task
+
+[原始结果 / Raw measurements](../examples/agent-cost-v0.9.0-dev.1.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
+
+### 带行号的源码与带记录号的查询 / Numbered lines and records
+
+先独立核对行号、空行、行内容或投影字段，再统计命令和完整标准输出（含末尾换行）。两种 SpanPaw 用法都有 `--compact`，打包列另加 `--packed`。`rg -n -m 50 '^'` 和 `jq -c '[input_line_number,[.request,.http.status,.service]]'` 都更短。需要版本、分页或明确位置时再权衡这些额外字段。
+
+The replay checks line numbers, blank lines, text and projected values before counting the CLI command and complete stdout including LF. Both SpanPaw columns use `--compact`. The packed one adds `--packed`. The standard commands above use fewer tokens here. SpanPaw includes a version, page status and position information.
+
+| 样本 / Input | 条目 / Items | 对象 / Objects | 打包 / Packed | 标准工具 / Baseline |
+| --- | ---: | ---: | ---: | ---: |
+| `tools/check_examples.py` | 50 | 1038 | 621 | `rg` 616 |
+| `src/read.rs` | 50 | 961 | 560 | `rg` 556 |
+| `examples/traffic.jsonl` | 24 | 628 | 290 | `jq` 262 |
+
+将单页上限设为 350 token，下面每格按 **调用次数 / 任务总 token** 记录。续读时重发的命令和游标也计入。以 `src/read.rs` 为例，打包后不限页时只需 560，限制每页反而累计到 665。
+
+With a 350-token reply cap, each cell shows **calls / total tokens** including follow-up commands and cursors. A cap limits a single reply. The packed Rust example costs 560 without the cap and 665 with it.
+
+| 样本 / Input | 对象 / Objects | 打包 / Packed |
+| --- | ---: | ---: |
+| `tools/check_examples.py` | 4 / 1335 | 2 / 730 |
+| `src/read.rs` | 4 / 1265 | 2 / 665 |
+
+### 同一查询在 MCP 中的两份内容 / One query over MCP
+
+查询同一份 24 行日志的编号、状态与服务。输入只计工具名与参数。结构化结果只计一次 `structuredContent`。最后两列是完整 JSON-RPC 回包的字节数与分词数，包含前述结果，不要相加。`_structured` 表示客户端可以读取结构化内容，服务启动时用了 `--structured-only`。
+
+The same query returns request, status and service for 24 rows. Input counts the tool name and arguments. Structured tokens count one `structuredContent`. The final two columns count the whole JSON-RPC reply including that content. Avoid adding these columns. `_structured` means the client accepts structured results and the server uses `--structured-only`.
+
+| 模式 / Mode | 输入 / Input | 结构化 / Structured | 完整回包字节 / Reply bytes | 完整回包 token / Reply tokens |
+| --- | ---: | ---: | ---: | ---: |
+| `objects` | 36 | 607 | 4301 | 1302 |
+| `objects_structured` | 36 | 607 | 2018 | 637 |
+| `packed` | 40 | 267 | 1495 | 580 |
+| `packed_structured` | 40 | 267 | 752 | 297 |
+
+### 预览、批准、回读 / Preview, approve and verify
+
+合成的双语指南按 `tools/reference_notes.tsv` 前 N 项生成。把英文说明替换为已有的中文说明。两次调用分开，先核对改动数、结果长度和前 8 个位置，再提交并逐字节检查。表中为两次输入与输出合计，`o200k_base`，7 轮中位数。最后一列仅展示精简方案的第二次输入，已计入总量。
+
+A synthetic guide uses the first N English descriptions and their existing Chinese translations in `tools/reference_notes.tsv`. Two calls separate preview and approval. The harness checks counts, size and up to eight spans, then verifies the saved bytes. Cells show the median total input and output over seven runs. The last column is the second input alone, already counted in the compact total.
+
+| 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 278 | 329 | 318 | 301 | 281 | 41 |
+| 8 | 553 | 886 | 833 | 603 | 532 | 39 |
+| 24 | 1012 | 1915 | 1760 | 1070 | 1001 | 41 |
+| 64 | 2154 | 4439 | 4043 | 2214 | 2143 | 41 |
+
+- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者只差 11 个 token。已有可复用脚本时，Python 的输入成本还能更低。
+- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by only eleven tokens at 64 pairs. A preinstalled Python script can reduce input further.
+- `reuse` 只在同一 MCP 会话显式启用。节约来自无需重发修改内容。计划标识与文件版本会影响计数。真实工具发现、客户端封装、模型推理、重试、计费和磁盘耗时另计。
+- `reuse` is opt-in within one MCP session. It removes the repeated edit text. Plan IDs and versions affect counts. Discovery, client framing, inference, retries, billing and disk time are outside the task totals.
+
+```sh
+python -B tools/check_agent_cost.py ./target/release/spanpaw --rg rg --jq jq --rounds 7
+```
+
+在源码目录可复验全部样本。便携包不含 `src/read.rs`，脚本会跳过这项。需要 Python 和 tiktoken，省略 `--rg` 或 `--jq` 即可跳过对应工具。
+
+Use a checkout for all samples. The kit omits `src/read.rs` and skips that case. The script needs Python and tiktoken. Omit `--rg` or `--jq` to skip either comparison.
 
 ## v0.8.0-dev.1 · 开发版 / Development build
 
