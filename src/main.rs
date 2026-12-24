@@ -77,7 +77,7 @@ fn operation(mut sub: Command) -> Command {
         // Base64url identifiers can start with a dash. They are one opaque argument.
         if matches!(
             field.key,
-            "cursor" | "if_version" | "if_source_version" | "if_plan"
+            "cursor" | "since" | "if_version" | "if_source_version" | "if_plan"
         ) {
             arg = arg.allow_hyphen_values(true);
         }

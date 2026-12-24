@@ -186,6 +186,7 @@ impl Op {
                 String,
                 "DOCX body, including table cells. One-based paragraph or inclusive range"
             ));
+            v.push(field!("since","since",String,"Poll an append-only file from start, end or a returned checkpoint. UTF-8 chunks, or --as binary. Repeat with --since on more."));
             v.push(field!(
                 "full",
                 "full",
@@ -445,6 +446,7 @@ impl Op {
                 ),
             ]);
             v.push(field!("mode", "mode", String, "create (default), replace or append. Updates need --if-version or a preview's --if-plan"));
+            v.push(field!("strategy","strategy",String,"Append: staged (default), or direct with if_version and up to 64 KiB inline UTF-8 text or base64. Direct may partially write. No backup or plan."));
             v.extend(update_fields());
             if !mcp {
                 v.push(field!(
@@ -780,6 +782,24 @@ impl Request {
             encoding,
             batch_item: false,
         };
+        if req.s("since").is_some()
+            && (req.resource() == "-"
+                || req.s("as").is_some_and(|s| !matches!(s, "text" | "binary"))
+                || req.args.keys().any(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "resource"
+                            | "since"
+                            | "as"
+                            | "max_bytes"
+                            | "max_tokens"
+                            | "max_scan_bytes"
+                            | "compact"
+                    )
+                }))
+        {
+            return Err(Fault::arg("Since reads one local append-only file. Use start, end or a checkpoint, optional as binary, compact and budgets."));
+        }
         if let Some(name) = req.s("member") {
             if req.resource() == "-" || !crate::archive::safe_name(name) {
                 return Err(Fault::arg(

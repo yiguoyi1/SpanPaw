@@ -224,3 +224,28 @@ impl Encoding {
         Ok(())
     }
 }
+
+// A complete UTF-8 suffix suffices only for an explicitly append-only file.
+// This makes no claim about the validity of bytes before the last scalar.
+pub(crate) fn utf8_boundary(sample: &[u8], len: u64) -> Result<()> {
+    if matches!(
+        Encoding::marker(sample),
+        Some(Encoding::Utf16Le | Encoding::Utf16Be)
+    ) {
+        return Err(Fault::data("Expected an append-only UTF-8 file."));
+    }
+    let tail = &sample[sample.len().saturating_sub(4)..];
+    let first = tail
+        .iter()
+        .position(|b| b & 0xc0 != 0x80)
+        .unwrap_or(tail.len());
+    if (len != 0 && first == tail.len())
+        || (first != 0 && len <= 4)
+        || std::str::from_utf8(&tail[first..]).is_err()
+    {
+        return Err(Fault::data(
+            "Invalid or incomplete UTF-8 at the append boundary.",
+        ));
+    }
+    Ok(())
+}

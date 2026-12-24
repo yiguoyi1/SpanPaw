@@ -194,8 +194,42 @@ This preview reports `change_count:3` for crop, rotation and PNG-to-WebP convers
 {"name":"io_diff","arguments":{"resource":"out/settings.json","other":"out/before.json","view":"bytes","compact":true}}
 ```
 
+## Direct append (when listed)
+
+Use `io_write` with `mode:"append"` and default staging for previews, backups or whole-file text validation. Staging changes the file identity. Only when explicitly authorized to risk a partial record, add `strategy:"direct"` and a reviewed `if_version`. Supply up to 64 KiB inline UTF-8 `text` or decoded `base64`. Append your own newline if needed. No plan, backup or file source. Check `committed`, `range_verified`, `previous_bytes` and `result_bytes` against the expected addition. Empty input is a no-op. After interruption or unknown status, inspect the target and bytes at the old end before any retry. Never replace a stale version automatically.
+
+Try this sequence only in a disposable, writable root with approval to append directly. Each block is a separate call. The first one must create a fresh file. Substitute the version and checkpoint returned by the end-of-file read.
+
+```json
+{"name":"io_write","arguments":{"resource":"out/watch.log","text":"ready\n"}}
+```
+
+```json
+{"name":"io_read","arguments":{"resource":"out/watch.log","since":"end"}}
+```
+
+```json
+{"name":"io_write","arguments":{"resource":"out/watch.log","mode":"append","strategy":"direct","if_version":"<log.version>","text":"step=42\n"}}
+```
+
+```json
+{"name":"io_read","arguments":{"resource":"out/watch.log","since":"<log.checkpoint>"}}
+```
+
+Check that the chunk is `step=42\n` at bytes [6,14) with the version from the append. To correct just the digits, preview this byte range.
+
+```json
+{"name":"io_edit","arguments":{"resource":"out/watch.log","bytes":"11:13","text":"43","if_version":"<append.version>","dry_run":true}}
+```
+
+Only after approval, commit the same staged edit and request a full readback. Replacement invalidates the old checkpoint.
+
+```json
+{"name":"io_edit","arguments":{"resource":"out/watch.log","bytes":"11:13","text":"43","if_version":"<append.version>","if_plan":"<preview.plan>","verify":true}}
+```
+
 ## Handle uncertain outcomes
 
 - `VERSION_CONFLICT`, `PLAN_CONFLICT`, `MATCH_COUNT` or `OVERLAP` means recheck the source, destination and selection. Re-preview any revised request. Do not remove the guard.
 - `COMMIT_UNKNOWN` or interruption means inspect the destination and backup before taking further action. An unchanged in-place result can report `changed:false`, `committed:false` and skip the backup.
-- `if_version` checks identity, size and modification time. `if_plan` also checks the reviewed content and intended result. Neither grants permission. Allow space for the full changed file and any backup, even for an append. In v0.9.5-dev.1 a version-guarded raw append of zero bytes or a byte-identical raw replacement can skip staging. Check `changed`, `committed` and `bytes_written`. There is no multi-file transaction.
+- `if_version` checks identity, size and modification time. `if_plan` also checks the reviewed content and intended result. Neither grants permission. With staged writes allow space for the full changed file and any backup, even for an append. In v0.9.5-dev.1 a version-guarded raw append of zero bytes or a byte-identical raw replacement can skip staging. Check `changed`, `committed` and `bytes_written`. There is no multi-file transaction.

@@ -108,6 +108,10 @@ ZIP search matches names until a `member` is selected. Use one exact name. If `n
 {"name":"io_read","arguments":{"resource":"incident.zip","view":"entries"}}
 ```
 
+## Poll an append-only log (when listed)
+
+Use `io_read` on one path with `since:"end"` to begin at EOF or `since:"start"` from byte zero. After consuming the response pass `checkpoint` as `since` for both `more` and later polls. Check contiguous `start` and `end`. Join UTF-8 chunks before parsing lines. A split final character waits as `pending_bytes`. For bytes keep `as:"binary"` and decode each `data_b64`. History checks cost up to 4 KiB per call. On `STALE_CHECKPOINT` inspect rotation and truncation before restarting. A rewrite outside the two samples followed by growth can escape detection. See [polling limits](../../../docs/guide.md#log-polling).
+
 ## Count or find the latest event
 
 ```json

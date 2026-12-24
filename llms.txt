@@ -22,7 +22,8 @@ Expect request 20, HTTP 503, worksheet row 22 and log line 21. Omit `examples/` 
 
 ## Check the answer
 
-- On `more` pass `next` as `cursor` with the same selection. Check `exact`, omissions and skipped sheets. Partial scans cannot prove absence. For `full` check version and byte continuity.
+- When listed, poll append-only files with `io_read` using `since:"end"` then `since:checkpoint`. On `STALE_CHECKPOINT` inspect rotation or truncation before resuming. Direct append needs `if_version` and permission to risk partial writes. Prefer the default staged strategy.
+- On ordinary pages with `more` pass `next` as `cursor` with the same selection. Check `exact`, omissions and skipped sheets. Partial scans cannot prove absence. For `full` check version and byte continuity.
 - Use `count_by` for one grouping field. For overlapping conditions, keep counts on one file adjacent in [a read-only plan](examples/overlapping-counts.json). Budget a full scan per count. Enable `--tools query,pipeline` to use it via MCP.
 - Filtered `io_write` copies whole records. `report_fields` limits only the receipt. Guard ranges with `if_source_version`. Review dependent `io_pipeline` steps. After failure check `committed`. No rollback.
 - Preview edits with `dry_run`. Stop for preview-only tasks. After approval repeat paths and selection, replacing `dry_run` and `show_changes` with `if_plan` from `plan`. Check the result.

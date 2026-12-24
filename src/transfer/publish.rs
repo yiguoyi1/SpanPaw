@@ -1,9 +1,11 @@
-//! One publication path for creates, whole-file updates and one-file patches.
-//! Never truncate the destination. A preview sends bytes to a digest only.
+//! Staged publication for creates, whole-file updates and patches. Explicit
+//! direct appends live in direct.rs. A preview only sends bytes to a digest.
 //! Cooperating updaters lock the current file and re-check the name before
 //! installing the sibling. This is not a filesystem compare-and-swap against
 //! unrelated programs that rename paths behind our back.
+pub(super) mod direct;
 mod platform;
+mod reflink;
 use super::{copy, ensure_budget};
 use crate::{
     budget::Budget,
@@ -714,6 +716,30 @@ impl<'a> Destination<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_displaced_open_target_is_a_conflict_not_a_second_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        fs::write(tmp.path().join("file"), b"original").unwrap();
+        let dst = Location::open(&scope, "file", false).unwrap();
+        let old = scope.open_file(&dst.path).unwrap();
+        platform::validate(&old).unwrap();
+        let mut replacement = dst.temp(None).unwrap();
+        replacement.write_all(b"new").unwrap();
+        Staged::close(&scope, replacement, 3, None)
+            .unwrap()
+            .install(&scope, &dst, true)
+            .unwrap();
+        assert_eq!(
+            platform::validate(&old).unwrap_err().code,
+            "VERSION_CONFLICT"
+        );
+        let fresh = scope.open_file(&dst.path).unwrap();
+        platform::validate(&fresh).unwrap();
+        fs::hard_link(&dst.path, tmp.path().join("other")).unwrap();
+        assert_eq!(platform::validate(&fresh).unwrap_err().code, "UNSUPPORTED");
+    }
 
     #[test]
     fn readback_reopens_the_destination_and_preserves_publication_on_failure() {

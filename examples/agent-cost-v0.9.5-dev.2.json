@@ -1,0 +1,310 @@
+{
+  "version": "0.9.5-dev.2",
+  "encoding": "o200k_base",
+  "python": "3.12.14",
+  "rg": "ripgrep 15.2.0",
+  "jq": "jq-1.8.2",
+  "reads": {
+    "tools/check_examples.py": {
+      "args": [
+        "read",
+        "tools/check_examples.py",
+        "--lines",
+        "1-50"
+      ],
+      "items": 50,
+      "objects": {
+        "calls": 1,
+        "input": 15,
+        "output": 1025,
+        "total": 1040
+      },
+      "packed": {
+        "calls": 1,
+        "input": 17,
+        "output": 606,
+        "total": 623
+      },
+      "objects_350": {
+        "calls": 4,
+        "input": 147,
+        "output": 1188,
+        "total": 1335
+      },
+      "packed_350": {
+        "calls": 2,
+        "input": 66,
+        "output": 664,
+        "total": 730
+      },
+      "rg": {
+        "calls": 1,
+        "input": 13,
+        "output": 603,
+        "total": 616
+      }
+    },
+    "src/read.rs": {
+      "args": [
+        "read",
+        "src/read.rs",
+        "--lines",
+        "1-50"
+      ],
+      "items": 50,
+      "objects": {
+        "calls": 1,
+        "input": 14,
+        "output": 940,
+        "total": 954
+      },
+      "packed": {
+        "calls": 1,
+        "input": 16,
+        "output": 538,
+        "total": 554
+      },
+      "objects_350": {
+        "calls": 4,
+        "input": 145,
+        "output": 1095,
+        "total": 1240
+      },
+      "packed_350": {
+        "calls": 2,
+        "input": 66,
+        "output": 594,
+        "total": 660
+      },
+      "rg": {
+        "calls": 1,
+        "input": 12,
+        "output": 539,
+        "total": 551
+      }
+    },
+    "examples/traffic.jsonl": {
+      "args": [
+        "query",
+        "examples/traffic.jsonl",
+        "--pointers",
+        "--select",
+        "request,/http/status,service"
+      ],
+      "items": 24,
+      "objects": {
+        "calls": 1,
+        "input": 21,
+        "output": 611,
+        "total": 632
+      },
+      "packed": {
+        "calls": 1,
+        "input": 23,
+        "output": 271,
+        "total": 294
+      },
+      "jq": {
+        "calls": 1,
+        "input": 22,
+        "output": 240,
+        "total": 262
+      }
+    }
+  },
+  "mcp_query": {
+    "objects": {
+      "input": 36,
+      "structured": 611,
+      "reply_bytes": 4301,
+      "reply_tokens": 1310
+    },
+    "objects_structured": {
+      "input": 36,
+      "structured": 611,
+      "reply_bytes": 2018,
+      "reply_tokens": 641
+    },
+    "packed": {
+      "input": 40,
+      "structured": 271,
+      "reply_bytes": 1495,
+      "reply_tokens": 588
+    },
+    "packed_structured": {
+      "input": 40,
+      "structured": 271,
+      "reply_bytes": 752,
+      "reply_tokens": 301
+    }
+  },
+  "edit_rounds": 11,
+  "edit_calls": 2,
+  "notes": [
+    "Read inputs count CLI text including cursors. Outputs count complete stdout including LF.",
+    "Edit inputs count name and arguments. Outputs count structuredContent once. Python counts two cells and stdout.",
+    "Synthetic guide with the first N English entries from tools/reference_notes.tsv replaced with existing Chinese labels.",
+    "Each edit metric is a median. Tokens vary with file versions and plan IDs. Totals are medians of sums.",
+    "MCP query counts name and arguments, structuredContent alone and the complete reply line separately.",
+    "Task totals exclude discovery, RPC framing, shell wrappers, reasoning and retries. No model fees or latency inferred.",
+    "Python keeps state and checks bytes. It does not enforce SpanPaw path grants, file identity or reply budgets."
+  ],
+  "edits": {
+    "1": {
+      "count": 1,
+      "source_bytes": 71,
+      "python": {
+        "preview_input": 182,
+        "preview_output": 12,
+        "apply_input": 79,
+        "apply_output": 5,
+        "total": 278
+      },
+      "edits": {
+        "preview_input": 51,
+        "preview_output": 116,
+        "apply_input": 71,
+        "apply_output": 93,
+        "total": 331
+      },
+      "pairs": {
+        "preview_input": 46,
+        "preview_output": 116,
+        "apply_input": 63,
+        "apply_output": 94,
+        "total": 318
+      },
+      "reuse": {
+        "preview_input": 50,
+        "preview_output": 117,
+        "apply_input": 41,
+        "apply_output": 94,
+        "total": 299
+      },
+      "compact": {
+        "preview_input": 54,
+        "preview_output": 101,
+        "apply_input": 40,
+        "apply_output": 85,
+        "total": 279
+      }
+    },
+    "8": {
+      "count": 8,
+      "source_bytes": 526,
+      "python": {
+        "preview_input": 394,
+        "preview_output": 75,
+        "apply_input": 79,
+        "apply_output": 5,
+        "total": 553
+      },
+      "edits": {
+        "preview_input": 284,
+        "preview_output": 207,
+        "apply_input": 303,
+        "apply_output": 93,
+        "total": 887
+      },
+      "pairs": {
+        "preview_input": 258,
+        "preview_output": 207,
+        "apply_input": 276,
+        "apply_output": 92,
+        "total": 834
+      },
+      "reuse": {
+        "preview_input": 262,
+        "preview_output": 207,
+        "apply_input": 40,
+        "apply_output": 94,
+        "total": 603
+      },
+      "compact": {
+        "preview_input": 266,
+        "preview_output": 142,
+        "apply_input": 40,
+        "apply_output": 84,
+        "total": 532
+      }
+    },
+    "24": {
+      "count": 24,
+      "source_bytes": 1488,
+      "python": {
+        "preview_input": 857,
+        "preview_output": 76,
+        "apply_input": 79,
+        "apply_output": 5,
+        "total": 1017
+      },
+      "edits": {
+        "preview_input": 795,
+        "preview_output": 216,
+        "apply_input": 814,
+        "apply_output": 96,
+        "total": 1919
+      },
+      "pairs": {
+        "preview_input": 721,
+        "preview_output": 217,
+        "apply_input": 740,
+        "apply_output": 95,
+        "total": 1773
+      },
+      "reuse": {
+        "preview_input": 725,
+        "preview_output": 216,
+        "apply_input": 40,
+        "apply_output": 95,
+        "total": 1075
+      },
+      "compact": {
+        "preview_input": 729,
+        "preview_output": 152,
+        "apply_input": 40,
+        "apply_output": 87,
+        "total": 1007
+      }
+    },
+    "64": {
+      "count": 64,
+      "source_bytes": 3949,
+      "python": {
+        "preview_input": 2015,
+        "preview_output": 76,
+        "apply_input": 79,
+        "apply_output": 5,
+        "total": 2175
+      },
+      "edits": {
+        "preview_input": 2073,
+        "preview_output": 216,
+        "apply_input": 2092,
+        "apply_output": 97,
+        "total": 4476
+      },
+      "pairs": {
+        "preview_input": 1879,
+        "preview_output": 216,
+        "apply_input": 1897,
+        "apply_output": 96,
+        "total": 4089
+      },
+      "reuse": {
+        "preview_input": 1883,
+        "preview_output": 217,
+        "apply_input": 41,
+        "apply_output": 94,
+        "total": 2233
+      },
+      "compact": {
+        "preview_input": 1887,
+        "preview_output": 152,
+        "apply_input": 39,
+        "apply_output": 86,
+        "total": 2164
+      }
+    }
+  }
+}

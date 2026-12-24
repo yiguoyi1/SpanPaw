@@ -10,6 +10,7 @@ Use the same selectors for local files, directories and standard streams. The CL
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads |
 | [v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | Adds packed reads and queries, literal replacement pairs, MCP preview reuse and verified edits. The agent brief has 16 templates |
 | v0.9.5-dev.1 · local development | [Overlapping counts](pipeline.md#shared-counts), independent file reads, packed line requests during a scan and fewer temporary writes for unchanged content |
+| v0.9.5-dev.2 · local development | [Append-only log checkpoints and opt-in direct append](#log-polling). Existing updates still stage a whole file by default |
 
 ## First session with an agent
 
@@ -292,6 +293,33 @@ For grouped counts, add the displayed counts, `other` and `missing` to get `coun
 - `query file.json` selects a root array. `--array /targets` selects a nested array and implies JSON. `--rows` uses 1-based positions before filtering. Regular JSON is validated in full. The document limit is 32 MiB and each selected object is limited to 8 MiB. CLI pages and uncached MCP requests reparse the document. An eligible cursor issued by the same MCP session can reuse a checked array boundary. Choose JSONL for large record streams.
 - `read --path /targets/1 --offsets` locates a node in the original encoding. Quotes around strings are included. Outer whitespace, the BOM and array separators are excluded. The last duplicate key wins.
 
+<a id="log-polling"></a>
+
+### Poll a growing log and append in place
+
+Available in **v0.9.5-dev.2** for a single regular local file. CLI and MCP use the same options with underscores on MCP. Each poll is a separate call.
+
+**Read** with `read run.log --since end` to start at the current end, or `--since start` to start at byte zero. Save `checkpoint` after processing its payload. Pass it as `--since` with the same path and mode. Check that each `start` equals the previous `end` in source bytes. Ordinary `--cursor` pages still require an unchanged version.
+
+- On `state=more`, repeat with the new `checkpoint` as `--since`. On `done` all currently available complete data has been returned. Poll again later. An idle poll returns an empty payload. Reusing an old checkpoint can repeat data.
+- Text preserves UTF-8 line endings and the BOM. Join chunks before parsing lines or JSONL. A split final character leaves `pending_bytes` before the next checkpoint advances. An initial `--since end` requires a complete character boundary. For any bytes use `--as binary` and decode `data_b64` per chunk. Restart when changing modes.
+- A checkpoint binds the path, file identity, mode, consumed offset and observed size. It samples the first 256 and last 3,840 consumed bytes. History costs at most 4 KiB per call against `--max-scan-bytes`. Shrinkage, identity changes, same-size version changes or mismatched samples return `STALE_CHECKPOINT`. After rotation, inspect unread content on the old file before choosing `start` or `end` for the new one. Changes during a poll can return `VERSION_CONFLICT`. Keep the last successful checkpoint.
+- Use this on append-only sources. A changed middle followed by growth or a truncate-and-regrow can go undetected if the samples match. For whole-file evidence use `--full` with a stable version and compare all bytes independently.
+
+**Append** defaults to `staged` for `write --mode append`. Use this for previews and backups. Replacement changes file identity. To accept the risk of a partial write on an existing regular file, explicitly pass `--strategy direct --if-version VERSION`. MCP still requires `--write-root` and `--allow-edit`.
+
+- Supply up to 64 KiB of inline `--text` or decoded `--base64`. Text adds UTF-8 without an automatic newline. Only the BOM and trailing character boundary are checked. Use it on known UTF-8 logs. Raw bytes are appended verbatim. File sources, plans, backups and conversions require the staged strategy.
+- `--expect-bytes` checks the final size. Grants, version, size and receipt budget are checked before writing. A conservative token allowance reserves space for the new version. In a direct receipt, `bytes_written` counts added bytes only. Check `committed`, `range_verified`, `previous_bytes`, `result_bytes` and the new version. Empty input does not commit.
+- There is no rollback for a direct append. A short write, failed sync or failed readback can return `COMMIT_UNKNOWN` and `committed:null`. If the receipt is missing or uncertain, inspect file identity and bytes at the original offset. Replaying a successful append with the old version conflicts. Never substitute a newer version automatically. Coordinate unrelated writers separately.
+
+### Localized edits in large files
+
+With a trusted version and offsets, the selector `--bytes 1048576:1048586 --text 0123456789` replaces ten bytes at offset 1048576. Supply the path and `--if-version` to `edit`. For unfamiliar files, preview first and commit the approved plan.
+
+- A version-guarded update to the original path can seed a new sibling with shared data on supported filesystems if the file is at least 8 MiB and each patch preserves its own width. SpanPaw changes only the selected ranges in that sibling. See [Linux FICLONE](https://man7.org/linux/man-pages/man2/ioctl_ficlone.2.html) and [Windows ReFS block cloning](https://learn.microsoft.com/en-us/windows-server/storage/refs/block-cloning). When unavailable, the complete result is streamed to staging. In both cases `bytes_written` reports the logical published length. Physical write volume depends on the filesystem.
+- A versioned edit leaves an already matching file alone. Locating text or record selectors can still require a full scan. Previews and `--if-plan` compute full digests, sharing work through leading ranges that already match. Backups still copy the original.
+- `edit` keeps staged replacement even under a small reply budget. Only `write --mode append` accepts `--strategy direct`.
+
 ### Read from the end of a log
 
 `read --reverse` and `search --reverse` accept physical lines in seekable files. `at.from_end` starts at 1 for the last line. `at.start` and `at.end` are still byte positions from the beginning. `--snippet N` keeps the first match per line and up to N Unicode scalar values on either side. `hit` marks the literal, `at` the entire line. `truncated` says whether text was omitted. The initial encoding probe counts toward `--max-scan-bytes`.
@@ -500,7 +528,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - Previews list up to 8 locations. `changes_omitted` counts omitted locations. Each side has up to 96 characters or 96 raw bytes encoded as Base64. `truncated` marks shortened snippets. A tight response budget may reduce this list. If the receipt still cannot fit, `BUDGET_TOO_SMALL` stops the operation before publication.
 - Check `committed`. An unchanged in-place result reports `changed:false` and `committed:false` and skips the backup. `bytes_written` covers the complete published file. `--expect-bytes` checks the final size. `--max-input-bytes` limits incoming write content or total encoded edit replacements. `edit --max-scan-bytes` caps the original file size.
 - For `VERSION_CONFLICT`, `PLAN_CONFLICT`, `MATCH_COUNT` or `OVERLAP` inspect the current file and selection. After `COMMIT_UNKNOWN` or an interruption, inspect the target and backup. A published backup is retained even if the last step fails.
-- Use trusted local directories. A changed file still needs a full stage beside the destination, including a nonempty append. Allow additional space for any backup. Version checks and locking coordinate SpanPaw writers. Other programs can still rename paths between the final check and publication. There is no multi-file transaction, power-loss guarantee or file removal operation. For read-only, multiply linked or special files, use a new output path.
+- Use trusted local directories. The default staged strategy needs space for the full result, including a nonempty append. Allow additional space for any backup. Version checks and locking coordinate SpanPaw writers. Other programs can still rename paths between the final check and publication. There is no multi-file transaction, power-loss guarantee or file removal operation. For read-only, multiply linked or special files, use a new output path.
 - In v0.9.5-dev.1 a version-guarded `write --mode replace` can compare known-length input directly. Different ends can prove a change early. Matching ends still require checking the interior. A match skips staging and backup. A difference in the interior can require rereading the prefix. A zero-byte raw append can also skip the stage. Empty text still checks the original encoding. Preview and `--if-plan` keep content checks. `--expect-bytes` always means the final length, including the original prefix for an append.
 - Structured JSON edits require the source and result to fit within 32 MiB each. Encoded replacements also have a combined 32 MiB limit. Structured records have an 8 MiB limit. `--edits -` accepts up to 1 MiB. Extracted positions in PDFs, Office files, images and archives cannot address original file bytes.
 - Run `python -B tools/check_edits.py .\spanpaw.exe --stress` to [verify](../tools/check_edits.py) recovery, encodings, block boundaries and binary edits in a temporary directory.
@@ -512,7 +540,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | Authorized edit with a current version | Group disjoint byte ranges into `--edits -` and commit once with `--if-version` | Equal-width patches compare the affected bytes first. Identical content skips staging. A real change still stages one full result |
 | Review required | Preview with `--dry-run`, then repeat with `--if-plan` | Preview processes the full content without staging it. Commit rechecks content before publication |
 | Keep both versions | Choose a fresh `--output` path or add `--backup` to an update | Output preserves the source. A backup adds a copy the size of the original |
-| Continuous log writes | Use `write --mode append` for guarded updates. Prefer the logging service’s native append interface for frequent writes | SpanPaw stages the complete file. Native append lacks the same preview and publication checks and can be interrupted mid-write |
+| Occasional log append | Use `write --mode append` for a full stage. With approval, add `--strategy direct` and `--if-version` for inline data | Direct verifies only the appended range. It can leave a partial write. See [log polling](#log-polling) |
 
 All positions address one original. Byte ranges are zero-based and end-exclusive. For example, `[{"bytes":"0:2","text":"OK"},{"bytes":"8:9","text":"1"}]`. Use verified raw bytes. Existing input limits apply. Never combine positions from different versions.
 
@@ -769,6 +797,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--sample-rows` | inspect | `sample_rows` | Sample 1–1000 JSONL rows to discover fields. Default 32 |
 | `--edit-hints` | inspect | `edit_hints` | Get a preview template when editing is allowed |
 | `--view` | sample, read, search, query, diff | `view` | Pick a supported view such as entries, sheets or bytes |
+| `--since` | read | `since` | Poll an append-only file from start, end or a checkpoint. Reuse checkpoint as since |
 | `--full` | read | `full` | Read the entire source in pages. Join text or decode Base64 page by page |
 | `--max-edge` | read | `max_edge` | Limit the preview to 1–8192 pixels on the long edge and strip metadata |
 | `--ocr` | read | `ocr` | Opt into local image or PDF OCR, up to eight pages per call |
@@ -817,6 +846,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | CLI option | Commands | MCP field | Usage |
 | --- | --- | --- | --- |
 | `--kind` | write | `kind` | Create a file or directory. Defaults to file |
+| `--strategy` | write | `strategy` | Append defaults to staged. Direct requires a version, checks the new range and may write partially |
 | `--mode` | write | `mode` | Default create. Append and replace require edit permission and a guard |
 | `--from` | write | `from` | Source path for a copy of raw ranges or complete matching records |
 | `--include-header` | write | `include_header` | Include the original CSV or TSV header with selected records |

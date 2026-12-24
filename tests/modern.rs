@@ -729,6 +729,12 @@ fn discovery_guidance_matches_the_active_tools_and_their_grants() {
         (vec!["--tools", "query"], false, false, false),
         (vec!["--tools", "read,search,pipeline"], true, true, false),
         (
+            vec!["--write-root", "out", "--allow-edit", "--tools", "write"],
+            false,
+            false,
+            true,
+        ),
+        (
             vec![
                 "--write-root",
                 "out",
@@ -768,6 +774,12 @@ fn discovery_guidance_matches_the_active_tools_and_their_grants() {
         let paged = tools
             .iter()
             .any(|t| t["inputSchema"]["properties"].get("cursor").is_some());
+        for (key, term) in [("strategy", "direct append"), ("since", "checkpoint")] {
+            let enabled = tools
+                .iter()
+                .any(|t| t["inputSchema"]["properties"].get(key).is_some());
+            assert_eq!(guide.contains(term), enabled, "{args:?}: {term}: {guide}");
+        }
         for term in ["partial", "cursor", "next"] {
             assert_eq!(guide.contains(term), paged, "{args:?}: {term}: {guide}");
         }

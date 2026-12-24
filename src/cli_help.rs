@@ -59,8 +59,10 @@ pub fn operation(op: Op) -> &'static str {
             example!("read examples/incident.docx --paragraphs 14"),
             example!("read examples/incident.zip --member reports/traffic.xlsx --cells C22"),
             example!("read examples/settings.json --full --compact"),
+            example!("read examples/build.log --since end"),
+            "For an append-only log, pass checkpoint as --since on every poll.\n",
             "With --full, keep the same version. Join text or decode data_b64 per\n",
-            "page until done. With more, repeat the request using --cursor NEXT.\n",
+            "page until done. For normal pages pass next as --cursor.\n",
             "For stdin use - --view lines. Resume unfinished batch paths separately.",
         ),
         Op::Sample => concat!(
@@ -94,7 +96,9 @@ pub fn operation(op: Op) -> &'static str {
             example!("write failed-copy.txt --from examples/jobs.csv --where status=failed --report-fields job,code --dry-run"),
             "By default a filter must match once. Use --all-matches for all matching\n",
             "lines or records. Use '-' as the destination for raw stdout. With a\n",
-            "file destination, review the plan and check committed before retrying.",
+            "file destination, review the plan and check committed before retrying.\n",
+            "Only for authorized direct append, use --mode append --strategy direct\n",
+            "with --if-version. Check range_verified. Never replay an uncertain write.",
         ),
         Op::Edit => concat!(
             "Replace two unique literals in one original. Review before committing.\n",
@@ -158,12 +162,12 @@ pub fn heading(key: &str) -> &'static str {
             "Source and format"
         }
         "lines" | "rows" | "pages" | "slides" | "paragraphs" | "cells" | "bytes" | "path"
-        | "array" | "reverse" | "full" => "Selection",
+        | "array" | "reverse" | "full" | "since" => "Selection",
         "where" | "pointers" | "contains" | "first" | "context" | "snippet" => "Matching",
         "max_bytes" | "max_tokens" | "max_scan_bytes" | "max_input_bytes" | "limit" | "cursor"
         | "save_next" => "Limits and continuation",
         "dry_run" | "if_plan" | "if_version" | "if_source_version" | "backup" | "show_changes"
-        | "verify" | "expect_bytes" | "expect_matches" | "output" | "mode" => {
+        | "verify" | "expect_bytes" | "expect_matches" | "output" | "mode" | "strategy" => {
             "Preview and publication"
         }
         "old" | "new" | "insert" | "delete" | "text" | "json" | "base64" | "field" | "edits"

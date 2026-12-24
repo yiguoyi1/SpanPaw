@@ -60,6 +60,17 @@ def replay(ws, skill, session, fixtures, out):
                 for k, v in spec.items()}
         reply = call(tool, args)
         results.append((tool, args, reply))
+        if tool == "io_read" and args.get("since") == "end":
+            assert reply["start"] == reply["end"] == 6 and reply["text"] == ""
+            values["<log.version>"] = reply["version"]
+            values["<log.checkpoint>"] = reply["checkpoint"]
+        elif tool == "io_write" and args.get("strategy") == "direct":
+            assert reply["range_verified"] and reply["committed"]
+            assert reply["previous_bytes"] == 6 and reply["bytes_written"] == 8
+            values["<append.version>"] = reply["version"]
+        elif tool == "io_read" and "since" in args:
+            assert reply["version"] == values["<append.version>"]
+            assert (reply["start"], reply["end"], reply["text"]) == (6, 14, "step=42\n")
         if tool == "io_read" and args["resource"] == "incident.zip" and "cells" in args:
             values["<read.version>"] = reply["version"]
         if args.get("dry_run"):
@@ -102,6 +113,7 @@ def replay(ws, skill, session, fixtures, out):
         match, = [r for t, a, r in results if t == tool and criteria.items() <= a.items()]
         return match
 
+    assert (out / "watch.log").read_bytes() == b"ready\nstep=43\n"
     assert {t for t, _, _ in results} == ALL
     log = find("io_read", resource="build.log", packed=True)
     assert log["first_line"] == 2 and log["state"] == "done"

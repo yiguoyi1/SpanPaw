@@ -10,6 +10,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 新增[流水线与原文核验](pipeline.zh-CN.md)和可选的只读并发 |
 | [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
 | v0.9.5-dev.1 · 本地开发版 | [多组计数共读](pipeline.zh-CN.md#shared-counts)、不同文件独立读取、扫描期间读取打包行，以及跳过部分无变化的暂存写入 |
+| v0.9.5-dev.2 · 本地开发版 | [增长日志检查点与直接追加](#log-polling)。已有写入方式默认仍暂存完整结果 |
 
 ## Agent 首次使用
 
@@ -292,6 +293,33 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 - `query file.json` 默认查询根数组。`--array /targets` 指定数组位置并自动选择 JSON 格式。`--rows` 从 1 起算，指向原数组中筛选前的位置。普通 JSON 先完整验证，文档上限 32 MiB，单个查询对象上限 8 MiB。CLI 翻页和未命中缓存的 MCP 请求会重新解析文档。同一 MCP 会话签发且仍有效的续读标记可复用已校验的数组边界。流式大数据可使用 JSONL。
 - `read --path /targets/1 --offsets` 给出节点在原编码中的字节范围，含字符串引号，不含外围空白、字节序标记或数组分隔符。重复键以最后一个为准。
 
+<a id="log-polling"></a>
+
+### 增量读取和直接追加
+
+适用于 **v0.9.5-dev.2** 的本地普通文件。CLI 和 MCP 共享参数，MCP 使用下划线。单次调用处理一个文件。无需常驻监控进程。
+
+**读取**　用 `read run.log --since end` 从当前末尾开始，或用 `--since start` 从第一个字节开始。只有内容处理成功后才保存 `checkpoint`。之后用同一路径和模式传给 `--since`。每次都检查上次 `end` 与本次 `start` 是否相等。这个位置以原始字节为单位。普通的 `--cursor` 仍要求文件版本完全相同。
+
+- `state=more` 时用返回的 `checkpoint` 继续传给 `--since`。`done` 表示当前可交付的部分已读完，之后可再次轮询。没有新增内容时文本为空。重复使用旧检查点会重新读取同一区间。
+- 文本保留 UTF-8 原始换行和 BOM，可能拆开一行。拼接后再解析 JSONL。写入者尚未写完最后一个字符时，`pending_bytes` 报告等候的字节，检查点停在字符之前。在半个字符处首次执行 `--since end` 会拒绝建立文本检查点。任意字节用 `--as binary`，每次分别解码 `data_b64`。切换模式请重新开始。
+- 检查点绑定路径、文件身份、模式、读到的位置及当时的长度，并抽查已读部分的前 256 字节和末尾 3,840 字节。每次最多重读 4 KiB 历史，计入 `--max-scan-bytes`。文件变短、身份变化、同长版本变化或抽样不符会得到 `STALE_CHECKPOINT`。轮转后先检查旧文件的未读部分，确认后再决定从新文件的 `start` 还是 `end` 开始。读的过程中版本变化可能返回 `VERSION_CONFLICT`，保留上次成功的检查点。
+- 只用于约定持续追加的数据源。若旧内容中段被改写后又增长，或截断后迅速长回且采样仍相同，检查点可能察觉不到。需要核验整份文件时使用同一版本的 `--full`，并独立比对原始字节。
+
+**追加**　默认 `write --mode append` 使用 `staged`，可预览和备份。完整替换后文件身份改变。确认允许部分写入风险后，才对已有普通文件用 `--strategy direct --if-version VERSION`。MCP 仍需 `--write-root` 与 `--allow-edit`。
+
+- 只接受至多 64 KiB 的内联 `--text` 或解码后的 `--base64`。文本按 UTF-8 写入，不补换行。只检查 BOM 和文件尾的字符边界，旧内容应当已知为 UTF-8。字节模式按原样追加。不能搭配 `--from`、预览计划、备份或格式转换。若需整文件保证，继续使用默认策略。
+- 可用 `--expect-bytes` 约束最终大小。版本、长度、授权和回执预算都在写入前检查。为尚未生成的新版本号保留保守的 token 余量，预算太小会在写入前拒绝。直接追加的 `bytes_written` 仅指新增字节。成功时检查 `committed`、`range_verified`、`previous_bytes`、`result_bytes` 和新版本。空输入不提交。
+- 直接追加不回滚。写入中断、同步或校验失败可能返回 `COMMIT_UNKNOWN` 和 `committed:null`。回执丢失也要先检查原长度后的字节和当前文件身份。使用同一版本重复提交会遇到冲突，不能自动换新版本重试。普通日志程序仍应自行协调多个写入者。
+
+### 大文件局部修改
+
+已有文件版本且确定修改位置时，`edit --bytes 1048576:1048586 --text 0123456789` 表示从偏移 1048576 开始替换 10 字节。实际调用要带文件名和 `--if-version`。未知文件请先预览，并用原计划提交。
+
+- 大小至少 8 MiB、每个区间各自等长、已有版本保护且修改原路径时，SpanPaw 会在支持的文件系统上尝试把数据克隆到同目录的新文件，只在副本上改动对应范围。适用接口包括 [Linux FICLONE](https://man7.org/linux/man-pages/man2/ioctl_ficlone.2.html) 和 [Windows ReFS 块克隆](https://learn.microsoft.com/en-us/windows-server/storage/refs/block-cloning)。不支持时继续流式暂存完整结果。回执中的 `bytes_written` 仍指发布文件的逻辑大小，不能据此推算物理磁盘写入量。
+- 全部等长区间都与现有字节相同时，按版本提交会保留原文件。文本和记录选择器定位内容仍可能扫描整个文件。预览和 `--if-plan` 会计算完整摘要，遇到原本就匹配的前置区间可以继续共用校验计算。备份仍复制原件。
+- `edit` 始终走暂存替换。调小回复预算不会将修改切换为原地覆写。`--strategy direct` 仅适用于 `write --mode append`。
+
 ### 从文件尾找日志
 
 `read --reverse` 和 `search --reverse` 只处理可定位文件的物理行。`at.from_end` 从末行的 1 开始，`at.start` 与 `at.end` 仍从文件开头计字节。`--snippet N` 保留每行第一次命中及左右各至多 N 个 Unicode 标量值。`hit` 是词的位置，`at` 是整行的位置。`truncated` 表示片段省略了正文。与 `--max-scan-bytes` 同用时，开头的编码探测也计入预算。
@@ -500,7 +528,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - 预览最多列 8 处。`changes_omitted` 表示省略的数量。每侧最多 96 个字符或 96 个原始字节，二进制片段用 Base64 表示。`truncated` 标记片段截短。回执放不下时先减少展示，必要时返回 `BUDGET_TOO_SMALL`，不会只执行一部分修改。
 - 成功时检查 `committed`。原地结果相同会返回 `changed:false`、`committed:false`，不新建备份。`bytes_written` 指完整落盘文件大小，`--expect-bytes` 约束结果总长度。`--max-input-bytes` 约束本次传入的写入内容或编码后的替换量。`edit --max-scan-bytes` 可限制原文件大小。
 - 收到 `VERSION_CONFLICT`、`PLAN_CONFLICT`、`MATCH_COUNT` 或 `OVERLAP` 时重新读取并核对选择。`COMMIT_UNKNOWN` 或中断后必须检查目标和备份。备份一经创建就会保留，即使最后发布失败。
-- 只在可信本地目录操作。内容有变化时仍需在目标目录暂存完整结果，非空追加也一样。另存备份还需要原文件大小的空间。更新会检查文件版本并协调并发的 SpanPaw 写入。其他进程仍可在最后检查与改名之间替换路径。不提供跨文件事务、断电持久性或整文件删除。多硬链接、只读或特殊属性文件可能拒绝原地更新，可选择写新副本。
+- 只在可信本地目录操作。使用默认策略修改时需在目标目录暂存完整结果，非空追加也一样。另存备份还需要原文件大小的空间。更新会检查文件版本并协调并发的 SpanPaw 写入。其他进程仍可在最后检查与改名之间替换路径。不提供跨文件事务、断电持久性或整文件删除。多硬链接、只读或特殊属性文件可能拒绝原地更新，可选择写新副本。
 - 在 v0.9.5-dev.1 中，使用版本保护的 `write --mode replace` 可以直接比较已知长度的输入。两端不同就能确认有变化，两端相同仍会检查完整中段。完全一致时跳过暂存和备份。中段出现差异时可能重读前缀。追加零字节原始数据也可以跳过暂存，追加空文本仍要检查原文件编码。预览和 `--if-plan` 继续核验内容。`--expect-bytes` 指最终文件长度，追加时包含原有部分。
 - 结构化编辑的 JSON 原件和结果各限 32 MiB，单次替换内容合计也限 32 MiB，结构化记录最多 8 MiB。`--edits -` 输入最多 1 MiB。PDF、Office、图片和归档的提取位置不能用作原文件写入位置。
 - 随包提供 [端到端检查](../tools/check_edits.py)。执行 `python -B tools/check_edits.py .\spanpaw.exe --stress` 可在临时目录验证恢复、编码、跨块和二进制修改。
@@ -512,7 +540,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | 已授权修改且手里有当前版本 | 用 `--edits -` 合并所有不重叠的字节范围，带 `--if-version` 一次提交 | 等长替换先比对目标字节。全部相同时跳过暂存，发生变化时暂存一份完整结果 |
 | 需要先审查 | `--dry-run` 后保持参数，改用 `--if-plan` | 预览不写盘，但要处理完整内容。提交时重新核验内容，再发布结果 |
 | 需要原件和新件 | 选择新路径 `--output`，或在原地更新时加 `--backup` | 前者保留原件，后者还要写出一份原件大小的备份 |
-| 持续追加日志 | 需要保护时用 `write --mode append`。高频写入优先使用日志程序的追加接口 | SpanPaw 仍暂存完整结果。原生追加没有这里的预览和整件替换保证，写入中断可能只写入一部分 |
+| 日志追加 | `write --mode append` 默认完整暂存。获准接受部分写入风险时，内联内容可加 `--strategy direct` 与 `--if-version` | 直接追加只核对新增范围，中途失败可能只写了一部分。见[增量读取和直接追加](#log-polling) |
 
 批量坐标都相对于同一原件，字节范围从零开始、右端不含。示例 `[{"bytes":"0:2","text":"OK"},{"bytes":"8:9","text":"1"}]`。只对已确认的原始字节使用这些坐标。现有输入上限仍有效。不要把不同版本的坐标合并。
 
@@ -769,6 +797,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--sample-rows` | inspect | `sample_rows` | JSONL 字段发现抽样 1–1000 行，默认 32 |
 | `--edit-hints` | inspect | `edit_hints` | 在允许编辑时查看适用的修改预览模板 |
 | `--view` | sample, read, search, query, diff | `view` | 切换视图，例如 entries、sheets 或 bytes。取值随操作变化 |
+| `--since` | read | `since` | 按 start、end 或检查点增量读取只追加的文件。下次把 checkpoint 传给 since |
 | `--full` | read | `full` | 按页读完整原文。文本拼接，二进制逐页解码 Base64 |
 | `--max-edge` | read | `max_edge` | 预览图长边上限 1–8192 像素，移除元数据 |
 | `--ocr` | read | `ocr` | 显式启用本地图片或 PDF 识别。每次最多 8 页 |
@@ -817,6 +846,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | CLI 参数 | 适用命令 | MCP 字段 | 用法 |
 | --- | --- | --- | --- |
 | `--kind` | write | `kind` | 新建文件或目录，默认文件 |
+| `--strategy` | write | `strategy` | 追加默认 staged。direct 要求版本，只读回新增范围，中断可留下部分内容 |
 | `--mode` | write | `mode` | 默认 create。append 和 replace 需要修改授权及保护条件 |
 | `--from` | write | `from` | 指定复制来源。可选择原文范围或完整匹配记录 |
 | `--include-header` | write | `include_header` | 导出 CSV 或 TSV 记录时带原表头 |

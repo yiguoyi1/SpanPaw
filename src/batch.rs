@@ -33,7 +33,7 @@ pub fn run(op: Op, mut args: Map<String, Value>, scope: &Scope, budget: Budget) 
     }
     if args.get("ocr") == Some(&Value::Bool(true))
         || args.contains_key("max_edge")
-        || ["cursor", "save_next", "max_scan_bytes"]
+        || ["cursor", "save_next", "max_scan_bytes", "since"]
             .iter()
             .any(|k| args.contains_key(*k))
         || matches!(
@@ -42,7 +42,7 @@ pub fn run(op: Op, mut args: Map<String, Value>, scope: &Scope, budget: Budget) 
         )
     {
         return Err(Fault::arg(
-            "Use one file for a cursor, bookmark, scan cap, image or OCR request.",
+            "Use one file for a cursor, checkpoint, bookmark, scan cap, image or OCR request.",
         ));
     }
     args.insert("resource".into(), files[0].clone());

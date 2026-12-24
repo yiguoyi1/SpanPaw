@@ -7,8 +7,14 @@ use std::{
     path::Path,
 };
 
-fn multiple() -> Fault {
-    Fault::unsupported("Cannot replace a file with multiple hard links.")
+fn check_links(count: u64) -> Result<()> {
+    match count {
+        0 => Err(Fault::conflict()),
+        1 => Ok(()),
+        _ => Err(Fault::unsupported(
+            "Cannot replace a file with multiple hard links.",
+        )),
+    }
 }
 fn special() -> Fault {
     Fault::unsupported(
@@ -28,14 +34,8 @@ pub(super) fn validate(file: &File) -> Result<()> {
 fn details(file: &File) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: file is live and info points to an initialized writable record.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(io::Error::last_os_error().into());
-    }
-    if info.nNumberOfLinks != 1 {
-        return Err(multiple());
-    }
+    let info = crate::scope::handle_info(file)?;
+    check_links(u64::from(info.nNumberOfLinks))?;
     if info.dwFileAttributes & !(FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_ARCHIVE) != 0 {
         return Err(special());
     }
@@ -88,16 +88,29 @@ pub(super) fn preserve(old: &File, new: &File) -> Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
 pub(super) fn lock(path: &Path) -> Result<File> {
+    open_locked(path, false)
+}
+
+pub(super) fn lock_append(path: &Path) -> Result<File> {
+    open_locked(path, true)
+}
+
+#[cfg(windows)]
+fn open_locked(path: &Path, append: bool) -> Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::{Foundation::ERROR_SHARING_VIOLATION, Storage::FileSystem::*};
-    // Keep replacement-by-rename possible, but exclude a second writer.
+    // A staged update needs rename access. An append can deny renaming.
     OpenOptions::new()
         .read(true)
-        .write(true)
+        .write(!append)
+        .append(append)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .share_mode(if append {
+            FILE_SHARE_READ
+        } else {
+            FILE_SHARE_READ | FILE_SHARE_DELETE
+        })
         .open(path)
         .map_err(|e| {
             if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
@@ -114,9 +127,7 @@ pub(super) fn lock(path: &Path) -> Result<File> {
 fn details(file: &File) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let m = file.metadata()?;
-    if m.nlink() != 1 {
-        return Err(multiple());
-    }
+    check_links(m.nlink())?;
     if m.mode() & 0o7000 != 0 {
         return Err(special());
     }
@@ -150,11 +161,12 @@ pub(super) fn preserve(old: &File, new: &File) -> Result<()> {
 }
 
 #[cfg(unix)]
-pub(super) fn lock(path: &Path) -> Result<File> {
+fn open_locked(path: &Path, append: bool) -> Result<File> {
     use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
     let file = OpenOptions::new()
         .read(true)
-        .write(true)
+        .write(!append)
+        .append(append)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| {
@@ -164,8 +176,7 @@ pub(super) fn lock(path: &Path) -> Result<File> {
                 e.into()
             }
         })?;
-    // SAFETY: file owns the descriptor until after the rename and is never
-    // written through. Closing it releases the advisory lock.
+    // SAFETY: file owns the live descriptor. Closing it releases the advisory lock.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         let e = io::Error::last_os_error();
         return Err(if e.kind() == io::ErrorKind::WouldBlock {

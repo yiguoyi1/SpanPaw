@@ -238,6 +238,23 @@ pub fn measure(mut text: &str) -> usize {
     used
 }
 
+/// Bound a JSON reply whose last bytes (e.g. the new version tag) will only
+/// be known after writing. Count pieces decided entirely by the stable prefix.
+/// Beyond the last proven boundary, every byte may cost one token.
+pub(crate) fn with_variable_suffix(prefix: &str, suffix_bytes: usize) -> usize {
+    let mut text = prefix;
+    let mut used = suffix_bytes;
+    let mut counter = Counter::default();
+    while let Some((width, seen)) = splitter::piece(text) {
+        if seen > text.len() {
+            break;
+        }
+        used += counter.count(&text.as_bytes()[..width]);
+        text = &text[width..];
+    }
+    used + text.len()
+}
+
 /// An exact accept/reject decision. Never accept a partial tokenization.
 pub fn fits(text: &str, limit: usize) -> bool {
     check(text, limit, None)
@@ -294,6 +311,25 @@ fn check(text: &str, limit: usize, mut prefix: Option<&mut Prefix>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_variable_tail_never_exceeds_the_reserved_count() {
+        let oracle = tiktoken_rs::o200k_base_singleton();
+        for prefix in ["", "two  spaces ", "中英😃 ", "a.123", "log\",\"v\":1,"] {
+            for tail in [
+                "9",
+                "-an_id",
+                "🐾",
+                "'t",
+                "\t\n",
+                "123.4",
+                "\"version\":\"_abc-09\"}\n",
+            ] {
+                let text = format!("{prefix}{tail}");
+                assert!(oracle.count_ordinary(&text) <= with_variable_suffix(prefix, tail.len()));
+            }
+        }
+    }
 
     #[test]
     fn prefix_reuse_respects_lookahead_and_changing_suffixes() {

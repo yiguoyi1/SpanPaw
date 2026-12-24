@@ -23,6 +23,7 @@ fields	发现列名、JSON 路径和类型。核对覆盖范围	Discover column 
 sample-rows	JSONL 字段发现抽样 1–1000 行，默认 32	Sample 1–1000 JSONL rows to discover fields. Default 32
 edit-hints	在允许编辑时查看适用的修改预览模板	Get a preview template when editing is allowed
 view	切换视图，例如 entries、sheets 或 bytes。取值随操作变化	Pick a supported view such as entries, sheets or bytes
+since	按 start、end 或检查点增量读取只追加的文件。下次把 checkpoint 传给 since	Poll an append-only file from start, end or a checkpoint. Reuse checkpoint as since
 full	按页读完整原文。文本拼接，二进制逐页解码 Base64	Read the entire source in pages. Join text or decode Base64 page by page
 max-edge	预览图长边上限 1–8192 像素，移除元数据	Limit the preview to 1–8192 pixels on the long edge and strip metadata
 ocr	显式启用本地图片或 PDF 识别。每次最多 8 页	Opt into local image or PDF OCR, up to eight pages per call
@@ -59,6 +60,7 @@ cursor	沿用相同选择条件，把上次的 next 传回	Pass back next with t
 save-next	将续读信息写入受信任的书签文件	Save a continuation in a trusted bookmark file
 @	保存与修改	Save and edit
 kind	新建文件或目录，默认文件	Create a file or directory. Defaults to file
+strategy	追加默认 staged。direct 要求版本，只读回新增范围，中断可留下部分内容	Append defaults to staged. Direct requires a version, checks the new range and may write partially
 mode	默认 create。append 和 replace 需要修改授权及保护条件	Default create. Append and replace require edit permission and a guard
 from	指定复制来源。可选择原文范围或完整匹配记录	Source path for a copy of raw ranges or complete matching records
 include-header	导出 CSV 或 TSV 记录时带原表头	Include the original CSV or TSV header with selected records

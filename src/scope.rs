@@ -191,7 +191,7 @@ fn checked_open(p: &Path, access: Access, root: &Path) -> Result<(File, Metadata
             &short
         };
         if n == 0 || n >= buf.len() {
-            return Err(Fault::denied());
+            return Err(name_mismatch(&f));
         }
         // The handle supplies a canonical path. On the usual exact spelling
         // there is no need to reopen the name just to canonicalize it again.
@@ -199,7 +199,7 @@ fn checked_open(p: &Path, access: Access, root: &Path) -> Result<(File, Metadata
         let actual = OsString::from_wide(&buf[..n]);
         let actual = Path::new(&actual);
         if !actual.starts_with(root) || (actual != p && fs::canonicalize(p)? != actual) {
-            return Err(Fault::denied());
+            return Err(name_mismatch(&f));
         }
     }
     #[cfg(unix)]
@@ -211,7 +211,7 @@ fn checked_open(p: &Path, access: Access, root: &Path) -> Result<(File, Metadata
         }
         let by_name = fs::symlink_metadata(&canonical)?;
         if (m.dev(), m.ino()) != (by_name.dev(), by_name.ino()) {
-            return Err(Fault::denied());
+            return Err(name_mismatch(&f));
         }
     }
     Ok((f, m))
@@ -221,18 +221,44 @@ fn file_open(p: &Path, access: Access, root: &Path) -> Result<File> {
     checked_open(p, access, root).map(|(f, _)| f)
 }
 
+#[cfg(windows)]
+pub(crate) fn handle_info(
+    f: &File,
+) -> Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: f is a live handle and info is writable and correctly aligned.
+    if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(info)
+}
+
+// A concurrent replacement can unlink an open file between opening it
+// and checking its name. Reject the handle in either case. Only a proven
+// unlink changes the error from a scope violation to a version conflict.
+fn name_mismatch(f: &File) -> Fault {
+    #[cfg(windows)]
+    let unlinked = handle_info(f).is_ok_and(|info| info.nNumberOfLinks == 0);
+    #[cfg(unix)]
+    let unlinked = {
+        use std::os::unix::fs::MetadataExt;
+        f.metadata().is_ok_and(|m| m.nlink() == 0)
+    };
+    if unlinked {
+        Fault::conflict()
+    } else {
+        Fault::denied()
+    }
+}
+
 pub fn identity(f: &File) -> Result<[u8; 16]> {
     #[cfg(windows)]
     let (volume, index) = {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        };
-        let mut info = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: f is a live handle and info is writable and correctly aligned.
-        if unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } == 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        let info = handle_info(f)?;
         (
             info.dwVolumeSerialNumber as u64,
             ((info.nFileIndexHigh as u64) << 32) | info.nFileIndexLow as u64,

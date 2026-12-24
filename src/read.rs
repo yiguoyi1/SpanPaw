@@ -2,6 +2,7 @@ mod changes;
 mod context;
 mod full;
 mod reverse;
+mod since;
 use crate::{
     budget::{Budget, Payload},
     checkpoints::{Checkpoints, Layout},
@@ -30,6 +31,9 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
     let office = crate::office::view(req, requested)?;
     let resource = Resource::resolve(scope, name)?;
     if let Some(path) = resource.directory() {
+        if req.s("since").is_some() {
+            return Err(Fault::arg("Since requires a regular file."));
+        }
         if req.s("member").is_some() {
             return Err(Fault::arg("A directory is not an archive."));
         }
@@ -93,6 +97,9 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
     let counting = req.args.contains_key("count") || req.s("count_by").is_some();
     let mut count_dialect = None;
     let outcome = (|| -> Result<Payload> {
+        if let Some(mark) = req.s("since") {
+            return since::read(req, &mut input, budget, &scan, mark);
+        }
         crate::archive::select(req, &mut input)?;
         if req.args.contains_key("full") {
             return full::read(req, &mut input, budget);

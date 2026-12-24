@@ -73,21 +73,21 @@ Stop after preview if that is all the user requested. `reuse` retains arguments 
 
 ## 在本项目里查证 · Verify this project’s own claims
 
-在当前源码或 v0.9.5-dev.1 开发包中，第一条命令在两份 README 中定位同一个单元格，第二条读取速查用量，第三条只取本次性能报告中的三个字段。用 v0.9.0 或 v0.8.0 便携包时，将第二条的文件名换成对应的 `agent-interface-v0.9.0.json` 或 `agent-interface-v0.8.0.json`，第三条改用 `scaling-v0.8.0-dev.1.json`。
+在当前源码或 v0.9.5-dev.2 开发包中，第一条命令在两份 README 中定位同一个单元格，第二条读取速查用量，第三条只取本次性能报告中的三个字段。用 v0.9.0 或 v0.8.0 便携包时，将第二条的文件名换成对应的 `agent-interface-v0.9.0.json` 或 `agent-interface-v0.8.0.json`，第三条改用 `scaling-v0.8.0-dev.1.json`。
 
-In this checkout or the v0.9.5-dev.1 kit, locate a workbook reference across both homepages, read the brief’s token count and select three fields from the current scaling test. In the v0.9.0 or v0.8.0 kit use `agent-interface-v0.9.0.json` or `agent-interface-v0.8.0.json` respectively in the second command, then `scaling-v0.8.0-dev.1.json` in the third.
+In this checkout or the v0.9.5-dev.2 kit, locate a workbook reference across both homepages, read the brief’s token count and select three fields from the current scaling test. In the v0.9.0 or v0.8.0 kit use `agent-interface-v0.9.0.json` or `agent-interface-v0.8.0.json` respectively in the second command, then `scaling-v0.8.0-dev.1.json` in the third.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.5-dev.1.json --path /costs/agent/tokens --compact
+.\spanpaw.exe read examples/agent-interface-v0.9.5-dev.2.json --path /costs/agent/tokens --compact
 .\spanpaw.exe query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-v0.9.5-dev.1 速查共 18 个模板、472 token，含末尾换行。本次性能报告第 9 条记录了在 125,000 行中修改 64 处的结果，CLI 中位数为 68.0225 ms。
+v0.9.5-dev.2 速查共 18 个模板、480 token，含末尾换行。本次性能报告第 9 条记录了在 125,000 行中修改 64 处的结果，CLI 中位数为 68.0225 ms。
 
-The v0.9.5-dev.1 brief has 18 templates in 472 tokens including the final newline. Case 9 in the current report records 64 changes in 125,000 rows with a CLI median of 68.0225 ms.
+The v0.9.5-dev.2 brief has 18 templates in 480 tokens including the final newline. Case 9 in the current report records 64 changes in 125,000 rows with a CLI median of 68.0225 ms.
 
 ## 从 v0.8.0 起可复用原文并核验 / Verify an exact export since v0.8.0
 
@@ -123,9 +123,9 @@ Plans can read independent counts concurrently and confirm results and writes in
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-v0.9.5-dev.1 的 Skill 有 44 个示例，覆盖全部 8 个工具，包含打包读取、打包查询、重叠计数和两次调用的编辑审批。v0.9.0 便携包有 43 个示例，v0.8.0 有 39 个。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+v0.9.5-dev.2 的 Skill 有 50 个示例，覆盖全部 8 个工具，包含打包读取、查询、重叠计数、日志增量读取、直接追加和分开预览与批准的局部修改。v0.9.0 便携包有 43 个示例，v0.8.0 有 39 个。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
 
-The v0.9.5-dev.1 skill has 44 examples across all eight tools, including packed reads and queries, overlapping counts and a two-call reviewed edit. The v0.9.0 kit has 43 examples and v0.8.0 has 39. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+The v0.9.5-dev.2 skill has 50 examples across all eight tools, including packed reads and queries, overlapping counts, log checkpoints, direct appends and reviewed byte edits. The v0.9.0 kit has 43 examples and v0.8.0 has 39. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
 
 <details>
 <summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>

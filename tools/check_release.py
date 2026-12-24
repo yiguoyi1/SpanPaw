@@ -178,6 +178,36 @@ def check_development_runs(root, reports, name, text, rows):
             raise ValueError(f"Missing measurement {v} in {name}")
 
 
+def check_large_io_tables(root):
+    """Keep local measurements reproducible without requiring the same filesystem."""
+    import math
+    import statistics
+    log = json.loads((root / "examples/large-io-v0.9.5-dev.2.json").read_bytes())
+    assert log["version"] == "0.9.5-dev.2" and log["append_bytes"] == 100
+    assert log["delta_bytes"] == 12288 and log["poll_scan_cap"] == 16384
+    assert [case["size_mib"] for case in log["cases"]] == [32, 1024]
+    table = (root / "docs/benchmarks.md").read_text("utf8").split('<a id="large-io"></a>')[1]
+    table = table.split('<a id="v095"></a>')[0]
+    for group, n in (("results", 21), ("range_edits", 5)):
+        for key in log["cases"][0][group]:
+            row = []
+            for case in log["cases"]:
+                result = case[group][key]
+                times = sorted(result["samples_ms"])
+                assert len(times) == result["n"] == n * (3 if key == "mcp_end" else 1)
+                assert result["p50_ms"] == round(statistics.median(times), 4)
+                assert result["p95_ms"] == round(times[math.ceil(0.95 * len(times)) - 1], 4)
+                cell = f"{result['p50_ms']:.3f}"
+                if group == "results":
+                    cell += f" / {result['p95_ms']:.3f}"
+                row.append(cell)
+            assert "| " + " | ".join(row) + " |" in table, key
+    for locale in ("README.md", "README.en.md"):
+        text = (root / locale).read_text("utf8").split('<a id="log-polling"></a>')[1]
+        for key in ("mcp_direct", "python_sync", "mcp_since"):
+            assert f"{log['cases'][1]['results'][key]['p50_ms']:.2f} ms" in text, key
+
+
 def check_example_tables(root):
     """Require the same measurements in each language and in the recorded runs."""
     examples = root / "examples"
@@ -270,6 +300,7 @@ def check_downloads(root, repository, version):
 
 def check_docs(root):
     check_example_tables(root)
+    check_large_io_tables(root)
     pattern = re.compile(r"(?i)(?<![a-z0-9:/])[a-z]:[\\/]")
     for name in ["README.md", "README.en.md", "docs/guide.md", "docs/guide.zh-CN.md",
                  "docs/pipeline.md", "docs/pipeline.zh-CN.md", "docs/agent-use.md", "docs/benchmarks.md", "docs/agent-trials.md",
@@ -681,6 +712,7 @@ def check(portable, temp, rebuilt=None):
                  "tools/compare_overlap.py", "tools/compare_routes.py", "tools/agent_trials.py", "docs/agent-trials.md",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md",
                  "tools/check_agent_cost.py", "tools/check_agent_workflows.py", "tools/check_workflow.py",
+                 "tools/check_large_io.py", "tools/compare_large_io.py",
                  "tools/check_log_window.py", "tools/check_record_io.py", "tools/compare_tasks.py", "tools/compare_edits.py",
                  "tools/baselines.py", "tools/workloads.py", "tools/compare.py", "tools/benchmark.py",
                  "tools/check_interop.py", "tools/check_mcp2.py",
@@ -710,11 +742,14 @@ def check(portable, temp, rebuilt=None):
             assert (app / asset).read_bytes() == (ROOT / asset).read_bytes(), asset
     # Catch a missing local Python import even when optional baseline tools are absent.
     for script in ("baselines", "workloads", "benchmark", "compare_pipelines", "compare_scaling",
-                   "compare_json_pages", "compare_file_groups", "compare_overlap", "compare_routes", "compare_edits"):
+                   "compare_json_pages", "compare_file_groups", "compare_overlap", "compare_routes", "compare_edits",
+                   "compare_large_io"):
         subprocess.run([sys.executable, "-B", f"tools/{script}.py", "--help"],
                        cwd=app, stdout=subprocess.DEVNULL, check=True, timeout=15)
     # The documented checks also need to run entirely from the extracted kit.
     check_trial_pack(app, exe, temp)
+    subprocess.run([sys.executable, "-B", "tools/check_large_io.py", exe, "--temp-dir", temp],
+                   cwd=app, check=True, timeout=120)
     subprocess.run([sys.executable, "-B", "tools/render_evidence.py", "--check"],
                    cwd=app, check=True, timeout=15)
     reference = json.loads(subprocess.check_output(

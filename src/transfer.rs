@@ -420,6 +420,16 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     if !scope.allows_write() {
         return Err(Fault::denied());
     }
+    match req.s("strategy") {
+        Some("direct") => return publish::direct::append(req, scope, budget),
+        Some("staged") if req.s("mode") == Some("append") => {}
+        Some(_) => {
+            return Err(Fault::arg(
+                "Use strategy staged or direct with mode append.",
+            ))
+        }
+        None => {}
+    }
     if let Some(name) = container::selected(req)? {
         return container::write(req, scope, budget, name);
     }

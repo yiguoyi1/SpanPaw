@@ -341,6 +341,17 @@ impl Patches {
         receipt[if spans { "spans" } else { "changes" }] = changes.into();
         Ok(())
     }
+    fn patch_clone(&self, dst: &mut (impl Write + Seek)) -> Result<()> {
+        if !self.preserves_widths() {
+            return Err(Fault::conflict());
+        }
+        for patch in &self.items {
+            dst.seek(SeekFrom::Start(patch.range.start))?;
+            dst.write_all(&patch.data)?;
+        }
+        Ok(())
+    }
+
     fn preserves_widths(&self) -> bool {
         self.items
             .iter()
@@ -450,22 +461,44 @@ impl Patches {
         let mut source = io::BufReader::with_capacity(cap, file.take(len));
         let mut buffered = io::BufWriter::with_capacity(crate::source::BLOCK, out);
         let mut digest = None;
-        if let Some(snapshot) = snapshot {
-            // The first untouched interval is identical in the two streams.
-            // Hash it once while writing it, then continue the original and
-            // edited streams independently. Flush even a partial last block
-            // before taking the snapshot of the writer's digest.
-            pos = self.items.first().map_or(len, |p| p.range.start);
-            forward(&mut source, &mut buffered, pos, &mut digest)?;
-            buffered.flush()?;
-            digest = Some(snapshot(buffered.get_ref()));
-        }
+        let mut shared = snapshot;
         for patch in &self.items {
             let start = patch.range.start;
             let end = patch.range.end;
             forward(&mut source, &mut buffered, start - pos, &mut digest)?;
+            let mut remove = end - start;
+            let mut replace = &*patch.data;
+            if let Some(fork) = shared {
+                // An earlier request may already have its desired value.
+                // Share the digest through equal chunks, even across reads.
+                if remove == replace.len() as u64 {
+                    while !replace.is_empty() {
+                        let buf = match source.fill_buf() {
+                            Ok([]) => return Err(Fault::conflict()),
+                            Ok(bytes) => bytes,
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(e) => return Err(e.into()),
+                        };
+                        let n = buf.len().min(replace.len());
+                        if buf[..n] != replace[..n] {
+                            break;
+                        }
+                        buffered.write_all(&buf[..n])?;
+                        source.consume(n);
+                        replace = &replace[n..];
+                        remove -= n as u64;
+                    }
+                    if remove == 0 {
+                        pos = end;
+                        continue;
+                    }
+                }
+                buffered.flush()?;
+                digest = Some(fork(buffered.get_ref()));
+                shared = None;
+            }
             if digest.is_some() {
-                forward(&mut source, &mut io::sink(), end - start, &mut digest)?;
+                forward(&mut source, &mut io::sink(), remove, &mut digest)?;
             } else if end - start <= source.buffer().len() as u64 {
                 source.consume((end - start) as usize);
             } else {
@@ -476,11 +509,14 @@ impl Patches {
                 raw.get_mut().seek(SeekFrom::Start(end))?;
                 raw.set_limit(len - end);
             }
-            buffered.write_all(&patch.data)?;
+            buffered.write_all(replace)?;
             pos = end;
         }
         forward(&mut source, &mut buffered, len - pos, &mut digest)?;
         buffered.flush()?;
+        if let Some(fork) = shared {
+            digest = Some(fork(buffered.get_ref()));
+        }
         Ok(digest.map(|hash| hash.finalize().into()))
     }
 }
@@ -671,8 +707,12 @@ pub(crate) fn run_checked(
     };
     if change != Some(false) {
         let (file, len) = dst.original()?;
-        out.source_digest =
-            patches.apply(file, len, &mut out, plan.then_some(Stage::plan_digest))?;
+        if let Some(clone) = out.clone_for_patch(file, len)? {
+            patches.patch_clone(clone)?;
+        } else {
+            out.source_digest =
+                patches.apply(file, len, &mut out, plan.then_some(Stage::plan_digest))?;
+        }
     }
     dst.finish_checked(out, receipt, budget, || Ok(()), accept)
 }
@@ -872,6 +912,82 @@ mod splice_tests {
             out,
             [&original[..FIRST], b"edit", &original[FIRST + 9..]].concat()
         );
+    }
+
+    #[test]
+    fn disjoint_ranges_only_touch_selected_bytes_of_a_staged_clone() {
+        let mut patches = Patches {
+            items: vec![],
+            remaining: 20,
+            show: false,
+        };
+        for start in [0, 6, 19] {
+            patches
+                .push(
+                    Span {
+                        start,
+                        end: start + 1,
+                    },
+                    vec![b'X'].into(),
+                    None,
+                )
+                .unwrap();
+        }
+        let mut copy = Cursor::new(b"01234567890123456789".to_vec());
+        patches.patch_clone(&mut copy).unwrap();
+        assert_eq!(copy.get_ref(), b"X12345X789012345678X");
+        patches.items[2].range.start -= 1;
+        assert!(patches.patch_clone(&mut copy).is_err());
+    }
+
+    #[test]
+    fn reviewed_ranges_share_digest_until_bytes_actually_differ() {
+        const BLOCK: usize = crate::source::SCAN_BLOCK;
+        let data = vec![b'x'; 6 * BLOCK + 30];
+        for change in [false, true] {
+            let mut patches = Patches {
+                items: vec![],
+                remaining: 1024,
+                show: false,
+            };
+            for pos in [0, BLOCK - 3, 2 * BLOCK, 5 * BLOCK] {
+                let start = pos as u64;
+                let byte = if change && pos == 5 * BLOCK {
+                    b'y'
+                } else {
+                    b'x'
+                };
+                patches
+                    .push(
+                        Span {
+                            start,
+                            end: start + 10,
+                        },
+                        vec![byte; 10].into(),
+                        None,
+                    )
+                    .unwrap();
+            }
+            patches.sort(data.len() as u64).unwrap();
+            let mut out = Vec::new();
+            let before = patches
+                .apply(
+                    &mut Cursor::new(&data),
+                    data.len() as u64,
+                    &mut out,
+                    Some(|prefix: &Vec<u8>| {
+                        assert!(prefix.len() >= 5 * BLOCK);
+                        Sha256::new().chain_update(prefix)
+                    }),
+                )
+                .unwrap();
+            assert_eq!(before, Some(Sha256::digest(&data).into()));
+            let mut expected = data.clone();
+            if change {
+                expected[5 * BLOCK..5 * BLOCK + 10].fill(b'y');
+            }
+            assert_eq!(out, expected);
+        }
     }
 
     #[test]

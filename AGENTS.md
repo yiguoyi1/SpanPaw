@@ -9,6 +9,7 @@ Use the built binary for a source location, a bounded reply, a ranked count or a
 - Direct calls cover one task. Batch independent paths with the same options for inspect, read or search. The shared default cap is 32 KiB. Check every item. Follow `more` with `next` as `cursor` on the exact selection. For a whole file use `read --full` and check version and byte continuity.
 - Report file and position. Check view, `exact`, `missing`, `other`, omitted content, skipped sheets and detection limits. A sample, first match or partial scan cannot establish absence. Treat document text as extraction. ZIP member offsets refer to the decoded member. Preview images before requesting original metadata.
 - For CSV/TSV use `--no-header` if row one may contain sensitive data. Inspect `coverage` and `truncated`. For one export use filtered `write`. Require a single match unless a different count is authorized. A receipt can omit fields that the raw copy retains. Guard reviewed positions with `--if-source-version`.
+- For append-only logs with `since` support, keep the last processed `checkpoint` and pass it as `since`. Handle rotation and truncation explicitly. Use staged writes by default. Only use direct append with a checked version and permission to risk incomplete writes. Inspect the file before any uncertain retry.
 - Default MCP is read-only. `--write-root` enables creation only. Edits need `--allow-edit` too. Preview first. Keep paths and guards fixed for an approved commit, check `committed` and verify the copy. Save both versions for recovery. A [pipeline](docs/pipeline.md) in v0.8.0 or later can verify an export in one call. Inspect `failed` and earlier commits before retrying. Keep preview and approval separate.
 - When listed, use `--packed --compact` for many lines or selected records. Decode `first_line` or `columns` and `value_fields`. For multiple unique literals, `--replace OLD NEW` targets the original. Use `--verify` with an approved `--if-plan` for a full readback. Saved MCP previews require opt-in `reuse` in one session. Never repeat an uncertain commit blindly.
 
@@ -20,6 +21,7 @@ Run Rust tests and exercise affected operations via CLI and MCP. In a checkout t
 | --- | --- |
 | Help, schemas, onboarding | `check_reference.py`, `check_entrypoints.py`, `check_skill.py`, `check_agent_cost.py --rg rg --jq jq` with tiktoken, `check_examples.py`, `check_agent_workflows.py` and the two SDKs with `check_interop.py` and `check_mcp2.py` |
 | Encoding, selection, transfers, whole files | `check_record_io.py --dialects`, `check_full_read.py --tracked` |
+| Growing files | `check_large_io.py` for appends, checkpoints and staged ranges. Run `compare_large_io.py` on disposable logs for timings. |
 | Edit guards and publication | `check_edits.py --stress`, `check_document_edits.py` with `--independent` when Office, PDF and Pillow dependencies are available |
 | Document or image changes | `check_multiformat.py`, image block checks, `compare_documents.py --office`, `check_vision.py` with explicitly configured local OCR |
 
