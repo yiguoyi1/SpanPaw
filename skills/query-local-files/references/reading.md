@@ -68,7 +68,7 @@ Check `completed=3`, `committed=[]`, one version and three exact counts. There a
 
 ## Discover and count one worksheet
 
-On v0.9.6-dev.1 or later check the listed fields first. Use the examples folder as the server root. For a read-only session with the plan below, enable `--tools inspect,query,pipeline`. The default server omits the plan tool.
+On v0.9.6 or later check the listed fields first. Use the examples folder as the server root. For a read-only session with the plan below, enable `--tools inspect,query,pipeline`. The default server omits the plan tool.
 
 ```json
 {"name":"io_inspect","arguments":{"resource":"traffic.xlsx","fields":true,"capabilities":true}}

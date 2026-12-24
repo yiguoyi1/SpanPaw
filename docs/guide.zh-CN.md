@@ -10,6 +10,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | 新增[流水线与原文核验](pipeline.zh-CN.md)和可选的只读并发 |
 | [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
 | [v0.9.5 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [日志增量读取与可选的直接追加](#log-polling)、支持时用块克隆暂存等长修改、[多组计数共读](pipeline.zh-CN.md#shared-counts)。Agent 速查有 18 个模板 |
+| [v0.9.6 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6) | 用 `inspect --capabilities` 查可用操作，跨日志、文档和压缩包[核对计数](pipeline.zh-CN.md#document-counts)，编辑后回读验证，保留无表头副本的格式 |
 
 ## Agent 首次使用
 
@@ -263,7 +264,7 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 
 ## 先看字段，再决定要传回多少数据
 
-**v0.9.6-dev.1 可先询问工具能做什么。** 运行 `.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities`，或在已列出这些参数的 `io_inspect` 里传 `fields:true` 和 `capabilities:true`。`coverage:"sheet"` 表示只检查选中的工作表。`operations` 按识别出的格式、当前接口和工具授权列出候选操作，`limits` 提醒你留意公式缓存、未查工作表或成员坐标。选了 `member` 就看该成员。MCP 默认没有 `pipeline`，开启时还要允许相应步骤。候选操作仍受路径权限、参数和运行时检查约束。只需版本时省略这两个选项。
+**v0.9.6 可先询问工具能做什么。** 运行 `.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities`，或在已列出这些参数的 `io_inspect` 里传 `fields:true` 和 `capabilities:true`。`coverage:"sheet"` 表示只检查选中的工作表。`operations` 按识别出的格式、当前接口和工具授权列出候选操作，`limits` 提醒你留意公式缓存、未查工作表或成员坐标。选了 `member` 就看该成员。MCP 默认没有 `pipeline`，开启时还要允许相应步骤。候选操作仍受路径权限、参数和运行时检查约束。只需版本时省略这两个选项。
 
 `packed_views` 按操作列出能与 `packed` 配合的视图。例如 Excel 默认读取单元格，打包行时显式指定 `--view records --packed`。计数、分组、上下文和片段不能打包。`compact` 可以独立使用，默认仍按对象返回。
 
@@ -300,7 +301,7 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 
 ### 增量读取和直接追加
 
-适用于 **v0.9.5** 的本地普通文件。CLI 和 MCP 共享参数，MCP 使用下划线。单次调用处理一个文件。无需常驻监控进程。
+适用于 **v0.9.5+** 的本地普通文件。CLI 和 MCP 共享参数，MCP 使用下划线。单次调用处理一个文件。无需常驻监控进程。
 
 **读取**　用 `read run.log --since end` 从当前末尾开始，或用 `--since start` 从第一个字节开始。只有内容处理成功后才保存 `checkpoint`。之后用同一路径和模式传给 `--since`。每次都检查上次 `end` 与本次 `start` 是否相等。这个位置以原始字节为单位。普通的 `--cursor` 仍要求文件版本完全相同。
 
@@ -500,7 +501,7 @@ $review
 
 `--verify` 会额外完整读取一次结果。`verified:true` 表示文件身份和字节摘要已核对。内容是否符合业务预期仍需判断。无变化时可以同时得到 `verified:true`、`committed:false`。如果发布后回读失败，`VERIFY_FAILED` 且 `committed:true`，先检查目标文件。
 
-开发版在流水线的编辑提交中也支持 `verify:true`。为回读额外预留结果长度的扫描额度。流水线的 `committed` 是步骤 ID 数组。若发布后验证失败，会保留当前 ID 及 `verified:false`。[带备份的示例](pipeline.zh-CN.md#verified-change)
+v0.9.6 在流水线的编辑提交中也支持 `verify:true`。为回读额外预留结果长度的扫描额度。流水线的 `committed` 是步骤 ID 数组。若发布后验证失败，会保留当前 ID 及 `verified:false`。[带备份的示例](pipeline.zh-CN.md#verified-change)
 
 在独立 MCP 会话中，`io_edit` 的预览与提交都可以显式设置 `reuse:true`。审核通过后只重发全部原路径（`resource` 和用过的 `output`、`member`、`backup`）、`reuse:true` 和 `if_plan`，可另带 `verify`、`compact` 和回复预算。每份暂存请求只能用一次，提交冲突也会消耗它。`PLAN_EXPIRED` 时重新预览。参见[两次调用示例](../skills/query-local-files/references/writing.md)和[内存保留限制](../SECURITY.md)。
 
@@ -553,7 +554,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 先读目标范围。对某个路径执行 `inspect PATH --edit-hints`，或在授权的 `io_inspect` 传 `edit_hints:true`，得到不含文件正文的预览模板。模板里的坐标和值只是示例，需要用读到的目标替换。先用 `--dry-run`，允许披露原文时才加 `--show-changes`。确认后去掉两个预览选项，把回执中的 `plan` 作为 `--if-plan`，其他选择和路径保持不变。模板无法判断每个文件的字体、保护状态或权限。
 
-**原件在可写目录外时**，v0.9.6-dev.1 的 MCP 会返回 `edit_hint.next` 和 `edit_hint.write_root`，省略 `preview`。例如，服务只允许写入 `out`，而原件是 `incident.zip`。要修改里面的工作表，请保留 `resource` 和 `member`，用返回的成员 `version` 作为 `if_version`，指定 `output` 为 `out/fixed.zip`，再用 `dry_run:true` 预览。确认后原件保持不变。
+**原件在可写目录外时**，v0.9.6 的 MCP 会返回 `edit_hint.next` 和 `edit_hint.write_root`，省略 `preview`。例如，服务只允许写入 `out`，而原件是 `incident.zip`。要修改里面的工作表，请保留 `resource` 和 `member`，用返回的成员 `version` 作为 `if_version`，指定 `output` 为 `out/fixed.zip`，再用 `dry_run:true` 预览。确认后原件保持不变。
 
 #### 新建和追加
 
@@ -646,11 +647,11 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
-在 v0.9.5 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+在 v0.9.6 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
-**只读计数与预算。** 在 v0.9.5 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+**只读计数与预算。** 在 v0.9.6 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
 
-v0.9.6-dev.1 包内的同一检查还会通过 Codex 解析 `source_ref`，并对照 JSONL、gzip、XLSX 和 ZIP 内工作表的计数。单独的 `--exercise` 会读取 `packed_views`，再按返回的视图获取 Excel 第 22 行。
+同一检查还会通过 Codex 解析 `source_ref`，并对照 JSONL、gzip、XLSX 和 ZIP 内工作表的计数。单独的 `--exercise` 会读取 `packed_views`，再按返回的视图获取 Excel 第 22 行。
 
 `--tools inspect,query` 同时限制工具列表和允许的调用。指定工具名单时，`--write-root` 需配合 `write` 或 `edit`。启用 `edit` 还要指定 `--allow-edit`。仅当客户端已能直接读取 `structuredContent` 时启用 `--structured-only`，它会省去兼容文本，原图仍通过 `content` 的图像块交付。默认保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
 
@@ -951,7 +952,7 @@ v0.9.6-dev.1 包内的同一检查还会通过 Codex 解析 `source_ref`，并�
 
 ## 核对文档里的单位、编号和公式
 
-v0.9.5 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
+v0.9.6 保留了 v0.6.1 的以下修复。请重新读取此前受影响的文件。
 
 - **PDF** · 标准 Type 1 Symbol 字体缺少编码、Unicode 映射和字体描述符时，按内置字符表提取。示例中的 `5 µm` 与普通字体的 `5 mm` 分别命中自己的页。默认映射用 `µ`（U+00B5）。文档显式指定的 `μ`（U+03BC）会保留，两种写法在精确搜索时有区别。`exact` 说明命中页统计已完成，关键数值仍应与原页面核对。
 - **PDF 内嵌文字块** · 按 `Do` 指令的绘制顺序读取 Form XObject，支持嵌套和重复绘制。第 1 页直接写 `RESULT 1248`，第 2 页通过文字块绘制相同内容时，搜 `1248` 会命中两页。同页重复绘制仍按一页计数。未调用的资源和图片像素不参与文字搜索。每页最多嵌套 32 层、调用 16,384 次，按调用累计的文字块内容上限为 32 MiB。循环引用或超限会返回错误和页号。

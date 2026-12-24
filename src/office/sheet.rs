@@ -53,6 +53,16 @@ impl Sheet {
     }
 }
 
+pub(super) fn default_sheet(data: &[u8]) -> Result<String> {
+    let mut package = Package::new(data)?;
+    Book::open(&mut package)?
+        .sheets
+        .into_iter()
+        .find(Sheet::default_data)
+        .map(|s| s.name)
+        .ok_or_else(bad)
+}
+
 struct Selection {
     first_visible: bool,
     sheet: Sheet,

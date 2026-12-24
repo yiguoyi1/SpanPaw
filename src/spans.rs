@@ -28,6 +28,14 @@ pub(crate) struct Reopen {
 }
 
 impl Reopen {
+    pub fn for_records(req: &Request, kind: &'static str) -> Self {
+        Self {
+            encoding: req.encoding,
+            records: Some(kind),
+            table: Dialect::for_format(kind, req),
+        }
+    }
+
     pub fn apply(self, req: &mut Request, explicit_header: bool) {
         if req.s("bytes").is_some() {
             return;

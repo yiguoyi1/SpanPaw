@@ -40,6 +40,30 @@ impl Scan {
     }
 }
 
+// Record formats inferred from a name use the same mapping in plan
+// preflight and after content/encoding checks. A previous copy may supply
+// a layout independent of its new extension.
+pub(crate) fn record_extension(ext: &str) -> Option<&'static str> {
+    match ext {
+        "csv" => Some("csv"),
+        "tsv" => Some("tsv"),
+        "json" | "ipynb" | "geojson" | "har" => Some("json"),
+        "jsonl" | "ndjson" => Some("jsonl"),
+        _ => None,
+    }
+}
+
+pub(crate) fn named_record_format(name: &str) -> Option<&'static str> {
+    record_extension(&Path::new(name).extension()?.to_str()?.to_ascii_lowercase())
+}
+
+pub(crate) fn validate_table(req: &Request, kind: &str) -> Result<()> {
+    if req.table_options() && !matches!(kind, "csv" | "tsv") {
+        return Err(Fault::arg("Delimiter and no_header require CSV or TSV. Use --as csv or --as tsv for other names or stdin."));
+    }
+    Ok(())
+}
+
 enum Handle {
     File(File),
     Pipe(io::Stdin),
@@ -184,10 +208,14 @@ impl Input {
         let file = scope.open_file(self.path.as_ref()?).ok()?;
         (scope::version(&file).ok()? == *self.version.as_ref()?).then_some(file)
     }
+    /// Bytes already read against this input's scan allowance.
+    pub(crate) fn buffered_bytes(&self) -> u64 {
+        (self.end - self.start) as u64
+    }
     pub(crate) fn can_scan_all(&self) -> bool {
         self.len.is_some_and(|n| {
             n.saturating_sub(self.pos)
-                .saturating_sub((self.end - self.start) as u64)
+                .saturating_sub(self.buffered_bytes())
                 <= self.scan.remaining()
         })
     }
@@ -612,9 +640,7 @@ impl Input {
 
     pub fn format(&mut self, name: &str, req: &Request) -> Result<&'static str> {
         let kind = self.detect_format(name, req)?;
-        if req.table_options() && !matches!(kind, "csv" | "tsv") {
-            return Err(Fault::arg("Delimiter and no_header require CSV or TSV. Use --as csv or --as tsv for other names or stdin."));
-        }
+        validate_table(req, kind)?;
         Ok(kind)
     }
     fn detect_format(&mut self, name: &str, req: &Request) -> Result<&'static str> {
@@ -672,11 +698,10 @@ impl Input {
                 }
             }
         }
+        if let Some(kind) = record_extension(&ext) {
+            return Ok(kind);
+        }
         Ok(match ext.as_str() {
-            "csv" => "csv",
-            "tsv" => "tsv",
-            "json" | "ipynb" | "geojson" | "har" => "json",
-            "jsonl" | "ndjson" => "jsonl",
             _ if explicit => "text",
             "bin" | "pdf" | "zip" | "xlsx" | "docx" | "pptx" | "exe" | "dat" | "jpg" | "png"
             | "gif" | "mp3" | "mp4" | "gz" => "binary",

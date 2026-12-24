@@ -32,6 +32,8 @@ pub(super) struct Step {
     pub keep: bool,
     pub for_copy: bool,
     pub explicit_header: bool,
+    pub layout_from: Option<Version>,
+    records: Option<RecordHint>,
     pub selected: bool,
     pub from: Option<usize>,
     pub header: Option<bool>,
@@ -42,18 +44,81 @@ pub(super) struct Step {
     pub edit_scan: Option<crate::transfer::edit::EditScan>,
 }
 
+// Facts available without opening a source. Actual encodings, column
+// names and data validity are checked by the regular versioned reader.
+#[derive(Clone, Copy)]
+struct RecordHint {
+    kind: &'static str,
+    header: bool,
+}
+
+fn record_hint(
+    req: &Request,
+    source: Option<RecordHint>,
+    explicit_header: bool,
+) -> Result<Option<RecordHint>> {
+    if !matches!(req.op, Op::Read | Op::Query | Op::Edit) {
+        return Ok(None);
+    }
+    if req.op == Op::Read && req.s("rows").is_none() {
+        return Ok(req.s("path").map(|_| RecordHint {
+            kind: "json",
+            header: false,
+        }));
+    }
+    let kind = match req.s("as") {
+        Some(value) => crate::source::record_extension(value),
+        None => source
+            .map(|s| s.kind)
+            .or_else(|| crate::source::named_record_format(req.logical_name())),
+    };
+    crate::source::validate_table(req, kind.unwrap_or_default())?;
+    let Some(kind) = kind else { return Ok(None) };
+    if req.op == Op::Read && kind == "json" {
+        return Err(Fault::arg(
+            "Use path for a JSON node, or query with array for a count or one matching object.",
+        ));
+    }
+    let table = matches!(kind, "csv" | "tsv");
+    if table && req.args.contains_key("pointers") {
+        return Err(Fault::arg("JSON Pointers require JSONL or JSON arrays."));
+    }
+    let inherited = source.filter(|s| s.kind == kind && !explicit_header);
+    let header = table && !req.args.contains_key("no_header") && inherited.is_none_or(|s| s.header);
+    Ok(Some(RecordHint { kind, header }))
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Count {
     Literal(u64),
     Step(usize),
 }
+#[derive(Clone)]
 pub(super) enum Version {
     Literal(String),
     Step(usize),
     Backup(usize),
 }
 
+impl Version {
+    pub(super) fn producer(&self) -> Option<usize> {
+        match self {
+            Self::Step(i) | Self::Backup(i) => Some(*i),
+            Self::Literal(_) => None,
+        }
+    }
+}
 impl Step {
+    // A record edit leaves the table dialect and encoding intact.
+    // Byte edits and arbitrary text replacements make no such promise.
+    pub(super) fn edited_layout(&self) -> Option<crate::spans::Reopen> {
+        if self.req.op != Op::Edit || !self.req.args.contains_key("where") {
+            return None;
+        }
+        self.records
+            .map(|r| crate::spans::Reopen::for_records(&self.req, r.kind))
+    }
+
     pub fn publishes(&self) -> bool {
         matches!(self.req.op, Op::Write | Op::Edit) && !self.req.args.contains_key("dry_run")
     }
@@ -331,10 +396,24 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     let mut req = Request::parse(op, args, scope.mcp)?;
     // Automatically verify a previous output when a later step reopens
     // the same path. Never turn a preceding read into an edit credential.
+    // A version guard and the output that carries the format have different
+    // jobs. Pinning to an intermediate inspection must not discard a header
+    // choice, encoding or delimiter from the most recent copy of this path.
+    let producer = output_step(steps, req.resource());
+    let layout_from = producer
+        .as_ref()
+        .filter(|v| {
+            matches!(op, Op::Read | Op::Search | Op::Query)
+                && v.producer().is_some_and(|i| {
+                    steps[i].req.op == Op::Write || steps[i].edited_layout().is_some()
+                })
+        })
+        .cloned();
+    let origin = layout_from.as_ref().and_then(Version::producer);
     let version = if matches!(op, Op::Write | Op::Edit) {
         None
     } else {
-        version.or_else(|| output_step(steps, req.resource()))
+        version.or(producer)
     };
     let other_output = req
         .s("other")
@@ -345,8 +424,24 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
             "Use count:true or return:ref for each query or search.",
         ));
     }
-    let inherited = matches!(version, Some(Version::Step(i)) if steps[i].req.op == Op::Write
-        && steps[i].from.is_some_and(|source| steps[source].req.s("bytes").is_none()));
+    let inherited = origin.is_some_and(|i| {
+        steps[i].edited_layout().is_some()
+            || steps[i]
+                .from
+                .is_some_and(|source| steps[source].req.s("bytes").is_none())
+    });
+    let source = from.and_then(|i| steps[i].records);
+    if header == Some(true) && !source.is_some_and(|s| s.header) {
+        return Err(Fault::arg("This reference has no table header."));
+    }
+    let records = if op == Op::Write {
+        source.map(|s| RecordHint {
+            header: s.header && header != Some(false),
+            ..s
+        })
+    } else {
+        record_hint(&req, origin.and_then(|i| steps[i].records), explicit_header)?
+    };
     let logical = Logical::classify(&req, keep, &id, inherited)?;
     let guard_member = Logical::guard_member(logical, &req, version.as_ref(), steps)?;
     if op == Op::Read && (!keep || req.selection()?.is_none()) {
@@ -435,6 +530,8 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         keep,
         for_copy: false,
         explicit_header,
+        layout_from,
+        records,
         selected: false,
         from,
         header,

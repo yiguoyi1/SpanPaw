@@ -4,28 +4,28 @@
 <p align="center"><sub>Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders.</sub></p>
 
 <p align="center">
-  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5">v0.9.5</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-source.zip">Source</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6">v0.9.6</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-source.zip">Source</a>
 </p>
 
 # SpanPaw user guide
 
 Find a failed request in a PDF, trace it to an Excel cell and copy the original log record. SpanPaw runs locally from the command line or through an AI assistant.
 
-> **New in v0.9.5** · [Read just the new bytes in a log](#log-polling) · [Count overlapping filters in one pass](#shared-counts) · [Change ten bytes in a large file](#range-edit)
+> **v0.9.6** · [Cross-check a log, archives and Excel](#cross-format-counts) · [Discover supported operations](#inspect-capabilities) · [Verify an edit after saving](docs/pipeline.md#verified-change)
 >
-> **Local preview v0.9.6-dev.1** · [Check four sources with one command](#cross-format-counts). The downloads below are v0.9.5. Use the development kit or build this checkout for preview examples.
+> **Common tasks** · [Read just the new bytes in a log](#log-polling) · [Count overlapping filters in one pass](#shared-counts) · [Change ten bytes in a large file](#range-edit)
 
-**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS)
+**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SHA256SUMS)
 
 The binary has no publisher signature. Verify the download source and hash, then extract the ZIP to a new directory. Open PowerShell in the `SpanPaw` folder. The CLI runs offline.
 
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.9.5-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.6-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -47,7 +47,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` and check for `spanpaw 0.9.5`.
+On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` and check for `spanpaw 0.9.6`.
 
 </details>
 
@@ -596,7 +596,9 @@ Use `query --count-by` for groups on one field. For overlapping conditions, plac
 
 ### The log has one web failure. Does the workbook in the ZIP agree?
 
-**v0.9.6-dev.1 preview** · From the development kit root, check whether Excel stores `status` as a number or text. Then compare four sources in one read-only call.
+<a id="inspect-capabilities"></a>
+
+**v0.9.6** · From the kit root, check whether Excel stores `status` as a number or text. Then compare four sources in one read-only call.
 
 ```powershell
 .\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities
@@ -612,16 +614,16 @@ Use `query --count-by` for groups on one field. For overlapping conditions, plac
 
 ### We use SpanPaw on this repository
 
-Use SpanPaw on its own repository. Locate the first mention of a cell in both languages, then read the token count straight from the benchmark JSON. Run at the root of the checkout or development kit. For the v0.9.5 kit use `agent-interface-v0.9.5.json`.
+Use SpanPaw on its own repository. Locate the first mention of a cell in both languages, then read the token count straight from the benchmark JSON. Run from the v0.9.6 checkout or kit root.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.6-dev.1.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.6.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 491 tokens in v0.9.6-dev.1 and 480 in v0.9.5.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 491 tokens in v0.9.6 and 480 in v0.9.5.
 
 ### Let the agent send the text once
 
@@ -637,11 +639,11 @@ The first command locates the first mention of the cell in both files and report
 - **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
 - **Keep search positions and project columns.** Read search results in `columns` order. `[4,74,140,…]` locates line 4 at source bytes `[74,140)`. The first query item `[1,[0,503,"api"]]` gives row 1 and its values in `value_fields` order. A missing field keeps the object keyed so it remains distinct from `null`. Keep `--packed --compact` on later pages.
 - **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint. Check `changes_omitted` beyond eight preview entries. An error’s `edit_index` counts from 1 in input order.
-- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.6-dev.1.json), the approval request for 64 changes took a median **39 tokens**, including tool name and arguments.
+- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.6.json), the approval request for 64 changes took a median **39 tokens**, including tool name and arguments.
 
 **Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
 
-**Verify the bytes and the intended result.** In v0.9.6-dev.1 add `verify:true` to an approved `edit` step, then have `search` assert that the new value occurs on exactly one line. The first check reads back the full result and compares its digest. The second tests the requested outcome. Check the IDs in `committed` before retrying. [Preview and verify in two calls](docs/pipeline.md#verified-change)
+**Verify the bytes and the intended result.** In v0.9.6 add `verify:true` to an approved `edit` step, then have `search` assert that the new value occurs on exactly one line. The first check reads back the full result and compares its digest. The second tests the requested outcome. Check the IDs in `committed` before retrying. [Preview and verify in two calls](docs/pipeline.md#verified-change)
 
 [Two real requests](skills/query-local-files/references/writing.md) · [Measurements with rg, jq and Python](docs/benchmarks.md#agent-cost)
 
@@ -690,7 +692,7 @@ MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structu
 .\spanpaw.exe inspect examples/incident.zip --member reports/traffic.xlsx --edit-hints
 ```
 
-`edit_hint.preview` includes the member name, current version and `dry_run=true`. Replace the placeholders `A1` and `<text>` after reading the target. Save a copy with `--output` or keep the original with `--backup` when editing in place. If MCP in v0.9.6-dev.1 reports `output_only`, follow `edit_hint.next` and preview a copy under the write root. The original stays unchanged.
+`edit_hint.preview` includes the member name, current version and `dry_run=true`. Replace the placeholders `A1` and `<text>` after reading the target. Save a copy with `--output` or keep the original with `--backup` when editing in place. If MCP in v0.9.6 reports `output_only`, follow `edit_hint.next` and preview a copy under the write root. The original stays unchanged.
 
 <details>
 <summary><strong>Edit Word, slides, PDF text, CSV, images or gzip</strong></summary>
@@ -1174,7 +1176,7 @@ These commands assume an existing `out` subdirectory inside `workspace`. They on
 2. Preview with `dry_run:true`. Include `show_changes:true` only when values can be shared. Check the location, count and output path. Stop for preview-only requests.
 3. After approval keep the arguments, remove `dry_run` and `show_changes`, and pass `plan` as `if_plan`. Verify `committed`, the output version and the saved contents. Inspect files after a conflict or interruption.
 
-CLI `--root` scopes paths. MCP defaults to read-only. The [55 tested skill examples](tools/check_skill.py) in v0.9.6-dev.1 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.5 kit has 50.
+CLI `--root` scopes paths. MCP defaults to read-only. The [55 tested skill examples](tools/check_skill.py) in v0.9.6 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.5 kit has 50.
 
 </details>
 
@@ -1182,16 +1184,16 @@ CLI `--root` scopes paths. MCP defaults to read-only. The [55 tested skill examp
 
 ### Do three counts need three passes through Excel?
 
-**v0.9.6-dev.1 preview** · Count failures, failures in the last 1,000 rows and web failures in a 25,000-row workbook. All readers returned **3,573, 144 and 1,190**. Compatible counts on one sheet can share a pass.
+**v0.9.6** · Count failures, failures in the last 1,000 rows and web failures in a 25,000-row workbook. All readers returned **3,573, 144 and 1,190**. Compatible counts on one sheet can share a pass.
 
 | Return all three counts | Median | Input + structured result |
 | --- | ---: | ---: |
-| SpanPaw MCP, one plan | **41.82 ms** | 290 tokens |
-| SpanPaw MCP, three compact queries | 120.70 ms | 273 tokens |
-| Python zipfile + ElementTree | 128.51 ms | — |
-| Python openpyxl | 334.89 ms | — |
+| SpanPaw MCP, one plan | **40.36 ms** | 293 tokens |
+| SpanPaw MCP, three compact queries | 118.70 ms | 276 tokens |
+| Python zipfile + ElementTree | 127.34 ms | — |
+| Python openpyxl | 331.44 ms | — |
 
-**One call can still cost more tokens.** With `compact:true` the same plan sends the version and worksheet once, for **228 tokens** here. Timings use the ordinary plan. Windows, warm OS cache, 31 rounds. Both Python readers run one pass in a warm interpreter. No model time. [Samples](examples/sheet-counts-v0.9.6-dev.1.json) · [P95, method and reproduction](docs/benchmarks.md#sheet-counts)
+**One call can still cost more tokens.** With `compact:true` the same plan sends the version and worksheet once, for **229 tokens** here. Timings use the ordinary plan. Windows, warm OS cache, 31 rounds. Both Python readers run one pass in a warm interpreter. No model time. [Samples](examples/sheet-counts-v0.9.6.json) · [P95, method and reproduction](docs/benchmarks.md#sheet-counts)
 
 ### What reaches the model, and what stays on disk?
 
@@ -1290,7 +1292,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.9.6-dev.1 entry point | Measured | When to use it |
+| v0.9.6 entry point | Measured | When to use it |
 | --- | ---: | --- |
 | `help --agent` | **491 tokens** | 18 CLI templates |
 | `SKILL.md` | **695 tokens** | Tool choice, completion, approval and recovery |
@@ -1301,7 +1303,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 | Also add `--allow-edit` | **4008 tokens** | All seven regular tools |
 | With edit grants select only `--tools edit` | **976 tokens** | Preview, commit and verify through `io_edit` |
 
-Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 458 tokens with search or 660 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.6-dev.1 snapshot](examples/agent-interface-v0.9.6-dev.1.json) · [v0.9.5 snapshot](examples/agent-interface-v0.9.5.json) · [Agent reference](llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 458 tokens with search or 660 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.6 snapshot](examples/agent-interface-v0.9.6.json) · [v0.9.5 snapshot](examples/agent-interface-v0.9.5.json) · [Agent reference](llms.txt)
 
 </details>
 
@@ -1381,7 +1383,7 @@ DuckDB uses one SQL statement and jq one `reduce`. The ripgrep comparison uses f
 <details>
 <summary><strong>How do we check our own numbers using SpanPaw?</strong></summary>
 
-From the v0.9.5 kit or checkout, query two archived v0.9.5-dev.1 benchmark reports.
+From the v0.9.6 kit or checkout, query two archived v0.9.5-dev.1 benchmark reports.
 
 ```powershell
 $r = 'examples/edits-v0.9.5-dev.1.json'

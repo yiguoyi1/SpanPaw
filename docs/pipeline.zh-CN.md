@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
@@ -34,7 +34,7 @@ spanpaw pipeline --file examples/overlapping-counts.json
 
 应得到 `completed=3`、`committed=[]`，三个结果的 `exact` 都为真，文件版本相同，计数依次是 **6、2、1**。请求 20 同时属于这三组。后两步用 `if_version_ref` 指定第一步的源版本。MCP 使用同一根目录并启用 `--tools query,pipeline`，把计划本身传给 `io_pipeline` 即可。
 
-### v0.9.5 怎样读取一份计划
+### v0.9.6 怎样读取一份计划
 
 - 相邻的 `query` 计数可以共读同一份 CSV、TSV、JSONL、NDJSON 或同一个 JSON 数组。每组合计最多 64 个筛选条件。格式、编码、表格选项、指针模式和数组路径需要一致。每步独立检查条件和缺失字段。相邻 UTF-8 `search` 计数也可以共读，同一行内某个字面字符串重复出现只算一行。
 - 每次复用前都重新核对文件，尚未报告的字段错误也要核对。源文件改变可能产生 `VERSION_CONFLICT`。保留引用、写入或改用其他选区会使分组结束。按 `from_ref` 独立核验仍会回读原件。
@@ -44,9 +44,9 @@ spanpaw pipeline --file examples/overlapping-counts.json
 
 <a id="document-counts"></a>
 
-## v0.9.6-dev.1 · 核对日志和工作表
+## v0.9.6 · 核对日志和工作表
 
-在开发包或本次源码的根目录试用。下载的 v0.9.5 不含这些扩展。独立 `inspect` 的 `operations`、`limits` 可以帮助选择操作。在 MCP 中先确认 `io_pipeline` 和对应的步骤工具都已启用。
+在 v0.9.6 便携包或源码根目录运行。独立 `inspect` 的 `operations`、`limits` 可以帮助选择操作。在 MCP 中先确认 `io_pipeline` 和对应的步骤工具都已启用。
 
 ```sh
 spanpaw inspect examples/traffic.xlsx --fields --capabilities
@@ -66,7 +66,7 @@ spanpaw pipeline --file examples/overlapping-counts.json --compact
 这些逻辑选区只支持计数。`return:"ref"` 需要原始文件的字节位置。要看实际内容和位置，单独调用 `query` 或 `search`。要复制容器的原始片段，用 `read` 的 `bytes`。即使 `exact:true`，没有文字的扫描页也可能有图片证据。已知提取缺失或文件名解码不确定导致计数不完整时，计划以 `INCOMPLETE_EXTRACTION` 停止。用独立 `search` 查看范围和缺失项。
 
 - **版本。** 成员步骤的 `if_version` 要用该成员自己的版本。`if_version_ref` 可引用同一成员，或先用计划里的 `inspect` 锁定外层文件的版本。不同成员的版本不能互换。
-- **共读。** 同一独立工作簿、同一 `sheet` 选项的连续 `query` 计数可以共读一次，筛选条件每组合计最多 64 个。连续的 `search` 计数也能共读。每步仍按完整文件扣减扫描额度，选择成员还计入解压后的字节。写入前会为后续结果预留回复空间。预算很小时明确写出 `sheet` 或缩小顶层 `return`，可减少未知表名的预留。
+- **共读。** 同一独立工作簿、同一 `sheet` 选项的连续 `query` 计数可以共读一次，筛选条件每组合计最多 64 个。连续的 `search` 计数也能共读。每步仍按完整文件扣减扫描额度，选择成员还计入解压后的字节。写入前会为后续结果预留回复空间。如果默认表名的保守估算超出预算，工具会尝试从现有工作簿读取实际表名，按版本复用已计费的输入，最多暂存 32 MiB。计划中尚未生成的工作簿无法预读。预算紧时可显式指定 `sheet` 或缩小顶层 `return`。
 - **精简回执。** `--compact` 或顶层 `compact:true` 可把重复的版本和范围换成 `source_ref`。例如 `results.web.source_ref` 为 `failed` 时，去 `results.failed` 取完整的来源信息。保留本项的 `count` 和 `exact`。引用只指向本次返回的更早完整结果，不会形成链。省略该选项时各项自带来源。它不能用作 `from_ref`。
 
 ## 可直接运行的例子
@@ -184,8 +184,8 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 | --- | --- |
 | `inspect` | 读文件大小和版本。完整字段发现仍用单独的 `inspect` |
 | `read` | 指定 `bytes:"0:128"`、`lines:"2-5"`、`rows:"2-5"` 或 JSON `path` 中的一种，并设 `return:"ref"`。字节从 0 开始，右端不含。行和记录从 1 开始，包含右端。范围不全就停止 |
-| `query` | 对 CSV、TSV、JSONL 或 JSON 对象数组筛选。可用 `where`、`array`、`pointers`、`as`、`delimiter`、`no_header`。返回引用或用 `count:true` 计数。普通 JSON 的引用限单个对象。开发版的 XLSX 和成员见[逻辑计数](#document-counts) |
-| `search` | 用 `contains` 字面匹配物理行，按行计数或保留原始整行引用。跨行 CSV 应用 `query`。开发版的文档和 ZIP 见[逻辑计数](#document-counts) |
+| `query` | 对 CSV、TSV、JSONL 或 JSON 对象数组筛选。可用 `where`、`array`、`pointers`、`as`、`delimiter`、`no_header`。返回引用或用 `count:true` 计数。普通 JSON 的引用限单个对象。v0.9.6 的 XLSX 和成员见[逻辑计数](#document-counts) |
+| `search` | 用 `contains` 字面匹配物理行，按行计数或保留原始整行引用。跨行 CSV 应用 `query`。v0.9.6 的文档和 ZIP 见[逻辑计数](#document-counts) |
 | `write` | 通过 `from_ref` 创建新文件，可设 `expect_bytes`。零条命中拒绝创建。带表头的表格默认保留表头，`include_header:false` 可去掉。可先 `dry_run` 再单独传 `if_plan` |
 | `diff` | 指定 `other` 比较两个文件，或给出 `from_ref` 直接与选中的原始字节比较。表头策略须与导出一致。需要失败即停时设 `expect_equal:true`，否则查看 `equal` |
 | `edit` | 单次字面或 JSON 指针替换、`edits` 批次，或条件记录修改。预览后单独传 `if_plan`。文档、图片和压缩包仍用单独的 `edit` |
@@ -193,6 +193,8 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 选择步骤的 `expect_count` 接受非负整数或前面某个选择的 ID。读操作可通过 `if_version` 指定版本，或通过 `if_version_ref` 指向同一路径的先前步骤。对新写出的同名路径，默认核对最近的输出版本，文件比较的两边都检查。版本包括文件身份、长度和修改时间。使用片段引用时，平台能提供额外的变更时间就一并检查。元数据检查不能证明内容完全一致。核验的是读取时的内容，其他进程之后仍可修改文件。
 
 **编码和表头会跟随输出版本。** 例如分号分隔的 UTF-16 表格去掉表头后，副本也失去了开头的 BOM。直接跟在同一计划里的 `query` 仍能按 UTF-16、分号和无表头模式读取，用 `col1`、`col2` 指定列。显式参数优先。单独重开文件时需要自己提供这些信息。任意字节片段不推断编码。导出只复制所选字节，不补 BOM 或末行换行。
+
+**复查无表头文件时**，`if_version_ref` 可以引用中间的 `inspect` 或 `query`。v0.9.6 会同时检查写出时的版本，保留分隔符、编码和表头设置。用 `where` 编辑记录时，目标及备份也会沿用编辑使用的格式。需要主动把第一行当表头时，在 JSON 步骤中设 `no_header:false`。如果旧版本曾把无表头副本重复计数，请按实际行数复查。
 
 ## 预览和失败恢复
 
@@ -219,7 +221,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 ]}
 ```
 
-核对 `results.change` 后，用实际返回的 `plan` 替换占位符。保留目标、选择条件和备份路径。预览和真实提交不能混在同一个计划里，所有预览都要选入返回结果。 v0.9.6-dev.1 可在提交步骤加 `verify:true`。使用 v0.9.5 时去掉这个字段，保留后面的查询。
+核对 `results.change` 后，用实际返回的 `plan` 替换占位符。保留目标、选择条件和备份路径。预览和真实提交不能混在同一个计划里，所有预览都要选入返回结果。 v0.9.6 可在提交步骤加 `verify:true`。使用 v0.9.5 时去掉这个字段，保留后面的查询。
 
 ```json
 {"steps":[
@@ -228,7 +230,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 ],"return":["change","verify"]}
 ```
 
-在开发版里，检查 `results.change.verified:true`，确认写出的全部内容与审核过的结果一致。`results.verify.count:1` 另行确认有一行包含目标设置。两步的版本应相同。`verify:true` 必须与 `if_plan` 一起使用，不能用于预览。每次验证会额外占用结果长度的扫描预算，即使结果未变也会回读。当前步预算不足会在发布前停止。
+在 v0.9.6 中，检查 `results.change.verified:true`，确认写出的全部内容与审核过的结果一致。`results.verify.count:1` 另行确认有一行包含目标设置。两步的版本应相同。`verify:true` 必须与 `if_plan` 一起使用，不能用于预览。每次验证会额外占用结果长度的扫描预算，即使结果未变也会回读。当前步预算不足会在发布前停止。
 
 每个文件都按原有机制暂存并检查版本。**失败即停，已提交的文件保留。** 例如两步已完成，第三步的数量断言失败时，回执可能包含以下字段。
 
@@ -242,6 +244,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 - 计划最多 16 步，CLI 输入最多 1 MiB，MCP 整个请求帧最多 1 MiB。拒绝重复键、未知操作、嵌套计划和未来引用。没有任意命令、循环、脚本、网络资源或跨文件事务。
 - `max_bytes` 默认 8,192，最高 16 MiB。可选 `max_tokens` 按 `o200k_base` 计算整份回执及换行。写入前会为后续结果和失败回执留空间，未知长度按保守上界估算。过小预算可能在写入前被拒绝。CLI 同名选项只能收紧限制。
+- **执行前拒绝。** 能由参数判定的错误会在写入前被拒绝，例如把分隔符选项传给 JSONL，或要求从原始行引用补出表头。预算允许时，`completed:0` 和 `committed:[]` 表示没有步骤执行。缺少列、损坏的输入或外部改动仍可能在执行时才暴露，重试前查看已提交列表。
 - `max_scan_bytes` 默认 1 GiB，最高 16 GiB。选择、复制和比较共享上限，包括预读。编辑预留一遍完整原件用于计算暂存结果，提交时再读一遍校验原件，备份在同一遍写出。文本、记录或 JSON 定位另算一遍，文本再算最多 3 字节的编码探测。已给字节范围时不计定位扫描，仅 `show_changes` 计入前 8 处各最多 96 字节的原文。这个预算衡量逻辑读取量。[共读计数](#shared-counts)也按步骤分别扣除。
 - `max_ranges` 默认累计 262,144 个合并后的区间，最高 1,048,576。每个区间是两个 64 位偏移量，向量容量、解析缓冲和暂存文件另计。行和逻辑记录沿用 8 MiB 解析上限。超限停止，避免把不完整的选择当成全部命中。
 - [性能复验](benchmarks.md#pipeline)同时计算请求和回复开销。对只有一次筛选的任务，先考虑直接命令。需要模型判断的中间步骤应保留给模型。

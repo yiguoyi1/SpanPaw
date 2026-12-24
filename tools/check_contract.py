@@ -150,6 +150,69 @@ def verified_edit(root, call):
     assert (root / "out/changed.jsonl").read_bytes() == changed.splitlines(keepends=True)[0]
 
 
+def layout_checks(exe, root, call):
+    """Use the on-disk records as an independent oracle for later step references."""
+    expected = "1;失败\r\n2;失败".encode("utf-16-le")
+    original = b"\xff\xfe" + "id;state\r\n".encode("utf-16-le") + expected
+    (root / "input.csv").write_bytes(original)
+    request = {"id": "pick", "resource": "input.csv", "op": "query", "delimiter": ";",
+               "where": ["state = 失败"], "return": "ref", "expect_count": 2}
+    for transport in ("cli", "mcp"):
+        name = f"out/{transport}.data"
+        copy = {"id": "copy", "resource": name, "op": "write", "from_ref": "pick", "include_header": False}
+        a = {"id": "first", "resource": name, "op": "query", "count": True}
+        invalid = call("io_pipeline", {"steps": [request, copy, dict(a, pointers=True)]}, "INVALID_ARGUMENT")
+        assert invalid["completed"] == 0 and invalid["committed"] == [] and not (root / name).exists()
+        plan = {"steps": [request, copy, a, {"op": "inspect", "id": "info", "resource": name},
+                          dict(a, id="second", if_version_ref="info", where=["col2 = 失败"]),
+                          dict(a, id="third", if_version_ref="second")],
+                "return": ["copy", "first", "second", "third"]}
+        result = cli_plan(exe, root, plan) if transport == "cli" else call("io_pipeline", plan)
+        assert result["committed"] == ["copy"] and result["completed"] == 6
+        answers = result["results"]
+        assert all(answers[k]["exact"] and answers[k]["count"] == 2
+                   and answers[k]["version"] == answers["copy"]["version"] for k in ("first", "second", "third"))
+        assert (root / name).read_bytes() == expected
+
+    change = {"id": "update", "op": "edit", "resource": "out/mcp.data", "backup": "out/before.data",
+              "as": "csv", "no_header": True, "delimiter": ";", "encoding": "utf-16le",
+              "where": ["col1 = 1"], "field": "col2", "text": "完成"}
+    preview = call("io_pipeline", {"steps": [dict(change, dry_run=True)]})
+    save = dict(change, if_plan=preview["results"]["update"]["plan"], verify=True)
+    wanted = {"id": "after", "op": "query", "resource": "out/mcp.data", "count": True,
+              "where": ["col2 = 完成"], "expect_count": 1}
+    old = dict(wanted, id="before", resource=change["backup"], where=["col2 = 失败"], expect_count=2)
+    result = call("io_pipeline", {"steps": [save, wanted, old], "return": ["update", "after", "before"]})
+    assert result["committed"] == ["update"]
+    answers = result["results"]
+    assert answers["update"]["verified"]
+    assert answers["update"]["backup_version"] == answers["before"]["version"]
+    assert answers["update"]["version"] == answers["after"]["version"]
+    assert (root / change["backup"]).read_bytes() == expected
+    assert (root / change["resource"]).read_bytes() == "1;完成\r\n2;失败".encode("utf-16-le")
+    assert (root / "input.csv").read_bytes() == original
+
+
+def worksheet_receipt(root, call):
+    """Implicit sheet names must fit a realistic budget, without weakening tiny ones."""
+    out = "out/evidence.csv"
+    body = {"steps": [
+        {"id": "rows", "op": "query", "resource": "input.csv", "delimiter": ";", "return": "ref"},
+        {"id": "save", "op": "write", "resource": out, "from_ref": "rows"},
+        {"id": "log", "op": "query", "resource": "traffic.xlsx", "count": True},
+        {"id": "web", "op": "query", "resource": "traffic.xlsx", "where": ["service = web", "status >= 500"],
+         "count": True, "if_version_ref": "log"}
+    ], "return": ["save", "log", "web"]}
+    refused = call("io_pipeline", dict(body, max_bytes=245), "BUDGET_TOO_SMALL")
+    assert not refused["committed"] and not (root / out).exists()
+    result = call("io_pipeline", dict(body, max_bytes=1200, max_tokens=430))
+    assert result["committed"] == ["save"] and result["completed"] == 4
+    total, web = (result["results"][k] for k in ("log", "web"))
+    assert total["count"] == 24 and web["count"] == 1 and total["version"] == web["version"]
+    assert total["sheet"] == web["sheet"] == "Requests" and web["sheets_not_scanned"] == 1
+    assert (root / out).read_bytes() == (root / "input.csv").read_bytes()
+
+
 def check(exe, root, seed):
     (root / "out").mkdir()
     count = sources = 0
@@ -162,9 +225,12 @@ def check(exe, root, seed):
                 raise AssertionError(f"Cross-check failed for {args}") from exc
             sources += 1
         verified_edit(root, call)
+        layout_checks(exe, root, call)
+        worksheet_receipt(root, call)
     return {"seed": seed, "sources": sources, "counts": count,
             "routes": ["direct", "separated", "adjacent", "compact", "hidden_first"],
-            "cli_and_mcp": True, "verified_edit_backup_and_export": True}
+            "cli_and_mcp": True, "verified_edit_backup_and_export": True,
+            "reopened_headerless_and_backup": True, "implicit_sheet_budget": True}
 
 
 if __name__ == "__main__":

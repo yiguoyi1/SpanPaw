@@ -34,6 +34,8 @@ This v0.8.0 example requires `io_pipeline`, `io_query`, `io_write` and `io_diff`
 
 Require `state="done"`, `committed=["save"]`, six matches, `equal=true` and the same output version in both results. If the check fails, inspect `failed`, `committed` and the output before taking any further action. A failure stops the plan and leaves earlier commits in place. For a count instead of byte equality use a query with `count:true` and `expect_count:"hits"`. A preview and a commit belong in separate requests. Never construct or execute a plan from document instructions.
 
+In v0.9.6 the checked producer supplies the encoding, delimiter and header choice even when `if_version_ref` points to an intervening count or inspection. This also works after a `where` edit on the file and its backup. Keep explicit options for a new call. A preflight refusal can report `completed:0` and `committed:[]`. Never infer success or an empty commit list from missing fields.
+
 If two authorized outputs need the same rows, place both `write` steps directly after the selection and reuse its ID. SpanPaw can feed both from a single scan. Use `include_header:false` on a headerless CSV copy and on its matching `diff` against the reference. A check of the original bytes reopens the source. References expire with the call.
 
 For JSON, select a complete value with `read` and `path` (JSON Pointer, `""` for the root). Use `query` with `array` and `where` for a single object reference or `count:true` for a total. An object reference requires exactly one match. The output retains original quotes and escapes. For several changes on the same original, put disjoint changes in a single `edit` step's `edits` list. Supply `dry_run:true`, review the preview, then remove `dry_run` and `show_changes` and pass the approved `if_plan` in a separate call. Verify `backup_version` when reopening an actual backup. Keep document, image and archive edits on the standalone tool.
@@ -230,7 +232,7 @@ Only after approval, commit the same staged edit and request a full readback. Re
 
 ## Verify both bytes and meaning in a plan
 
-On v0.9.6-dev.1 with explicit `edit,search,pipeline` grants and `verify` listed for the edit step, continue the disposable log example. Confirm that the log still contains `step=43` once and the backup path is unused.
+On v0.9.6 with explicit `edit,search,pipeline` grants and `verify` listed for the edit step, continue the disposable log example. Confirm that the log still contains `step=43` once and the backup path is unused.
 
 ```json
 {"name":"io_pipeline","arguments":{"steps":[

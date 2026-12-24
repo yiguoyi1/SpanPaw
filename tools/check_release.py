@@ -300,9 +300,9 @@ def check_downloads(root, repository, version):
 
 def check_sheet_tables(root):
     """Keep workbook timings and round-trip counts tied to the same recording."""
-    ref = "examples/sheet-counts-v0.9.6-dev.1.json"
+    ref = "examples/sheet-counts-v0.9.6.json"
     data = json.loads((root / ref).read_bytes())
-    assert data["version"] == "0.9.6-dev.1" and data["rounds"] >= 21 and data["rows"] == 25000
+    assert data["version"] == "0.9.6" and data["rounds"] >= 21 and data["rows"] == 25000
     assert data["verified"] == {"failed": 3573, "recent": 144, "web": 1190}
     assert data["method"]["tokens"] == "o200k_base" and re.fullmatch("[a-f0-9]{64}", data["exe_sha256"])
     report = (root / "docs/benchmarks.md").read_text("utf8")
@@ -518,8 +518,9 @@ def check_trial_pack(app, exe, temp):
                                    {"path": "/service/region", "text": "canary"}]}
             dry = execute([{**operation, "dry_run": True}])
             assert dry["committed"] == []
-            done = execute([{**operation, "if_plan": dry["results"]["fix"]["plan"]}])
+            done = execute([{**operation, "if_plan": dry["results"]["fix"]["plan"], "verify": True}])
             assert done["committed"] == ["fix"]
+            assert done["results"]["fix"]["verified"] is True
         else:
             if case == "incident":
                 pick = {"resource": "events.jsonl", "pointers": True,
@@ -738,7 +739,7 @@ def check(portable, temp, rebuilt=None):
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
                  interface, f"examples/agent-cost-v{package['version']}.json",
-                 "examples/cross-format-counts.json", "examples/sheet-counts-v0.9.6-dev.1.json",
+                 "examples/cross-format-counts.json", "examples/sheet-counts-v0.9.6.json",
                  "tools/compare_pipelines.py", "tools/compare_scaling.py", "tools/compare_sheet_counts.py", "tools/check_contract.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
                  "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
                  "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
@@ -787,6 +788,11 @@ def check(portable, temp, rebuilt=None):
                        cwd=app, stdout=subprocess.DEVNULL, check=True, timeout=15)
     # The documented checks also need to run entirely from the extracted kit.
     check_trial_pack(app, exe, temp)
+    contract = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_contract.py", exe, "--temp-dir", temp], cwd=app, timeout=120))
+    assert contract["sources"] == 9 and contract["counts"] == 54 and len(contract["routes"]) == 5
+    assert contract["cli_and_mcp"] and contract["verified_edit_backup_and_export"]
+    assert contract["reopened_headerless_and_backup"] and contract["implicit_sheet_budget"]
     subprocess.run([sys.executable, "-B", "tools/check_large_io.py", exe, "--temp-dir", temp],
                    cwd=app, check=True, timeout=120)
     subprocess.run([sys.executable, "-B", "tools/render_evidence.py", "--check"],

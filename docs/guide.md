@@ -10,6 +10,7 @@ Use the same selectors for local files, directories and standard streams. The CL
 | [v0.8.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0) | Adds [pipelines and byte checks](pipeline.md) and optional concurrent reads |
 | [v0.9.0 preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | Adds packed reads and queries, literal replacement pairs, MCP preview reuse and verified edits. The agent brief has 16 templates |
 | [v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [Poll a growing log or append directly](#log-polling), stage same-width edits with copy-on-write when supported and [share a scan across counts](pipeline.md#shared-counts). The agent brief has 18 templates |
+| [v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6) | Discover operations with `inspect --capabilities`, [check counts across formats](pipeline.md#document-counts), verify edits and preserve the layout of headerless copies |
 
 ## First session with an agent
 
@@ -263,7 +264,7 @@ If `truncated=true`, `truncation_reasons` can include `budget`, `array_limit`, `
 
 ## Discover fields and choose how much data to return
 
-**Discover available operations in v0.9.6-dev.1.** Try `.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities`, or request `fields:true` and `capabilities:true` when listed for `io_inspect`. `coverage:"sheet"` covers only the selected worksheet. `operations` depends on the detected format, interface and tool grants. `limits` highlights cached formulas, unscanned sheets or member coordinates. Selecting a `member` describes that member. Default MCP omits `pipeline`. Enabling it also requires the relevant step tools. Path permissions, arguments and runtime checks still apply. Omit both options when only a version is needed.
+**Discover available operations in v0.9.6.** Try `.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities`, or request `fields:true` and `capabilities:true` when listed for `io_inspect`. `coverage:"sheet"` covers only the selected worksheet. `operations` depends on the detected format, interface and tool grants. `limits` highlights cached formulas, unscanned sheets or member coordinates. Selecting a `member` describes that member. Default MCP omits `pipeline`. Enabling it also requires the relevant step tools. Path permissions, arguments and runtime checks still apply. Omit both options when only a version is needed.
 
 `packed_views` lists compatible views by operation. Excel defaults to cells. For packed workbook rows specify `--view records --packed`. Counts, groups, context and snippets cannot be packed. You can request `compact` independently and keep object rows.
 
@@ -300,7 +301,7 @@ For grouped counts, add the displayed counts, `other` and `missing` to get `coun
 
 ### Poll a growing log and append in place
 
-Available in **v0.9.5** for a single regular local file. CLI and MCP use the same options with underscores on MCP. Each poll is a separate call.
+Available in **v0.9.5+** for a single regular local file. CLI and MCP use the same options with underscores on MCP. Each poll is a separate call.
 
 **Read** with `read run.log --since end` to start at the current end, or `--since start` to start at byte zero. Save `checkpoint` after processing its payload. Pass it as `--since` with the same path and mode. Check that each `start` equals the previous `end` in source bytes. Ordinary `--cursor` pages still require an unchanged version.
 
@@ -500,7 +501,7 @@ After approval, keep the same paths and replacements. Run this separately.
 
 `--verify` adds one full read of the result. Check `verified:true` for file identity and byte digest. Validate the meaning separately. An unchanged result can be verified with `committed:false`. A failed readback after publication returns `VERIFY_FAILED` with `committed:true`. Inspect the target before retrying.
 
-The preview also accepts `verify:true` on an approved edit step. Reserve the length of the output for readback. A plan returns `committed` as an array of IDs. A failed post-publication verification retains the current ID and `verified:false`. [Example with backup](pipeline.md#verified-change)
+v0.9.6 accepts `verify:true` on an approved edit step. Reserve the length of the output for readback. A plan returns `committed` as an array of IDs. A failed post-publication verification retains the current ID and `verified:false`. [Example with backup](pipeline.md#verified-change)
 
 On a private MCP connection, opt in with `reuse:true` on `io_edit` preview and approval. Resend only the exact paths (`resource`, `output`, `member` and `backup` as applicable), `reuse:true` and `if_plan`. You can add `verify`, `compact` and response caps. Each saved request is usable once, even a conflicting attempt consumes it. On `PLAN_EXPIRED` preview again. See the [two requests](../skills/query-local-files/references/writing.md) and [memory limits](../SECURITY.md).
 
@@ -553,7 +554,7 @@ All positions address one original. Byte ranges are zero-based and end-exclusive
 
 Read the relevant range first. Use `inspect PATH --edit-hints` or pass `edit_hints:true` to an authorized `io_inspect` to get a content-free preview template. Substitute the intended selector and values. Start with `--dry-run`. Add `--show-changes` only when snippets are safe to share. Review the plan, remove both preview switches and pass the returned `plan` via `--if-plan`. Keep all other selectors and paths identical. The template does not establish access, font support or file protection status.
 
-**When the original is outside the write root**, MCP in v0.9.6-dev.1 returns `edit_hint.next` and `edit_hint.write_root` without `preview`. For example, a server may allow edits only under `out` while the source is `incident.zip`. To edit its workbook, keep `resource` and `member`, use the returned member `version` for `if_version`, set `output` to `out/fixed.zip` and preview with `dry_run:true`. Approving this copy leaves the original intact.
+**When the original is outside the write root**, MCP in v0.9.6 returns `edit_hint.next` and `edit_hint.write_root` without `preview`. For example, a server may allow edits only under `out` while the source is `incident.zip`. To edit its workbook, keep `resource` and `member`, use the returned member `version` for `if_version`, set `output` to `out/fixed.zip` and preview with `dry_run:true`. Approving this copy leaves the original intact.
 
 #### Create and append
 
@@ -646,11 +647,11 @@ From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `p
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
-In the v0.9.5 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
+In the v0.9.6 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
-**Read-only counts and scan limits.** In the extracted v0.9.5 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
+**Read-only counts and scan limits.** In the extracted v0.9.6 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
 
-The v0.9.6-dev.1 kit additionally checks `source_ref` and counts across JSONL, gzip, XLSX and a worksheet inside a ZIP through Codex. The separate `--exercise` profile follows the reported `packed_views` to retrieve workbook row 22.
+The same check also verifies `source_ref` and counts across JSONL, gzip, XLSX and a worksheet inside a ZIP through Codex. The separate `--exercise` profile follows the reported `packed_views` to retrieve workbook row 22.
 
 `--tools inspect,query` restricts both listing and dispatch. With an explicit list, pair `--write-root` with `write` or `edit`. The `edit` tool also requires `--allow-edit`. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
@@ -951,7 +952,7 @@ Check `state` and `exact` first. Omission fields point to positions in the selec
 
 ## Check units, identifiers and equations
 
-v0.9.5 includes these v0.6.1 fixes. Read previously affected files again.
+v0.9.6 includes these v0.6.1 fixes. Read previously affected files again.
 
 - **PDF** · For standard Type 1 Symbol with no encoding, Unicode map or font descriptor, the built-in map distinguishes `5 µm` from Latin `5 mm`. The fallback uses `µ` (U+00B5). An explicit mapping to `μ` (U+03BC) is preserved. Literal searches distinguish these two characters. An `exact` count covers the extracted text. Check critical quantities against the rendered page.
 - **PDF forms** · Text follows `Do` calls in painting order, including nested and reused Form XObjects. A search for `1248` finds both a page with direct `RESULT 1248` text and a page that draws the same text in a form. Repeated calls on one page count once. Unused resources and image pixels are excluded. Per page, forms allow 32 levels of nesting, 16,384 invocations and 32 MiB of expanded content counted across calls. A cycle or limit error identifies the page.

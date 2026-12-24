@@ -32,6 +32,8 @@ pub(super) struct Counts {
 fn plain(step: &Step, base: usize, stamp: Option<&str>) -> bool {
     matches!(step.req.op, Op::Query | Op::Search)
         && !step.keep
+        // These requests acquire their effective dialect only in execute().
+        && step.layout_from.is_none()
         && match &step.version {
             None => true,
             Some(Version::Step(i)) => *i >= base,
@@ -90,7 +92,9 @@ impl Counts {
         let size = input.len.ok_or_else(Fault::denied)?;
         let mut filters = 0;
         let mut requests = Vec::new();
-        if worksheet && size > scan.remaining() {
+        // A receipt reservation can already have paid for the first book.
+        let allowance = scan.remaining().saturating_add(input.buffered_bytes());
+        if worksheet && size > allowance {
             return Err(Fault::scan());
         }
         for step in rest {
@@ -105,7 +109,7 @@ impl Counts {
                 || ["as", "delimiter", "no_header", "pointers", "array"]
                     .iter()
                     .any(|k| first.args.get(*k) != req.args.get(*k))
-                || size.saturating_mul(requests.len() as u64 + 1) > scan.remaining()
+                || size.saturating_mul(requests.len() as u64 + 1) > allowance
             {
                 break;
             }

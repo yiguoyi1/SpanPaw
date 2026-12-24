@@ -1,5 +1,6 @@
 //! A single forward pass. Only the requested receipts survive in the reply.
 //! Failed plans never execute the remaining steps or roll back earlier files.
+mod reservation;
 use super::logical::Logical;
 use super::plan::{Count, Plan, Step, Version};
 use crate::{
@@ -213,12 +214,14 @@ fn logical_count(
 ) -> Result<Outcome> {
     use crate::{contract::Span, document::DocumentReply};
     let req = &step.req;
-    if input.len.ok_or_else(Fault::denied)? > plan.scan.remaining() {
+    if !input.can_scan_all() {
         return Err(Fault::scan());
     }
     let changed = input.file().and_then(crate::scope::change_time);
     if step.member().is_some() {
-        crate::archive::select_metered(req, input, &plan.scan)?;
+        if input.member_bytes().is_none() {
+            crate::archive::select_metered(req, input, &plan.scan)?;
+        }
         if step.guard_member {
             let expected = step
                 .version
@@ -298,6 +301,7 @@ fn logical_count(
 fn execute(
     rest: &[Step],
     plan: &mut PlanState<'_>,
+    sheets: &reservation::Sheets,
     scope: &Scope,
     budget: Budget,
     accept: &dyn Fn(&Value) -> Result<()>,
@@ -314,19 +318,15 @@ fn execute(
         budget
     };
     let mut inherited;
-    let req = match step.version {
-        Some(Version::Step(i))
-            if plan.done[i].reopen.is_some()
-                && matches!(step.req.op, Op::Read | Op::Query | Op::Search) =>
-        {
-            inherited = step.req.clone();
-            plan.done[i]
-                .reopen
-                .expect("checked layout")
-                .apply(&mut inherited, step.explicit_header);
-            &inherited
-        }
-        _ => &step.req,
+    let req = if let Some(i) = step.layout_from.as_ref().and_then(Version::producer) {
+        inherited = step.req.clone();
+        plan.done[i]
+            .reopen
+            .ok_or_else(Fault::conflict)?
+            .apply(&mut inherited, step.explicit_header);
+        &inherited
+    } else {
+        &step.req
     };
     let source = step.from.map(|i| {
         plan.done[i]
@@ -354,7 +354,7 @@ fn execute(
             Some((&plan.scan, stamp.len)),
             accept,
         )
-        .map(|receipt| Outcome::publication(receipt, None));
+        .map(|receipt| Outcome::publication(receipt, step.edited_layout()));
     }
     if let Some((stamp, count)) = plan.counts.independent(rest, scope, &plan.scan)? {
         return Ok(Outcome::count(step, stamp, count, Value::Null));
@@ -371,6 +371,11 @@ fn execute(
         req.encoding,
         capacity,
     )?;
+    if let Some(origin) = &step.layout_from {
+        if version(&input)? != origin.resolve(&plan.done)? {
+            return Err(Fault::conflict());
+        }
+    }
     if let Some(expected) = step.version.as_ref().filter(|_| !step.guard_member) {
         let target = expected.resolve(&plan.done)?;
         if version(&input)? != target {
@@ -394,6 +399,7 @@ fn execute(
         return compare(step, &mut input, source, expected, scope, plan.scan.clone());
     }
     if let Some(mode) = step.logical {
+        sheets.restore(step, &mut input, scope)?;
         // Non-member worksheet requests can share one physical XML pass.
         if mode != Logical::Worksheet || step.member().is_some() {
             return logical_count(step, mode, &mut input, plan, scope, budget);
@@ -778,6 +784,8 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
         state: "done",
         v: 1,
     };
+    let sheets = reservation::Sheets::default();
+    let scan = plan.scan.clone();
     let mut state = PlanState {
         counts: Default::default(),
         scan: plan.scan,
@@ -804,7 +812,13 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
             }
         }
         let accept = |receipt: &Value| {
-            budget.pack_done(&report.projected(&plan.steps, receipt))?;
+            sheets.check(
+                report.projected(&plan.steps, receipt),
+                &plan.steps[i + 1..],
+                scope,
+                &scan,
+                budget,
+            )?;
             let mut prefix = report.committed.clone();
             prefix.push(&step.id);
             reserve(budget, &prefix, &plan.steps[i + 1..])
@@ -813,7 +827,14 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
             if step.publishes() {
                 reserve(budget, &report.committed, &plan.steps[i..=i])?;
             }
-            execute(&plan.steps[i..], &mut state, scope, budget, &accept)
+            execute(
+                &plan.steps[i..],
+                &mut state,
+                &sheets,
+                scope,
+                budget,
+                &accept,
+            )
         })();
         match attempt {
             Ok(mut outcome) => {
@@ -856,6 +877,62 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
 mod tests {
     use super::*;
     use crate::{contract::OPS, source::LOADED};
+
+    #[test]
+    fn release_budget_fallback_shares_metered_sheet_bytes_and_rejects_changes() {
+        let dir = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let root = dir.path();
+        let scope = Scope::open(root, false, None).unwrap();
+        let file = "book.xlsx";
+        let n = std::fs::copy("examples/traffic.xlsx", root.join(file)).unwrap();
+        std::fs::write(root.join("a.txt"), b"x").unwrap();
+        let body = json!({"steps":[
+            {"id":"a","op":"read","resource":"a.txt","bytes":"0:1","return":"ref"},
+            {"id":"w","op":"write","resource":"b.txt","from_ref":"a"},
+            {"id":"c","op":"query","resource":file,"count":true},
+            {"id":"d","op":"query","resource":file,"count":true,"if_version_ref":"c"}
+        ],"return":["c","d"],"max_bytes":850,"max_scan_bytes":2*n+1});
+        let args = body.as_object().unwrap();
+        let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
+        let scan = plan.scan.clone();
+        LOADED.set(0);
+        let (reply, status) = run(plan, &scope, Budget::new(args));
+        let result = reply.unwrap().into_json();
+        assert_eq!(status, 0, "{result}");
+        assert_eq!(scan.remaining(), 0);
+        assert!(
+            (n..=n + 1).contains(&LOADED.get()),
+            "physical bytes: {}",
+            LOADED.get()
+        );
+        // Rechecking the workbook must precede reuse, even if the old handle is valid.
+        let body = json!({"steps":[{"id":"q","op":"query","resource":file,"count":true}]});
+        let plan = Plan::parse(body.as_object().unwrap().clone(), &scope, &OPS).unwrap();
+        let cache = reservation::Sheets::default();
+        let step = &plan.steps[0];
+        let p = Report {
+            committed: vec![],
+            completed: 1,
+            op: "pipeline",
+            state: "done",
+            v: 1,
+            results: BTreeMap::from([("q", Cow::Owned(json!({"sheet":"*".repeat(1100)})))]),
+        };
+        cache
+            .check(p, &plan.steps, &scope, &plan.scan, Budget::new(args))
+            .unwrap();
+        std::fs::write(root.join(file), b"changed").unwrap();
+        let mut fresh = Input::open(&scope, file, plan.scan.clone(), None).unwrap();
+        assert_eq!(
+            cache.restore(step, &mut fresh, &scope).unwrap_err().code,
+            "VERSION_CONFLICT"
+        );
+    }
 
     #[test]
     fn contract_post_commit_failure_always_includes_current_id_and_verification() {

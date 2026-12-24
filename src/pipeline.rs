@@ -143,7 +143,19 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
         }
         Ok(dispatch(args, &scope, &OPS))
     })();
-    result.unwrap_or_else(|err| budget.finish("pipeline", Err(err)))
+    result.unwrap_or_else(|err| rejected(budget, err))
+}
+
+// A planner refusal is safe to correct before retrying. Do not infer
+// an empty prefix for execution errors, which have their own receipts.
+fn rejected(budget: Budget, err: Fault) -> Reply {
+    let mut body = err.response("pipeline");
+    body["completed"] = 0.into();
+    body["committed"] = json!([]);
+    match budget.pack(body) {
+        Ok(payload) => (Some(payload), err.exit),
+        Err(_) => budget.finish("pipeline", Err(err)),
+    }
 }
 
 pub(crate) fn dispatch(args: Map<String, Value>, scope: &Scope, allowed: &[Op]) -> Reply {
@@ -153,7 +165,7 @@ pub(crate) fn dispatch(args: Map<String, Value>, scope: &Scope, allowed: &[Op]) 
         .and_then(|()| plan::Plan::parse(args, scope, allowed))
     {
         Ok(plan) => run::run(plan, scope, budget),
-        Err(err) => budget.finish("pipeline", Err(err)),
+        Err(err) => rejected(budget, err),
     }
 }
 

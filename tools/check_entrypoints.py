@@ -655,7 +655,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -666,7 +666,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version in {"0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
+            check(version in {"0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -681,9 +681,9 @@ def main():
         if snapshot:
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
-        if snapshot or version in {"0.9.5", "0.9.0"}:
+        if snapshot or version in {"0.9.6", "0.9.5", "0.9.0"}:
             report["short_calls"] = verify_short_calls(exe, root)
-        if snapshot or version == "0.9.5":
+        if snapshot or version in {"0.9.6", "0.9.5"}:
             report["log"] = verify_log_example(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 

@@ -143,6 +143,12 @@ pub fn read(
     }))
     .map_err(|_| bad())?
 }
+/// The cold pre-publication path only needs the selected sheet name.
+/// Do not materialize shared strings, rows or a result table here.
+pub(crate) fn default_sheet(data: &[u8]) -> Result<String> {
+    std::panic::catch_unwind(|| sheet::default_sheet(data)).map_err(|_| bad())?
+}
+
 pub(crate) struct SheetCounts {
     pub coverage: serde_json::Value,
     pub totals: Vec<Result<u64>>,

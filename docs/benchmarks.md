@@ -4,9 +4,9 @@
 
 ## 当前接入开销 / Current interface costs
 
-[v0.9.6-dev.1 开发版快照](../examples/agent-interface-v0.9.6-dev.1.json)记录帮助、Skill 和运行中的 MCP 清单。已发布的版本见 [v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
+[v0.9.6 快照](../examples/agent-interface-v0.9.6.json)记录帮助、Skill 和运行中的 MCP 清单。已发布的版本见 [v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
 
-The [v0.9.6-dev.1 preview snapshot](../examples/agent-interface-v0.9.6-dev.1.json) covers the brief, skill and live MCP schemas. See [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for release snapshots. Historical reports retain their build identifiers.
+The [v0.9.6 snapshot](../examples/agent-interface-v0.9.6.json) covers the brief, skill and live MCP schemas. See [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for release snapshots. Historical reports retain their build identifiers.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
@@ -45,9 +45,9 @@ By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to
 
 <a id="agent-cost"></a>
 
-## v0.9.6-dev.1 · 完成一次任务要传多少文字？ / Tokens per task
+## v0.9.6 · 完成一次任务要传多少文字？ / Tokens per task
 
-[原始结果 / Raw measurements](../examples/agent-cost-v0.9.6-dev.1.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
+[原始结果 / Raw measurements](../examples/agent-cost-v0.9.6.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
 
 ### 带行号的源码与带记录号的查询 / Numbered lines and records
 
@@ -91,13 +91,13 @@ A synthetic guide uses the first N English descriptions and their existing Chine
 
 | 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 277 | 328 | 316 | 300 | 279 | 40 |
-| 8 | 552 | 885 | 835 | 598 | 534 | 40 |
-| 24 | 1011 | 1911 | 1758 | 1074 | 1001 | 39 |
-| 64 | 2204 | 4532 | 4148 | 2263 | 2193 | 39 |
+| 1 | 277 | 327 | 319 | 298 | 279 | 40 |
+| 8 | 552 | 884 | 833 | 600 | 533 | 41 |
+| 24 | 1011 | 1909 | 1760 | 1069 | 1003 | 40 |
+| 64 | 2204 | 4534 | 4144 | 2262 | 2196 | 39 |
 
-- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者相差 11 个 token。已有可复用脚本时，Python 的输入成本还能更低。
-- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by 11 tokens at 64 pairs. A preinstalled Python script can reduce input further.
+- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者相差 8 个 token。已有可复用脚本时，Python 的输入成本还能更低。
+- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by 8 tokens at 64 pairs. A preinstalled Python script can reduce input further.
 - `reuse` 只在同一 MCP 会话显式启用。节约来自无需重发修改内容。计划标识与文件版本会影响计数。真实工具发现、客户端封装、模型推理、重试、计费和磁盘耗时另计。
 - `reuse` is opt-in within one MCP session. It removes the repeated edit text. Plan IDs and versions affect counts. Discovery, client framing, inference, retries, billing and disk time are outside the task totals.
 
@@ -111,9 +111,9 @@ Use a checkout for all samples. The kit omits `src/read.rs` and skips that case.
 
 <a id="sheet-counts"></a>
 
-## v0.9.6-dev.1 · Excel 一次读取，三组计数 / Three counts on one worksheet
+## v0.9.6 · Excel 一次读取，三组计数 / Three counts on one worksheet
 
-[逐轮结果 / Samples](../examples/sheet-counts-v0.9.6-dev.1.json) · [脚本 / Reproduction](../tools/compare_sheet_counts.py) · Windows x64 · Python 3.12.14 · openpyxl 3.1.5
+[逐轮结果 / Samples](../examples/sheet-counts-v0.9.6.json) · [脚本 / Reproduction](../tools/compare_sheet_counts.py) · Windows x64 · Python 3.12.14 · openpyxl 3.1.5
 
 工作簿有 381,456 字节，`Events` 表含 25,000 行数据。分别统计 `status >= 500`、其中 `id >= 24000`、其中 `service = web`。按生成规则独立计算预期值，每次都必须得到 **3,573、144、1,190**。每个读法预热一轮，再打乱顺序跑 31 轮。每轮重新打开工作簿，系统缓存已热，答案复核另计。
 
@@ -121,12 +121,12 @@ The 381,456-byte workbook has 25,000 data rows on `Events`. Count `status >= 500
 
 | 方法 / Method | P50 ms | P95 ms |
 | --- | ---: | ---: |
-| SpanPaw MCP · 1 plan | 41.82 | 46.54 |
-| SpanPaw MCP · 3 queries | 120.70 | 128.69 |
-| SpanPaw CLI · 1 plan | 51.06 | 57.60 |
-| SpanPaw CLI · 3 queries | 149.22 | 157.24 |
-| Python zipfile + ElementTree | 128.51 | 143.94 |
-| Python openpyxl · read_only, data_only | 334.89 | 357.80 |
+| SpanPaw MCP · 1 plan | 40.36 | 45.59 |
+| SpanPaw MCP · 3 queries | 118.70 | 131.94 |
+| SpanPaw CLI · 1 plan | 50.43 | 54.83 |
+| SpanPaw CLI · 3 queries | 143.96 | 150.88 |
+| Python zipfile + ElementTree | 127.34 | 137.42 |
+| Python openpyxl · read_only, data_only | 331.44 | 360.33 |
 
 CLI 每次调用启动一个进程。MCP 始终用同一条 stdio 会话，关闭提取缓存。计划用 `if_version_ref` 关联后两项，单查逐项返回版本。两种 Python 读法都在常驻解释器里一次遍历算完。`zipfile` 与 ElementTree 的组合仅适用于该样本的固定列序、内联字符串和无缺失值的结构。不能把这组结果外推到任意工作簿。
 
@@ -134,9 +134,9 @@ Each CLI call starts a process. MCP keeps one stdio session with extraction cach
 
 | MCP · `o200k_base` | 调用 / Calls | 输入 / Input | 返回 / Output | 合计 / Total |
 | --- | ---: | ---: | ---: | ---: |
-| io_query × 3 · compact | 3 | 97 | 176 | 273 |
-| io_pipeline | 1 | 118 | 172 | 290 |
-| io_pipeline · compact | 1 | 122 | 106 | 228 |
+| io_query × 3 · compact | 3 | 97 | 179 | 276 |
+| io_pipeline | 1 | 118 | 175 | 293 |
+| io_pipeline · compact | 1 | 122 | 107 | 229 |
 
 只计算工具名、参数和一次 `structuredContent`。不含工具清单、协议封装与模型决策。三种调用都返回全部三项，展开 `source_ref` 后与普通计划逐项比较。版本字符串会影响分词。耗时表里的计划使用默认回执，精简计划单独测传输量。
 

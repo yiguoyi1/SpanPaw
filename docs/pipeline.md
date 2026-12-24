@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-**[v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
+**[v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
@@ -34,7 +34,7 @@ spanpaw pipeline --file examples/overlapping-counts.json
 
 Expect `completed=3`, `committed=[]`, and exact counts of **6, 2 and 1** with the same version. Request 20 belongs to all three sets. The last two steps pin the first result's version with `if_version_ref`. For MCP, start with the same root and `--tools query,pipeline`, then pass the plan as the arguments to `io_pipeline`.
 
-### How v0.9.5 reads a plan
+### How v0.9.6 reads a plan
 
 - Consecutive `query` counts can scan the same CSV, TSV, JSONL, NDJSON or JSON array together, with up to 64 predicates per group. Match the format, encoding, table options, pointer mode and array path. Each step keeps its own conditions and missing-field checks. Adjacent UTF-8 `search` counts can also share a pass. Each literal counts matching lines once.
 - The engine rechecks the file before returning a reused result, including a deferred field error. A changed source can produce `VERSION_CONFLICT`. A reference, a write or a different selector can end the group. A verification against `from_ref` still reads the source.
@@ -44,9 +44,9 @@ Expect `completed=3`, `committed=[]`, and exact counts of **6, 2 and 1** with th
 
 <a id="document-counts"></a>
 
-## v0.9.6-dev.1 · Check a log against a workbook
+## v0.9.6 · Check a log against a workbook
 
-Run from the development kit or checkout root. These extensions require the preview. Standalone `inspect` reports `operations` and `limits` on request. For MCP, check that `io_pipeline` and each required tool are enabled.
+Run from the v0.9.6 kit or checkout root. Standalone `inspect` reports `operations` and `limits` on request. For MCP, check that `io_pipeline` and each required tool are enabled.
 
 ```sh
 spanpaw inspect examples/traffic.xlsx --fields --capabilities
@@ -66,7 +66,7 @@ The [four-source plan](../examples/cross-format-counts.json) requires exactly on
 These logical selections support counts only. `return:"ref"` requires original file byte ranges. Use a direct `query` or `search` for content and locations, or `read` with `bytes` to copy part of the physical container. Even with `exact:true`, a textless scan may contain visual evidence. If known omissions or uncertain name decoding make a count incomplete, the plan stops with `INCOMPLETE_EXTRACTION`. Check standalone `search` for details.
 
 - **Versions.** On a member step, supply the member’s own `if_version`. Use `if_version_ref` with the same member or with an earlier plan `inspect` of the outer file. Versions from different members are never interchangeable.
-- **Shared scan.** Consecutive `query` counts on one standalone workbook and the same `sheet` option can share a pass with up to 64 predicates per group. Consecutive `search` counts can also share a pass. Each step charges the full file, plus decoded bytes for a selected member. Before publication SpanPaw reserves reply space for later results. For a tight budget name the `sheet` or narrow the top-level `return` to avoid reserving space for an unknown sheet name.
+- **Shared scan.** Consecutive `query` counts on one standalone workbook and the same `sheet` option can share a pass with up to 64 predicates per group. Consecutive `search` counts can also share a pass. Each step charges the full file, plus decoded bytes for a selected member. Before publication SpanPaw reserves reply space for later results. If the upper bound for an implicit sheet name would refuse the plan, SpanPaw can resolve the name on an existing independent workbook. It reuses up to 32 MiB of metered input after checking its version. New outputs cannot be read ahead. Specify `sheet` or narrow `return` for tight budgets.
 - **Compact receipts.** `--compact` or top-level `compact:true` may replace repeated version and coverage with `source_ref`. If `results.web.source_ref` is `failed`, use `results.failed` for the source details. Keep the local `count` and `exact`. A pointer goes directly to an earlier full result in this reply. Omit the option for self-contained counts. A `source_ref` cannot serve as `from_ref`.
 
 ## Run the example
@@ -184,8 +184,8 @@ Supply a unique `id` of 1–32 ASCII letters, digits, underscores or hyphens, an
 | --- | --- |
 | `inspect` | File size and version. Use the standalone command for field discovery |
 | `read` | Use `return:"ref"` with `bytes:"0:128"`, `lines:"2-5"`, `rows:"2-5"` or a JSON `path`. Bytes are zero-based and end-exclusive. Lines and rows are one-based and inclusive. Incomplete ranges fail |
-| `query` | Filter CSV, TSV, JSONL or a JSON array of objects. Supports `where`, `array`, `pointers`, `as`, `delimiter` and `no_header`. Choose a reference or `count:true`. JSON arrays require exactly one match for a reference. See [worksheet and member counts](#document-counts) in the preview |
-| `search` | Literal `contains` on physical lines. Count matching lines or keep a reference to the full lines. Use `query` for multiline CSV. See [document and archive counts](#document-counts) in the preview |
+| `query` | Filter CSV, TSV, JSONL or a JSON array of objects. Supports `where`, `array`, `pointers`, `as`, `delimiter` and `no_header`. Choose a reference or `count:true`. JSON arrays require exactly one match for a reference. See [worksheet and member counts](#document-counts) in v0.9.6 |
+| `search` | Literal `contains` on physical lines. Count matching lines or keep a reference to the full lines. Use `query` for multiline CSV. See [document and archive counts](#document-counts) in v0.9.6 |
 | `write` | Create from `from_ref`, optionally checking `expect_bytes`. Zero matches refuse creation. Keep the CSV/TSV header by default or set `include_header:false`. A `dry_run` can precede a separate `if_plan` request |
 | `diff` | Compare bytes against `other` or directly against `from_ref`. Use the same header setting as the export. Set `expect_equal:true` to stop on differences, otherwise inspect `equal` |
 | `edit` | One literal or JSON Pointer change, a list in `edits`, or a conditional record edit. Supply a reviewed `if_plan` in a separate call. Use standalone `edit` for documents, images and archives |
@@ -193,6 +193,8 @@ Supply a unique `id` of 1–32 ASCII letters, digits, underscores or hyphens, an
 On selections, `expect_count` accepts a nonnegative integer or an earlier selection ID. On reads, `if_version` takes a version string and `if_version_ref` pins an earlier step on the same path. Reopening a written path automatically checks its most recent output version, including both sides of a file comparison. Versions use file identity, length and modification time. A retained reference also checks the OS change time where available. Metadata alone cannot establish byte equality. The proof describes the bytes at verification time. Other programs can still change files later.
 
 **Decoding follows the checked export.** Removing the header of a semicolon-separated UTF-16 table can remove the original BOM too. A following `query` on that export in this plan can still read UTF-16, use the right separator and address columns as `col1`, `col2`, etc. Explicit read options take precedence. Supply the settings again in a new request. Arbitrary byte slices carry no text assumptions. Copying adds neither a BOM nor a final newline.
+
+**Checking a headerless file again.** `if_version_ref` may point to an intervening `inspect` or `query`. v0.9.6 also checks the producer version, keeping the delimiter, encoding and header choice. After a record edit with `where`, both the target and backup retain the reviewed format. Explicit `no_header:false` treats row one as a header. Recheck headerless copies counted more than once by older builds.
 
 ## Preview and recovery
 
@@ -219,7 +221,7 @@ Suppose `app.conf` contains exactly one `workers=2`, and the edit and backup are
 ]}
 ```
 
-Review `results.change`. Replace the placeholder below with its actual `plan`. Keep the target, selectors and backup path unchanged. Return every preview and issue commits in a separate request. v0.9.6-dev.1 supports `verify:true` on the commit step. On v0.9.5 omit that field and keep the search.
+Review `results.change`. Replace the placeholder below with its actual `plan`. Keep the target, selectors and backup path unchanged. Return every preview and issue commits in a separate request. v0.9.6 supports `verify:true` on the commit step. On v0.9.5 omit that field and keep the search.
 
 ```json
 {"steps":[
@@ -228,7 +230,7 @@ Review `results.change`. Replace the placeholder below with its actual `plan`. K
 ],"return":["change","verify"]}
 ```
 
-In the preview build, `results.change.verified:true` confirms a full readback of the planned result. Separately, `results.verify.count:1` confirms that one line contains the requested value. Both versions should agree. Use `verify:true` with `if_plan` only on approval. Each readback charges the full result length even for an unchanged result. Insufficient allowance for that step stops it before publication.
+In v0.9.6, `results.change.verified:true` confirms a full readback of the planned result. Separately, `results.verify.count:1` confirms that one line contains the requested value. Both versions should agree. Use `verify:true` with `if_plan` only on approval. Each readback charges the full result length even for an unchanged result. Insufficient allowance for that step stops it before publication.
 
 Each file uses the existing staged publication and version checks. **An error stops execution and leaves earlier commits in place.** An unexpected count on the third step can produce the following fields.
 
@@ -242,6 +244,7 @@ Check `committed`, `failed`, `error.code` and any `backup`. A tight reply cap ma
 
 - A plan accepts 1–16 steps. The CLI limits plan input to 1 MiB. MCP limits the entire frame to 1 MiB. Duplicate keys, unknown operations, nested plans and forward references are rejected. There are no loops, scripts, shell commands, remote paths or cross-file transactions.
 - `max_bytes` defaults to 8,192 and tops out at 16 MiB. Optional `max_tokens` uses `o200k_base` for the whole reply including LF. Before publishing, the executor reserves room for later results and failure information. Conservative estimates for unknown values may refuse small budgets early. CLI caps can only tighten plan limits.
+- **Rejected before execution.** Known mismatches such as a delimiter on JSONL or a requested header on a raw line reference are checked before writing. When space permits, `completed:0` and `committed:[]` confirm no execution. Missing columns, invalid data and external changes can still fail during execution. Check the committed list before retrying.
 - `max_scan_bytes` defaults to 1 GiB and tops out at 16 GiB. Selection, copy and comparison share this cap including read-ahead. Edits reserve one full source length for staging and a second for the commit recheck, which also streams any backup. Text, record and JSON selectors reserve another source length. Text adds up to three bytes to probe the encoding. Explicit byte ranges skip the selector pass. Only `show_changes` adds the original samples for up to eight ranges of 96 bytes each. This is a logical read budget. [Shared counts](#shared-counts) charge each step separately.
 - `max_ranges` defaults to 262,144 coalesced intervals across all steps and tops out at 1,048,576. Each interval holds two 64-bit offsets. Vector capacity, parser buffers and staged files are separate. Lines and logical records retain their 8 MiB parsing limit. Incomplete selection stops the plan.
 - [Reproduce the measurements](benchmarks.md#pipeline) to compare whole requests and replies on your workload. Prefer the single operation when it covers the task.
