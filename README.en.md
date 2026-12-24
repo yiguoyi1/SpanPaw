@@ -3,17 +3,19 @@
 </p>
 <p align="center"><sub>Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders.</sub></p>
 
-<h1 align="center">Local files for AI agents</h1>
-
 <p align="center">
-  Trace a PDF claim to a log line. Return only the evidence you need. Preview an Excel edit inside a ZIP.<br>
-  <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust, CLI and MCP, works offline"><br>
-  <a href="README.md">中文</a> · <strong>English</strong><br>
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0 preview</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
 </p>
 
+# SpanPaw user guide
+
+Read, search and edit local files from a terminal or an AI assistant. The CLI works offline.
+
+**Windows x64** Download the unsigned preview ZIP above, verify it and extract it. Open PowerShell in the folder with `spanpaw.exe`.<br>
+**macOS and Linux** Build from source with Rust. The examples below use PowerShell.
+
 <details>
-<summary><strong>Download and verify · Unsigned Windows preview</strong></summary>
+<summary><strong>Download, verify or build from source</strong></summary>
 
 <p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-source.zip">Source</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SHA256SUMS">SHA-256</a></p>
 
@@ -46,7 +48,113 @@ On macOS or Linux use `./target/release/spanpaw`. For the examples below, substi
 
 </details>
 
-## Quick start
+<a name="quick-start"></a>
+
+**Quick start** · The usual order is **program → command → file → options**. Try these two commands on the sample log.
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 1-3
+.\spanpaw.exe search examples/build.log --contains ERROR --first
+```
+
+- **Read** the first three lines with `--lines 1-3`. The first line is `INFO build started`.
+- **Search** for lines containing `ERROR` with `--contains ERROR`. The `--first` option stops at the first match, `E0308` on **line 4**.
+
+In the JSON output, look in `items` for the location (`at`) and text (`value`).
+
+<details>
+<summary><strong>Show plain text or use your own file</strong></summary>
+
+In PowerShell, convert the response to an object and select the text. This prints the first three lines of the log.
+
+```powershell
+$r = .\spanpaw.exe read examples/build.log --lines 1-3 | ConvertFrom-Json
+$r.items.value
+```
+
+```text
+INFO build started
+INFO compiling telemetry
+WARN using the default target
+```
+
+Paths start in the current directory. Replace `examples/build.log` with your own relative path and quote it if it contains spaces. To start in another folder, set `--root`. Both commands below read the same file.
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 4
+.\spanpaw.exe --root examples read build.log --lines 4
+```
+
+</details>
+
+## Basic commands
+
+Try these on the bundled files. The `write` and `edit` examples use `--dry-run` to preview changes without saving them.
+
+| Command | What it does and how to try it in PowerShell |
+| --- | --- |
+| `read` | **Read lines** 3 through 5, including both endpoints.<br>`.\spanpaw.exe read examples/build.log --lines 3-5` |
+| `search` | **Count lines** containing `ERROR`. The sample has one.<br>`.\spanpaw.exe search examples/build.log --contains ERROR --count` |
+| `inspect` | **Check the format and encoding** of the log. It contains UTF-8 text.<br>`.\spanpaw.exe inspect examples/build.log` |
+| `sample` | **Preview one record** from the table. The first job is `fmt`.<br>`.\spanpaw.exe sample examples/jobs.csv --limit 1` |
+| `query` | **Filter by status** to find the failed job (`build-cli`) and its error code (`E0308`).<br>`.\spanpaw.exe query examples/jobs.csv --where "status = failed" --select job,code` |
+| `diff` | **Compare files by line** to see `workers` change from 2 to 4 and a new line, `retry=1`.<br>`.\spanpaw.exe diff examples/old.conf examples/new.conf --view lines` |
+| `write` | **Preview an export** of line 4 to `error.txt`.<br>`.\spanpaw.exe write error.txt --from examples/build.log --lines 4 --dry-run` |
+| `edit` | **Preview a replacement** of `workers=2` with `workers=4`.<br>`.\spanpaw.exe edit examples/old.conf --old "workers=2" --new "workers=4" --dry-run --show-changes` |
+| `help` | **List options and examples** for `read`.<br>`.\spanpaw.exe help read` |
+
+<details>
+<summary><strong>Read directories, PDF, Word, PowerPoint, Excel, JSON and ZIP files</strong></summary>
+
+Line, page, paragraph and slide numbers start at 1.
+
+| Target | PowerShell command |
+| --- | --- |
+| List a directory | `.\spanpaw.exe read examples/brand` |
+| Text on PDF page 2 | `.\spanpaw.exe read examples/incident.pdf --pages 2` |
+| Word paragraph 14 | `.\spanpaw.exe read examples/incident.docx --paragraphs 14` |
+| Slide 3 | `.\spanpaw.exe read examples/incident.pptx --slides 3` |
+| Excel cells A22 through C22 | `.\spanpaw.exe read examples/traffic.xlsx --cells A22:C22` |
+| Name of the first element in a JSON array | `.\spanpaw.exe read examples/settings.json --path /targets/0/name` |
+| Cell C22 in an Excel workbook inside a ZIP | `.\spanpaw.exe read examples/incident.zip --member reports/traffic.xlsx --cells C22` |
+
+Excel reads start on the first visible sheet. Add `--sheet Requests` to pick a sheet by name. PDF reads use the text layer by default. Scans need `--ocr` and a local OCR engine. Check the original if OCR adds spaces between Chinese characters. These can affect search results.
+
+</details>
+
+<details>
+<summary><strong>Continue reading when the output spans several pages</strong></summary>
+
+When `state` is `more`, repeat the same command with the value of `next` as `--cursor`. This example reads two lines at a time. The second call starts at line 3.
+
+```powershell
+$p = .\spanpaw.exe read examples/build.log --limit 2 | ConvertFrom-Json
+$p.items.value
+$q = .\spanpaw.exe read examples/build.log --limit 2 --cursor $p.next | ConvertFrom-Json
+$q.items.value
+```
+
+Use `read FILE --full` for a whole file. Large files can still span multiple replies. `done` means the selected operation finished. `partial` means the scan covered only part of the input.
+
+</details>
+
+<details>
+<summary><strong>How to save a change after previewing it</strong></summary>
+
+1. Check the destination and the proposed change. Copy the returned `plan` value.
+2. To save, keep the same paths and edits. Remove `--dry-run` and `--show-changes` if present. Add `--if-plan=VALUE`, replacing `VALUE` with the plan you copied.
+3. Check that `committed` is `true` and use `read` to verify the result. If the file changed, preview again.
+
+</details>
+
+---
+
+<h2 align="center">Local files for AI agents</h2>
+
+<p align="center">
+  Trace a PDF claim to a log line. Return only the evidence you need. Preview an Excel edit inside a ZIP.<br>
+  <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust, CLI and MCP, works offline">
+</p>
 
 > **Which web request failed?** Check the report, spreadsheet and log. Give me the exact page, cell and line.
 

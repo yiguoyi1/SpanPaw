@@ -3,17 +3,19 @@
 </p>
 <p align="center"><sub>Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。</sub></p>
 
-<h1 align="center">给 AI 的本地文件工具</h1>
-
 <p align="center">
-  SpanPaw 让 Agent 从 PDF 追到日志原行，按预算取回证据，改 ZIP 里的 Excel 前先看预览。<br>
-  <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust 编写，支持 CLI 和 MCP，可离线运行"><br>
-  <strong>中文</strong> · <a href="README.en.md">English</a><br>
-  <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0 预览版</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows x64 ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.8.0">v0.8.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.zip">Windows ZIP</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-windows-x86_64.mcpb">MCPB</a>
 </p>
 
+# SpanPaw 使用说明
+
+在本地读取、搜索和修改文件。可以直接用命令行，也能接入 AI 助手。
+
+**Windows x64**　下载并校验上方 ZIP，解压后在 `spanpaw.exe` 所在目录打开 PowerShell。预览版未签名。<br>
+**macOS / Linux**　目前需用 Rust 从源码编译。下文示例使用 PowerShell。
+
 <details>
-<summary><strong>下载与校验 · Windows 预览版未签名</strong></summary>
+<summary><strong>下载、校验和源码编译步骤</strong></summary>
 
 <p><a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SpanPaw-v0.8.0-source.zip">源码</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.8.0/SHA256SUMS">SHA-256</a></p>
 
@@ -46,7 +48,113 @@ macOS 和 Linux 使用 `./target/release/spanpaw`。下文的 Windows 示例请�
 
 </details>
 
-## 快速上手
+<a name="快速上手"></a>
+
+**快速上手**　命令格式是 **程序 → 命令 → 文件 → 选项**。复制下面两行，试读随包日志。
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 1-3
+.\spanpaw.exe search examples/build.log --contains ERROR --first
+```
+
+- **读取**　`--lines 1-3` 取前 3 行，第一行是 `INFO build started`。
+- **搜索**　`--contains ERROR` 查找包含 `ERROR` 的行，`--first` 找到第一处就停。这里命中**第 4 行**，错误码是 `E0308`。
+
+在返回的 JSON 里，`items` 列出结果，`at` 标明位置，`value` 是正文。
+
+<details>
+<summary><strong>只想看正文，或者换成自己的文件？</strong></summary>
+
+在 PowerShell 中，先把结果转成对象，再取正文。下面会直接显示日志的前三行。
+
+```powershell
+$r = .\spanpaw.exe read examples/build.log --lines 1-3 | ConvertFrom-Json
+$r.items.value
+```
+
+```text
+INFO build started
+INFO compiling telemetry
+WARN using the default target
+```
+
+默认从当前文件夹找文件。把 `examples/build.log` 换成自己的相对路径，有空格时加引号。文件在其他目录时，用 `--root` 指定起点。下面两种写法读取同一个文件。
+
+```powershell
+.\spanpaw.exe read examples/build.log --lines 4
+.\spanpaw.exe --root examples read build.log --lines 4
+```
+
+</details>
+
+## 基础命令
+
+这些示例都可以直接试。`write` 和 `edit` 带有 `--dry-run`，只预览，不写入。
+
+| 命令 | 用途和示例（PowerShell） |
+| --- | --- |
+| `read` | **读指定行**　第 3 到 5 行，包含首尾。<br>`.\spanpaw.exe read examples/build.log --lines 3-5` |
+| `search` | **统计匹配行**　有 1 行包含 `ERROR`。<br>`.\spanpaw.exe search examples/build.log --contains ERROR --count` |
+| `inspect` | **查格式和编码**　这是一份 UTF-8 文本文件。<br>`.\spanpaw.exe inspect examples/build.log` |
+| `sample` | **预览表格**　只取第一条记录，任务名为 `fmt`。<br>`.\spanpaw.exe sample examples/jobs.csv --limit 1` |
+| `query` | **按条件筛选**　只看失败任务的名称和错误码，得到 `build-cli` 和 `E0308`。<br>`.\spanpaw.exe query examples/jobs.csv --where "status = failed" --select job,code` |
+| `diff` | **逐行比较**　`workers` 从 2 改为 4，新增一行 `retry=1`。<br>`.\spanpaw.exe diff examples/old.conf examples/new.conf --view lines` |
+| `write` | **导出原文**　选取日志第 4 行，目标文件为 `error.txt`。<br>`.\spanpaw.exe write error.txt --from examples/build.log --lines 4 --dry-run` |
+| `edit` | **替换文字**　把 `workers=2` 改为 `workers=4`，查看前后差异。<br>`.\spanpaw.exe edit examples/old.conf --old "workers=2" --new "workers=4" --dry-run --show-changes` |
+| `help` | **查参数**　查看 `read` 的可用选项和示例。<br>`.\spanpaw.exe help read` |
+
+<details>
+<summary><strong>目录、PDF、Word、PowerPoint、Excel、JSON 和 ZIP 的读法</strong></summary>
+
+行号、页码、段落号和幻灯片编号都从 1 开始。
+
+| 目标 | PowerShell 命令 |
+| --- | --- |
+| 列出目录内容 | `.\spanpaw.exe read examples/brand` |
+| PDF 第 2 页的文字 | `.\spanpaw.exe read examples/incident.pdf --pages 2` |
+| Word 第 14 段 | `.\spanpaw.exe read examples/incident.docx --paragraphs 14` |
+| 第 3 张幻灯片 | `.\spanpaw.exe read examples/incident.pptx --slides 3` |
+| Excel 的 A22 到 C22 | `.\spanpaw.exe read examples/traffic.xlsx --cells A22:C22` |
+| JSON 数组第一个元素的名称 | `.\spanpaw.exe read examples/settings.json --path /targets/0/name` |
+| ZIP 内工作簿的 C22 | `.\spanpaw.exe read examples/incident.zip --member reports/traffic.xlsx --cells C22` |
+
+Excel 默认读取第一张可见工作表。要指定工作表，加 `--sheet Requests`。PDF 默认读取文字层。扫描件需用 `--ocr` 和本地识别引擎。遇到中文识别结果多出空格时，整词搜索可能漏掉结果，请核对原图。
+
+</details>
+
+<details>
+<summary><strong>结果没显示完，怎么继续读？</strong></summary>
+
+`state` 为 `more` 时，保留原命令，把 `next` 的值传给 `--cursor`。下面每次读两行，第二次从第 3 行接着读。
+
+```powershell
+$p = .\spanpaw.exe read examples/build.log --limit 2 | ConvertFrom-Json
+$p.items.value
+$q = .\spanpaw.exe read examples/build.log --limit 2 --cursor $p.next | ConvertFrom-Json
+$q.items.value
+```
+
+读取整个文件用 `read 文件名 --full`。长文件仍会分页。`done` 表示本次选择已完成，`partial` 表示只检查了部分内容。
+
+</details>
+
+<details>
+<summary><strong>预览通过后，怎么真正保存？</strong></summary>
+
+1. 核对目标文件和预览内容，记下返回的 `plan` 值。
+2. 确认要保存后，保留路径和修改参数，去掉 `--dry-run` 和 `--show-changes`（如有），加上 `--if-plan=预览返回的值`。
+3. 检查 `committed` 是否为 `true`，再用 `read` 读回核对。若文件已经变化，重新预览。
+
+</details>
+
+---
+
+<h2 align="center">给 AI 的本地文件工具</h2>
+
+<p align="center">
+  SpanPaw 让 Agent 从 PDF 追到日志原行，按预算取回证据，改 ZIP 里的 Excel 前先看预览。<br>
+  <img src="examples/brand/spanpaw-kit.svg" width="300" alt="Rust 编写，支持 CLI 和 MCP，可离线运行">
+</p>
 
 > **哪次 web 请求失败了？** 帮我核对报告、表格和日志，给我能回去查的页码、单元格和行号。
 
