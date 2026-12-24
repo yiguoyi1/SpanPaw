@@ -128,6 +128,7 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 **按页或段落读取。** `read`、`sample` 和 `search` 对 `.pdf` 默认用 `pages`，对 `.docx` 默认用 `paragraphs`。读取时可以显式选 `--view pages` 或 `--view paragraphs`，也可用上表的范围。编号从 1 开始，两端都包含。`search --count` 统计命中的页数或段落数，同一页内的多次出现计一次。文档位置不对应容器内的字节区间，不能用 `--offsets` 定位。读取全部可提取文字时省略范围并续读到 `done`。对 PDF 或 DOCX 使用 `--full` 得到原始二进制文件。
 
 - `text_only:true` 标明提取范围。PDF 的 `page_count` 是文件页数。`no_text:true` 表示本页未提取到文字。计数或无匹配结果中的 `pages_without_text` 会提示有多少页没有文字可供检索。扫描件、字体映射和多栏排版都会影响结果。没有命中时仍可能需要 OCR 或人工看图。
+- **PDF 上下标**（v0.9.0 之后）。如果原文用普通数字 `3` 抬高排在 `m` 右侧，可以连续读取和搜索 `m3/h`。原字符为 `³` 时仍用 `m³/h` 搜索。跨栏或回到行首时仍按较严格的规则判断换行。重要单位和公式请对照原页。
 - Word 读取 `word/document.xml` 中的主文档，包含按顺序出现的表格单元格段落和空段落。`story:"main"` 和 `paragraph_count` 说明范围。页眉页脚、批注、文本框和删除内容不在其中。不会打开 Word 或执行宏。
 - 单个 PDF、DOCX 及解压后的主 XML 上限各为 32 MiB，单页或单段文字上限 8 MiB，最多 10,000 页或 200,000 段。加密文档、旧版 `.doc` 和精确排版请用专用工具。选一页也需要解析容器。处理来历不明的文档时使用操作系统隔离。
 

@@ -144,7 +144,16 @@ impl Pen {
         let along = prev.dir_x * delta.0 + prev.dir_y * delta.1;
         let across = (prev.dir_x * delta.1 - prev.dir_y * delta.0).abs();
         let em = prev.width.min(self.width).max(1e-5);
-        let height = prev.height.min(self.height).max(1e-5);
+        let gap = 0.15 * em;
+        // A raised or lowered glyph (and the return to the baseline) can
+        // shift by a fraction of the body font. Only use the larger height
+        // at a contiguous pen position, never across columns or a line reset.
+        let height = if along.abs() <= gap {
+            prev.height.max(self.height)
+        } else {
+            prev.height.min(self.height)
+        }
+        .max(1e-5);
         let parallel = self.dir_x * prev.dir_x + self.dir_y * prev.dir_y;
         // With no positioning instructions there is no evidence to join
         // unrelated text objects. Keep their old line boundary.
@@ -154,7 +163,7 @@ impl Pen {
             || along < -0.85 * prev.width.max(self.width)
         {
             out.insert(at, '\n');
-        } else if along > 0.15 * em
+        } else if along > gap
             && !left.ends_with(char::is_whitespace)
             && !right.starts_with(char::is_whitespace)
             && !(along <= 0.34 * em && mixed_run(left, right))

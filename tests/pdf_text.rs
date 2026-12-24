@@ -155,6 +155,28 @@ fn text_positions_split_distinct_lines_and_join_contiguous_objects() {
 }
 
 #[test]
+fn contiguous_super_and_subscripts_stay_with_their_baseline() {
+    let w = workspace();
+    let cases = [
+        // A Word-style raised digit positioned in its own text object.
+        ("BT /F 12 Tf 20 60 Td (3 m) Tj ET BT /F 8.04 Tf 40 64.58 Td (3) Tj ET BT /F 12 Tf 44.47 60 Td (/h) Tj ET", "3 m3/h"),
+        ("BT /F 12 Tf 20 60 Td (H) Tj /F 8.04 Tf 8.66 -4.58 Td (2) Tj /F 12 Tf 4.47 4.58 Td (O) Tj ET", "H2O"),
+        ("q 0 1 -1 0 160 0 cm BT /F 12 Tf 20 60 Td (m) Tj /F 8.04 Tf 10 4.58 Td (2) Tj ET Q", "m2"),
+        // A smaller run on the next line, in another column or too far above
+        // the baseline must not be merged just because the font size changed.
+        ("BT /F 12 Tf 20 60 Td (12) Tj ET BT /F 8.04 Tf 20 55.42 Td (34) Tj ET", "12\n34"),
+        ("BT /F 12 Tf 20 60 Td (12) Tj ET BT /F 8.04 Tf 80 55.42 Td (34) Tj ET", "12\n34"),
+        ("BT /F 12 Tf 20 60 Td (12) Tj ET BT /F 8.04 Tf 33.34 70 Td (34) Tj ET", "12\n34"),
+    ];
+    write_pdf(w.path(), &cases.map(|c| c.0), |_, _, _, _| {});
+    check(
+        w.path(),
+        &cases.map(|c| c.1),
+        &[("m3/h", 1), ("H2O", 1), ("m2", 1), ("1234", 0)],
+    );
+}
+
+#[test]
 fn font_widths_and_form_matrices_survive_baseline_changes() {
     let w = workspace();
     let d = w.path();
