@@ -23,6 +23,31 @@ To count lines containing `failed` in two files, run this batch in the checkout 
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
 
+<a id="proof"></a>
+## Check a report against the original line
+
+The [request 20 plan](../examples/prove-20.json) turns known claims from the synthetic report into repeatable checks. Review the paths first. The command creates `request-20.jsonl` at the root and refuses to overwrite an existing file.
+
+```console
+spanpaw pipeline --file examples/prove-20.json
+```
+
+| Steps | Checks |
+| --- | --- |
+| 1–6 | Pin the ZIP version with `inspect` and `if_version_ref` for all five members. Search for specific text in Word, PowerPoint and PDF. Check fields in the worksheet and archived log. |
+| 7–10 | Count six 503s and one web 5xx in the current log. Pin that version. Keep two span references, one for the fields `20 / web / 503` and one for physical line `21`. |
+| 11–13 | Create the file from the matching record. Two `diff` steps read back the original record and line separately. Each uses `expect_equal:true` to stop on a mismatch. |
+
+Accept only `state: done` with both `equal` values true. The 53 bytes include the final newline. Renumbering request 20 to 90 preserves the six 503s but triggers `MATCH_COUNT` at `event` with an empty `committed` list. Swapping the lines triggers `CONTENT_MISMATCH` at `by_line` with `committed` set to `["save"]`. Inspect the saved file before retrying. An existing file triggers `EXISTS` at `save` and remains unchanged.
+
+**The plan checks a known claim.** The text, predicates and line number are supplied in the plan. Read a new report first if the claim needs interpretation. The 256-token limit applies to the final reply. MCP plan input costs extra. Calling `io_pipeline` requires grants for `inspect,read,search,query,write,diff,pipeline`. For an existing write root named `out`, change `resource` on all three final steps to `out/request-20.jsonl`. The default read-only MCPB cannot export.
+
+From the kit root, use Python 3.11+ to reproduce the original, changed cell, changed ID, reordered lines and occupied destination. The script checks both CLI and MCP using disposable copies.
+
+```powershell
+python -B tools/check_proof.py .\spanpaw.exe
+```
+
 <a id="shared-counts"></a>
 ## Three questions about the same requests
 

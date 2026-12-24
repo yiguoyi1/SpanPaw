@@ -11,13 +11,34 @@
 
 Find a failed request in a PDF, trace it to an Excel cell and copy the original log record. SpanPaw runs locally from the command line or through an AI assistant.
 
-> **v0.9.6** · [Cross-check a log, archives and Excel](#cross-format-counts) · [Discover supported operations](#inspect-capabilities) · [Verify an edit after saving](docs/pipeline.md#verified-change)
+> **v0.9.6** · [One command, 13 steps to verify a report](#proof) · [Counts across four sources](#cross-format-counts) · [Discover supported operations](#inspect-capabilities) · [Verify an edit after saving](docs/pipeline.md#verified-change)
 >
 > **Common tasks** · [Read just the new bytes in a log](#log-polling) · [Count overlapping filters in one pass](#shared-counts) · [Change ten bytes in a large file](#range-edit)
 
 **Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SHA256SUMS)
 
 The binary has no publisher signature. Verify the download source and hash, then extract the ZIP to a new directory. Open PowerShell in the `SpanPaw` folder. The CLI runs offline.
+
+<a id="proof"></a>
+## Six HTTP 503s. Is the right one still on line 21?
+
+The incident report says **request 20** was the only web request with a 5xx status. Its raw record should be on **line 21**. Run this once at the kit root. It creates `request-20.jsonl` and refuses to overwrite an existing file.
+
+```powershell
+.\spanpaw.exe pipeline --file examples/prove-20.json
+```
+
+SpanPaw checks text in Word, PowerPoint and PDF inside a ZIP, then checks the workbook and archived log. It selects request 20 by field values and line 21 by position in the current log. **One receipt covers 13 steps.** Two byte comparisons check the 53-byte export against both selections. Intermediate records stay local. The reply is capped at 256 tokens.
+
+| Five cases, six 503s in every log | Where the plan stops | What was written |
+| --- | --- | --- |
+| Original sample | All 13 steps pass | Both comparisons return `equal: true` |
+| Change C22 in the zipped workbook to 200 | Step 5, the workbook contradicts the report | Nothing |
+| Change request 20 to 90 in the log | Step 9, the specified request is missing | Nothing |
+| Swap lines 21 and 22 | Step 13, correct request on the wrong line | File saved with `state: partial`. Inspect it before retrying |
+| File already exists | Step 11, `EXISTS` | Existing file unchanged |
+
+[Read the plan](examples/prove-20.json) · [Reproduce the checks and handle failures](docs/pipeline.md#proof) · Open `showcase.html` in the kit to switch between five recorded runs.
 
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>

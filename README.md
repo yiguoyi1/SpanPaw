@@ -11,13 +11,34 @@
 
 在 PDF 里找到失败的请求，追到 Excel 的具体单元格，再把对应的原始日志完整导出。SpanPaw 在本地运行，可以直接用命令行，也能接入 AI 助手。
 
-> **v0.9.6** · [一条命令核对日志、压缩包与 Excel](#cross-format-counts) · [先查文件支持哪些操作](#inspect-capabilities) · [修改后回读验证](docs/pipeline.zh-CN.md#verified-change)
+> **v0.9.6** · [一条命令，13 步核验事故报告](#proof) · [四种来源交叉计数](#cross-format-counts) · [先查文件支持哪些操作](#inspect-capabilities) · [修改后回读验证](docs/pipeline.zh-CN.md#verified-change)
 >
 > **常用任务** · [只读日志新增内容](#log-polling) · [多个条件只扫一遍](#shared-counts) · [在大文件中只改 10 字节](#range-edit)
 
 **Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SpanPaw-v0.9.6-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.6/SHA256SUMS)
 
 Windows 程序未提供发布者签名。核对下载来源和校验值后，将 ZIP 解压到新目录，在 `SpanPaw` 文件夹打开 PowerShell。命令行可离线运行。
+
+<a id="proof"></a>
+## 同样是 6 次 HTTP 503，第 21 行还对吗？
+
+事故报告说，唯一返回 5xx 的 Web 请求是 **20 号**，原文在日志**第 21 行**。在便携包根目录运行这一条命令。它会新建 `request-20.jsonl`，已有同名文件时停止。
+
+```powershell
+.\spanpaw.exe pipeline --file examples/prove-20.json
+```
+
+SpanPaw 在 ZIP 内核对 Word、幻灯片和 PDF 的原话，再查 Excel 和归档日志。它从当前日志按字段筛出请求 20，再独立取出第 21 行。导出的 53 字节必须与两者逐字节相同。**13 步只返回一份回执**。中间记录留在本地，回复上限为 256 token。
+
+| 五种情况，503 总数都是 6 | 计划在哪里停 | 交付结果 |
+| --- | --- | --- |
+| 原始样本 | 13 步通过 | 按请求和按行号比对，两个 `equal` 都为真 |
+| 把压缩包内 Excel 的 C22 改成 200 | 第 5 步，表格与报告矛盾 | 未写入 |
+| 把日志里的请求 20 改成 90 | 第 9 步，找不到指定请求 | 未写入 |
+| 对调日志第 21、22 行 | 第 13 步，请求对，行号错 | 已写出，`state: partial`，先检查已保存的文件 |
+| 已有同名文件 | 第 11 步，`EXISTS` | 原文件不变 |
+
+[查看计划](examples/prove-20.json) · [复现实验和失败处理](docs/pipeline.zh-CN.md#proof) · 下载后打开 `showcase.html`，切换五种实测结果。
 
 <details>
 <summary><strong>下载、校验和源码编译步骤</strong></summary>

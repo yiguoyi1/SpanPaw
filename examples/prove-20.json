@@ -1,0 +1,77 @@
+{
+  "max_tokens": 256,
+  "steps": [
+    {
+      "id": "archive", "op": "inspect", "resource": "examples/incident.zip"
+    },
+    {
+      "id": "word", "op": "search", "resource": "examples/incident.zip",
+      "if_version_ref": "archive", "member": "reports/incident.docx",
+      "contains": "Six failed with HTTP 503",
+      "count": true, "expect_count": 1
+    },
+    {
+      "id": "slides", "op": "search", "resource": "examples/incident.zip",
+      "if_version_ref": "archive", "member": "reports/incident.pptx",
+      "contains": "Request 20 was the only web failure",
+      "count": true, "expect_count": 1
+    },
+    {
+      "id": "report", "op": "search", "resource": "examples/incident.zip",
+      "if_version_ref": "archive", "member": "reports/incident.pdf",
+      "contains": "Request 20 is the only web failure. It appears on line 21.",
+      "count": true, "expect_count": 1
+    },
+    {
+      "id": "sheet", "op": "query", "resource": "examples/incident.zip",
+      "if_version_ref": "archive", "member": "reports/traffic.xlsx", "sheet": "Requests",
+      "where": ["request = 20", "service = web", "status = 503", "source_line = 21"],
+      "count": true, "expect_count": 1
+    },
+    {
+      "id": "stored", "op": "query", "resource": "examples/incident.zip",
+      "if_version_ref": "archive", "member": "logs/traffic.jsonl", "pointers": true,
+      "where": ["/request = 20", "/service = web", "/http/status = 503"],
+      "count": true, "expect_count": "sheet"
+    },
+
+    {
+      "id": "all503", "op": "query", "resource": "examples/traffic.jsonl",
+      "pointers": true,
+      "where": ["/http/status = 503"],
+      "count": true, "expect_count": 6
+    },
+    {
+      "id": "web", "op": "query", "resource": "examples/traffic.jsonl",
+      "if_version_ref": "all503", "pointers": true,
+      "where": ["/service = web", "/http/status >= 500", "/http/status < 600"],
+      "count": true, "expect_count": "stored"
+    },
+    {
+      "id": "event", "op": "query", "resource": "examples/traffic.jsonl",
+      "if_version_ref": "all503", "pointers": true,
+      "where": ["/request = 20", "/service = web", "/http/status = 503"],
+      "return": "ref", "expect_count": "web"
+    },
+    {
+      "id": "line21", "op": "read", "resource": "examples/traffic.jsonl",
+      "if_version_ref": "all503",
+      "lines": "21",
+      "return": "ref"
+    },
+
+    {
+      "id": "save", "op": "write", "resource": "request-20.jsonl",
+      "from_ref": "event"
+    },
+    {
+      "id": "by_id", "op": "diff", "resource": "request-20.jsonl",
+      "from_ref": "event", "expect_equal": true
+    },
+    {
+      "id": "by_line", "op": "diff", "resource": "request-20.jsonl",
+      "from_ref": "line21", "expect_equal": true
+    }
+  ],
+  "return": ["save", "by_id", "by_line"]
+}

@@ -40,6 +40,8 @@ If two authorized outputs need the same rows, place both `write` steps directly 
 
 For JSON, select a complete value with `read` and `path` (JSON Pointer, `""` for the root). Use `query` with `array` and `where` for a single object reference or `count:true` for a total. An object reference requires exactly one match. The output retains original quotes and escapes. For several changes on the same original, put disjoint changes in a single `edit` step's `edits` list. Supply `dry_run:true`, review the preview, then remove `dry_run` and `show_changes` and pass the approved `if_plan` in a separate call. Verify `backup_version` when reopening an actual backup. Keep document, image and archive edits on the standalone tool.
 
+For a cross-format claim on v0.9.6, see `examples/prove-20.json` at the kit root. Pin the archive, check the known facts, then compare one export with two independent selections by fields and line. Adjust all three destination paths to the authorized write root. After a late mismatch, inspect `committed` before retrying.
+
 ## Preserve an original record
 
 ```json

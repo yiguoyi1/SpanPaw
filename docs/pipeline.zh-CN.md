@@ -23,6 +23,31 @@ CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直�
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
 
+<a id="proof"></a>
+## 让报告里的行号经得起复查
+
+随包的[请求 20 计划](../examples/prove-20.json)把合成报告里的已知说法写成可重复执行的检查。请先核对路径。下面的命令在根目录新建 `request-20.jsonl`，不会覆盖已有文件。
+
+```console
+spanpaw pipeline --file examples/prove-20.json
+```
+
+| 步骤 | 如何核对 |
+| --- | --- |
+| 1–6 | `inspect` 记录 ZIP 版本。后续五步用 `if_version_ref` 约束同一归档。分别搜索 Word、PPT、PDF 中的指定原句，再按字段核对工作表和归档日志。 |
+| 7–10 | 当前日志应有 6 条 503，只有 1 条 Web 5xx。锁定同一版本，分别按字段 `20 / web / 503` 和物理行号 `21` 保留两个片段引用。 |
+| 11–13 | 按字段选中的记录原样写出。两次 `diff` 用 `expect_equal:true` 分别回读源记录和源行，任一比对不符立即停下。 |
+
+`state` 为 `done` 且两个 `equal` 都为真才通过。53 字节包含末尾换行。把日志中的请求编号改为 90 仍有 6 条 503，但会在 `event` 返回 `MATCH_COUNT`，`committed` 为空。对调两行时 `by_line` 会报 `CONTENT_MISMATCH`，`committed` 为 `["save"]`。请先检查已生成的文件。已有文件会在 `save` 返回 `EXISTS`，原内容保持不变。
+
+**这条计划检查已知说法。** 搜索只核对指定文本，条件和行号都写在计划里。需要先理解一份新报告时，先读出结论再构造检查。256 token 约束最终回复，MCP 发送的计划另计。使用 `io_pipeline` 时需已授权 `inspect,read,search,query,write,diff,pipeline`。若写根为已有的 `out`，将最后三步的 `resource` 一并改为 `out/request-20.jsonl`。默认只读 MCPB 不能执行导出。
+
+在便携包根目录用 Python 3.11+ 复验原样、改表格、改编号、换行序和已有文件五种情况。脚本分别走 CLI 和 MCP，所有改动都发生在临时副本里。
+
+```powershell
+python -B tools/check_proof.py .\spanpaw.exe
+```
+
 <a id="shared-counts"></a>
 ## 同一批请求，回答三个问题
 

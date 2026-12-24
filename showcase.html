@@ -142,6 +142,80 @@ footer{color:var(--muted);font-size:13px}
 #jump-to-costs{display:inline-block;margin-top:12px;font-size:15px;font-weight:650}
 @media(max-width:800px){.cost-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.cost-options label:first-child{grid-column:1/-1}}
 @media(max-width:600px){.cost-options,.cost-pair{grid-template-columns:minmax(0,1fr);gap:10px}.cost-pair article{padding:12px 14px}.cost-options select{font-size:14px}#cost-count{min-height:28px}}
+#proof{margin-bottom:28px;padding:24px 27px;scroll-margin:12px}
+#proof .row{flex-wrap:wrap;gap:8px}
+#proof .note{margin:6px 0 15px}
+#proof-options{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+#proof-options button{font-size:14px;line-height:1.35;border:1px solid var(--line);border-radius:12px;padding:10px 6px}
+#proof-options button:hover{background:#fff4f6;border-color:#d0a2aa}
+#proof-options button[aria-pressed=true]{background:var(--berry);color:white;border-color:var(--berry)}
+#proof-stages{display:grid;grid-template-columns:6fr 4fr 3fr;gap:18px;margin:20px 0}
+.phase{min-width:0}
+.phase b{display:block;font-size:15px}
+.phase span{display:block;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.phase ol{display:flex;gap:4px;list-style:none;padding:0;margin:8px 0 5px}
+.phase li{flex:1;background:#f9f4ef;border:1px solid #eaded5;color:#836e63;text-align:center;border-radius:7px;font:600 13px/1.95 ui-monospace,Consolas,monospace}
+.phase button{width:100%;border-radius:6px;padding:2px 0;font:inherit}
+.phase button:hover,.phase button[aria-expanded=true]{box-shadow:inset 0 0 0 2px currentColor}
+.phase li.stopped button[aria-expanded=true]{box-shadow:inset 0 0 0 2px white}
+#proof-peek{padding:12px 15px;margin:-7px 0 13px;background:#faf5ef;border-radius:12px;font-size:14px}
+#proof-args{margin-top:4px;word-break:normal}
+#proof-saved{margin-top:8px;border-top:1px solid #785b502e;padding-top:7px}
+#proof-output{font-size:13px;color:var(--muted)}
+#proof-record{font-size:14px}
+.phase li.passed{color:#154e7b;background:var(--blue);border-color:#c3dcf7}
+.phase li.stopped{background:#9d3451;color:#fff;border-color:#9d3451}
+#proof-result{border:1px solid #eed6a0;background:#fff8e6;border-radius:14px;padding:14px 16px;overflow-wrap:anywhere}
+#proof-result[data-state=error]{background:#fff3f4;border-color:#f0d0d7}
+#proof-result[data-state=done]{background:#f0f7ff;border-color:#c9dff5}
+#proof-result[data-state=done] h3{color:var(--ocean)}
+#proof-result h3{color:var(--berry);font-size:18px}
+#proof-status{font:600 13px/1.5 ui-monospace,Consolas,monospace}
+#proof-reason{font-size:15px;margin-top:3px}
+#proof-log{font-size:14px;margin-top:8px;line-height:1.45;word-break:normal}
+#proof-log:empty{display:none}
+#proof details{font-size:14px;padding:12px 1px}
+#proof summary{cursor:pointer;color:var(--ocean);font-weight:650}
+#proof-list{list-style:none;padding:0;margin:12px 0 0}
+#proof-list li{padding:5px 0;display:grid;grid-template-columns:78px 148px auto;gap:6px;border-top:1px solid var(--line)}
+#proof-list code{font:600 13px/1.65 ui-monospace,Consolas,monospace}
+#proof-list li[data-at=stopped]{color:var(--berry);font-weight:700}
+#proof-list li[data-at=wait]{color:var(--muted)}
+#proof-run{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;background:var(--plum);padding:12px 16px;color:#fff3cc;border-radius:14px}
+#proof-run pre{font-size:14px;max-width:100%}
+#proof-copy{background:var(--pink);color:#6e2b42;border-radius:9px;padding:6px 12px;font-size:14px}
+#proof-copy:hover{background:white}
+#proof .scope{justify-content:flex-start;gap:6px 16px}
+#proof-note{flex:1 1 350px}
+#proof + section{scroll-margin:14px}
+@media(max-width:800px){
+ #proof{padding:18px}
+ #proof-stages{gap:10px}
+ .phase ol{gap:2px}
+ .phase li{font-size:12px}
+ #proof-options button{font-size:13px}
+}
+@media(max-width:650px){
+ #proof{padding:16px 13px;margin-bottom:19px}
+ #proof-options{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ #proof-options button:first-child{grid-column:1/-1}
+ #proof-options button{padding:7px 4px}
+ #proof-stages{display:flex;flex-direction:column;gap:9px;margin:13px 0}
+ .phase{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 10px}
+ .phase ol{margin:3px 0 0;flex-basis:100%;order:3}
+ .phase b{font-size:13px}
+ .phase span{font-size:12px}
+ #proof-record,#proof-args{font-size:12px}
+ #proof-peek{padding:10px 12px;margin-top:0}
+ #proof-result{padding:12px}
+ #proof-result h3{font-size:16px}
+ #proof-reason{font-size:14px}
+ #proof-list li{grid-template-columns:78px 1fr}
+ #proof-list li span:last-child{grid-column:1/-1}
+ #proof-run{gap:9px;padding:12px}
+ #proof-copy{width:100%}
+ #proof-run pre,#proof-log{font-size:13px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -163,6 +237,41 @@ footer{color:var(--muted);font-size:13px}
 </header>
 <main>
   <noscript>请打开 JavaScript 以切换本地样例，或阅读 README.md。 Enable JavaScript to explore these local samples or open README.en.md.</noscript>
+  <section class="panel" id="proof" aria-labelledby="proof-title">
+    <div class="row">
+      <h2 id="proof-title"></h2>
+      <span class="tag" id="proof-tag"></span>
+    </div>
+    <p class="note" id="proof-intro"></p>
+    <div id="proof-options" role="group"></div>
+    <div id="proof-stages"></div>
+    <div id="proof-peek" aria-live="polite" hidden>
+      <strong id="proof-peek-title"></strong>
+      <pre id="proof-args"></pre>
+    </div>
+    <div id="proof-result" aria-live="polite" aria-atomic="true">
+      <div class="row"><h3 id="proof-outcome"></h3><code id="proof-status"></code></div>
+      <p id="proof-reason"></p>
+      <pre id="proof-log"></pre>
+      <div id="proof-saved">
+        <span id="proof-output"></span>
+        <pre id="proof-record"></pre>
+      </div>
+    </div>
+    <details>
+      <summary id="proof-summary"></summary>
+      <ol id="proof-list"></ol>
+    </details>
+    <div id="proof-run">
+      <pre id="proof-command" tabindex="0"></pre>
+      <button id="proof-copy" aria-live="polite"></button>
+    </div>
+    <div class="scope">
+      <span id="proof-note"></span>
+      <a href="examples/prove-20.json" id="proof-plan"></a>
+      <a href="docs/pipeline.zh-CN.md#proof" id="proof-guide"></a>
+    </div>
+  </section>
   <section class="panel" aria-labelledby="question">
     <div id="paths" role="group"></div>
     <div class="workspace">
@@ -242,6 +351,7 @@ footer{color:var(--muted);font-size:13px}
 </main>
 <footer><p id="art-credit"></p><div class="footer"><span id="offline"></span><a href="LICENSE">MITNC-1.0</a></div></footer>
 <script id="measurements" type="application/json">{"versions":{"spanpaw":"spanpaw 0.7.1","encoding":"o200k_base","tiktoken":"0.14.0","jq":"jq-1.8.1"},"checks":{"positions":{"paragraph":[14],"page":[1,2],"slide":[2,3],"row":[22,23,24,25],"line":[21,22,23,24]},"ranking":{"api":3,"worker":2,"web":1},"failure":{"at":{"row":22},"value":{"request":20,"source_line":21,"status":503}},"embedded_cells":{"A":20,"B":"web","C":503,"D":21},"slide":3,"pdf_page":2},"preview":{"source":[2172,724],"source_bytes":1987922,"dimensions":[480,160],"png_bytes":116455},"bytes":1286,"pages":2,"limited":505,"files":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"times":{"mixed":[["SpanPaw CLI",13.7027,18.6919],["SpanPaw MCP",2.2008,3.5591],["Python",10.0432,13.334]],"xlsx":[["SpanPaw CLI",30.7781,45.0197],["SpanPaw MCP",19.5672,29.1293],["Python ZIP/XML",129.2819,162.4174],["openpyxl",345.3121,439.1906]],"pdf":[["SpanPaw CLI",23.6377,34.802],["SpanPaw MCP",10.9225,16.1954],["pdftotext + Python",63.5673,79.1431]],"jpeg":[["SpanPaw CLI",11.2846,15.8333],["SpanPaw MCP",0.5451,0.907],["Windows WIC",0.0997,0.2246],["Pillow",0.1821,0.2998]]},"tokens":{"isolated":[["spanpaw",1262],["cmp",1925],["fc",2566]],"consecutive":[["spanpaw",562],["cmp",1889],["fc",2514]],"ranking":[["spanpaw",76],["jq",20]],"full":[["spanpaw",436],["cat",360],["jq",386]]},"rank_input":191000,"pipeline":{"tasks":{"single":{"paths":[[1,123,5.5365],[1,157,6.1364]],"cli":{"cli_pipeline":15.4309,"python_cli":94.2187,"jq_cli":241.3936}},"checked":{"paths":[[2,189,18.8114],[1,136,19.0298]],"cli":{"cli_pipeline":61.3573,"python_cli":144.5178,"jq_cli":295.9998}},"two":{"paths":[[3,325,32.0027],[1,175,20.7496]],"cli":{"cli_pipeline":67.7954,"python_cli":196.7945}},"log":{"paths":[[2,186,7.4003],[1,136,7.86]],"cli":{"cli_pipeline":21.7116,"python_cli":55.122,"rg_cli":17.6402}},"nested":{"paths":[[2,198,12.9255],[1,144,12.8166]],"cli":{"cli_pipeline":33.3966,"python_cli":118.4763,"jq_cli":277.35}}},"rounds":21,"schema":592,"version":"spanpaw 0.8.0-dev.1"}}</script>
+<script id="proof-data" type="application/json">{"plan":{"max_tokens":256,"steps":[{"id":"archive","op":"inspect","resource":"examples/incident.zip"},{"id":"word","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.docx","contains":"Six failed with HTTP 503","count":true,"expect_count":1},{"id":"slides","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.pptx","contains":"Request 20 was the only web failure","count":true,"expect_count":1},{"id":"report","op":"search","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/incident.pdf","contains":"Request 20 is the only web failure. It appears on line 21.","count":true,"expect_count":1},{"id":"sheet","op":"query","resource":"examples/incident.zip","if_version_ref":"archive","member":"reports/traffic.xlsx","sheet":"Requests","where":["request = 20","service = web","status = 503","source_line = 21"],"count":true,"expect_count":1},{"id":"stored","op":"query","resource":"examples/incident.zip","if_version_ref":"archive","member":"logs/traffic.jsonl","pointers":true,"where":["/request = 20","/service = web","/http/status = 503"],"count":true,"expect_count":"sheet"},{"id":"all503","op":"query","resource":"examples/traffic.jsonl","pointers":true,"where":["/http/status = 503"],"count":true,"expect_count":6},{"id":"web","op":"query","resource":"examples/traffic.jsonl","if_version_ref":"all503","pointers":true,"where":["/service = web","/http/status >= 500","/http/status < 600"],"count":true,"expect_count":"stored"},{"id":"event","op":"query","resource":"examples/traffic.jsonl","if_version_ref":"all503","pointers":true,"where":["/request = 20","/service = web","/http/status = 503"],"return":"ref","expect_count":"web"},{"id":"line21","op":"read","resource":"examples/traffic.jsonl","if_version_ref":"all503","lines":"21","return":"ref"},{"id":"save","op":"write","resource":"request-20.jsonl","from_ref":"event"},{"id":"by_id","op":"diff","resource":"request-20.jsonl","from_ref":"event","expect_equal":true},{"id":"by_line","op":"diff","resource":"request-20.jsonl","from_ref":"line21","expect_equal":true}],"return":["save","by_id","by_line"]},"runs":{"match":{"state":"done","completed":13,"committed":["save"],"bytes":53},"cell":{"state":"error","completed":4,"committed":[],"failed":"sheet","error":"MATCH_COUNT"},"id":{"state":"error","completed":8,"committed":[],"failed":"event","error":"MATCH_COUNT"},"order":{"state":"partial","completed":12,"committed":["save"],"failed":"by_line","error":"CONTENT_MISMATCH"},"exists":{"state":"error","completed":10,"committed":[],"failed":"save","error":"EXISTS"}},"record":"{\"request\":20,\"service\":\"web\",\"http\":{\"status\":503}}"}</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -260,6 +370,139 @@ const element = (tag, value) => {
   if (value !== undefined) node.textContent = value;
   return node;
 };
+const {plan:proof, runs:proofRuns, record:proofRecord} = JSON.parse($("proof-data").textContent);
+const proofKeys = ["match", "cell", "id", "order", "exists"];
+const proofLabels = {
+  archive:["锁定 ZIP 版本","Pin the ZIP version"],
+  word:["Word · 找到六次 HTTP 503 的描述","Word · find the statement about six 503s"],
+  slides:["PPT · 核对唯一失败的 Web 请求编号","Slides · check the ID of the only web failure"],
+  report:["PDF · 核对请求 20 和行号 21 的原句","PDF · check the claim about request 20 on line 21"],
+  sheet:["Excel · 按编号、服务、状态和源行查表","Excel · match ID, service, status and source line"],
+  stored:["归档日志 · 核对 20 / web / 503","Archived log · match 20 / web / 503"],
+  all503:["当前日志 · 数出六次 503 并锁定版本","Current log · count six 503s and pin the version"],
+  web:["确认 Web 服务只有一条 5xx","Require exactly one web 5xx"],
+  event:["按 20 / web / 503 保留记录引用","Keep a reference to the record matching 20 / web / 503"],
+  line21:["按第 21 行保留另一个引用","Keep a second reference to physical line 21"],
+  save:["从记录引用创建 request-20.jsonl","Create request-20.jsonl from the record reference"],
+  by_id:["逐字节比对导出文件和原始记录","Compare the export with the original record byte for byte"],
+  by_line:["逐字节比对导出文件和第 21 行","Compare the export with line 21 byte for byte"]
+};
+let proofKey = "match", proofSelection = -1;
+function showJSON(obj) {
+  return "{"+Object.entries(obj).map(([key,value]) =>
+    JSON.stringify(key) + ": " + JSON.stringify(value)).join(", ")+"}";
+}
+function showStep(index) {
+  proofSelection = index;
+  const nodes = $("proof-stages").querySelectorAll("button");
+  nodes.forEach((node, i) => node.setAttribute("aria-expanded", String(i===index)));
+  $("proof-peek").hidden = index < 0;
+  if(index < 0) return;
+  txt("proof-peek-title", nodes[index].getAttribute("aria-label"));
+  txt("proof-args", showJSON(proof.steps[index]));
+}
+let proofCopyTimer;
+function renderProof() {
+  const run = proofRuns[proofKey], total = proof.steps.length;
+  txt("proof-title",t("请求 20 真的在第 21 行吗？","Is request 20 really on line 21?"));
+  txt("proof-tag",t("1 次调用 · "+total+" 步 · 回复 ≤ "+proof.max_tokens+" token",
+    "1 call · "+total+" steps · reply ≤ "+proof.max_tokens+" tokens"));
+  txt("proof-intro",t("报告说，唯一的 Web 5xx 是请求 20。下面五次实测都有六条 503。切换样本，点步骤编号查看真实参数。",
+    "The report names request 20 as the only web 5xx. All five recorded runs have six 503s. Switch samples or select a step number to see its arguments."));
+  $("proof-options").setAttribute("aria-label",t("切换已验证的样本","Choose a recorded run"));
+  buttons("proof-options", t(["原始样本","Excel 改一格","编号 20 → 90","对调 21、22 行","已有同名文件"],
+    ["Original","One Excel cell","ID 20 → 90","Swap lines 21–22","File exists"]),
+    proofKeys.indexOf(proofKey), i => {proofKey=proofKeys[i]; renderProof();});
+  const phases = [
+    [0, 6, t("核对 ZIP","Check the ZIP"),t("Word、PPT、PDF、Excel、归档日志","Word, slides, PDF, Excel, archived log")],
+    [6, 10, t("定位原文","Locate the record"),t("按字段和行号各选一次","Select by fields and by line")],
+    [10, total, t("导出并验证","Export and verify"),t("保存一次，逐字节比对两次","One save, two byte checks")]
+  ];
+  const status = i => i < run.completed ? "passed" : proof.steps[i].id === run.failed ? "stopped" : "wait";
+  const stateNames = {passed:t("通过","Passed"), stopped:t("停止","Stopped"), wait:t("未执行","Skipped")};
+  $("proof-stages").replaceChildren(...phases.map(([start,end,title,caption]) => {
+    const group = element("div"), row = element("ol");
+    group.className = "phase";
+    for(let i=start; i<end; i++){
+      const dot=element("li"), button=element("button",String(i+1).padStart(2,"0"));
+      dot.className = status(i);
+      button.title = stateNames[dot.className]+" · "+t(...proofLabels[proof.steps[i].id]);
+      button.setAttribute("aria-label", (i+1)+" · "+button.title);
+      button.setAttribute("aria-controls", "proof-peek");
+      button.addEventListener("click", () => showStep(proofSelection===i ? -1 : i));
+      dot.append(button);
+      row.append(dot);
+    }
+    group.append(element("b",title),row,element("span",caption));
+    return group;
+  }));
+  showStep(proofSelection);
+  const outcomes = {
+    match:[
+      t("两次比对都通过 · "+run.bytes+" 字节","Both comparisons passed · "+run.bytes+" bytes"),
+      t("按字段筛出的原始记录和第 21 行，都与导出文件完全一致。末尾换行也保留了。",
+        "The exported bytes match both the selected record and line 21, including the final newline.")],
+    cell:[
+      t("Excel 的 C22 写着 200","Cell C22 says 200"),
+      t("报告里的请求应返回 503。表里找不到编号、服务、状态和行号都相符的记录。没有导出文件。",
+        "The report says 503. No row matches the ID, service, status and line together. No file was created.")],
+    id:[
+      t("总数没变，请求换了","Same total, different request"),
+      t("仍然只有一条 Web 5xx，但它的编号是 90。请求 20 查不到，不会拿另一条记录交差。",
+        "There is still one web 5xx, but its ID is 90. The requested record is missing. Nothing was exported.")],
+    order:[
+      t("请求正确，行号已过期","Right request, stale line number"),
+      t("请求 20 移到了第 22 行。按字段比对通过，按第 21 行比对失败。文件已保存，请先检查它再决定是否重试。",
+        "Request 20 moved to line 22. The export matches the selected record but fails the line check. Inspect the saved file before retrying.")],
+    exists:[
+      t("已有文件保持原样","Existing file preserved"),
+      t("保存时发现同名文件。没有覆盖，也没有把旧文件误报为这次的导出结果。",
+        "A file with the same name already exists. It was neither overwritten nor counted as a new export.")]
+  };
+  $("proof-result").dataset.state = run.state;
+  txt("proof-outcome",outcomes[proofKey][0]);
+  txt("proof-reason",outcomes[proofKey][1]);
+  txt("proof-status",run.error ? t("第 "+(run.completed+1)+" 步","Step "+(run.completed+1))+" · "+run.error :
+      run.completed+"/"+total+" · "+run.state);
+  const summary = {state:run.state, ...(run.failed ? {failed:run.failed} : {}), committed:run.committed};
+  txt("proof-log",showJSON(summary));
+  $("proof-saved").hidden = !run.committed.length;
+  txt("proof-output",t("导出文件原文 · 末尾含换行","Original bytes in file · includes final LF"));
+  txt("proof-record",proofRecord);
+  txt("proof-summary",t("逐步查看 "+total+" 项操作","Inspect all "+total+" steps"));
+  $("proof-list").replaceChildren(...proof.steps.map(({id,op},i)=>{
+    const item=element("li"), progress=status(i);
+    item.dataset.at=progress;
+    item.append(element("code",String(i+1).padStart(2,"0")+" "+stateNames[progress]),
+      element("code",op+" / "+id), element("span",t(...proofLabels[id])));
+    return item;
+  }));
+  const original = proofKey === "match";
+  txt("proof-command", original ? ".\\spanpaw.exe pipeline --file examples/prove-20.json" :
+    "python -B tools/check_proof.py .\\spanpaw.exe");
+  txt("proof-note",original ?
+    t("便携包根目录 · 运行命令将新建 request-20.jsonl。复制不会执行。","Kit root · Running this command creates request-20.jsonl. Copying never runs it.") :
+    t("在便携包根目录用 Python 3.11+ 实测全部五种场景。只改临时副本。","Run all five cases from the kit root with Python 3.11+. Only disposable copies change."));
+  txt("proof-plan",t("打开计划 ↗","Open plan ↗"));
+  txt("proof-guide",t("复验说明 ↗","Reproduce ↗"));
+  $("proof-guide").href=t("docs/pipeline.zh-CN.md#proof","docs/pipeline.md#proof");
+  clearTimeout(proofCopyTimer);
+  txt("proof-copy",t("复制命令","Copy command"));
+}
+$("proof-copy").addEventListener("click",async () => {
+  const content=$("proof-command").textContent;
+  try {
+    await navigator.clipboard.writeText(content);
+    if ($("proof-command").textContent !== content) return;
+    txt("proof-copy",t("已复制","Copied"));
+  } catch {
+    const selection=window.getSelection();
+    selection.selectAllChildren($("proof-command"));
+    txt("proof-copy",t("请手动复制","Copy selection"));
+  }
+  clearTimeout(proofCopyTimer);
+  proofCopyTimer=setTimeout(()=>txt("proof-copy",t("复制命令","Copy command")),2400);
+});
 const requests = [
   ["search", {resource:paths, contains:"web", locations:true, compact:true}],
   ["query", {resource:paths[3], where:["service = web","status >= 500"], select:["request","status","source_line"], compact:true}],
@@ -587,7 +830,7 @@ function render(){
   document.title = t("SpanPaw · 本地文件实验室","SpanPaw · Local file lab");
   setControl("language",Number(en));
   txt("kicker",t("本地文件实验室   /   CLI + MCP","Local file lab   /   CLI + MCP"));
-  txt("headline",t("从五份文件里，找出那一次 503。","Trace one HTTP 503 across five files."));
+  txt("headline",t("从一份事故报告，追到一行原始日志。","From one incident report to a single log line."));
   txt("intro",t("选择一个任务，查看已核验的结果，切换 CLI 命令和 MCP 参数。页面不会运行命令。",
     "Pick a task to see its recorded results. Switch between CLI commands and MCP arguments. This page never runs commands."));
   $("paths").setAttribute("aria-label",t("选择任务","Select a task"));
@@ -604,6 +847,7 @@ function render(){
     "Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders."));
   txt("offline",t("本地离线演示 · 样例为合成数据 · 页面不会运行命令或上传文件",
     "Offline demo · Synthetic examples · This page never runs commands or uploads files"));
+  renderProof();
   renderTask();
   comparisons();
   setupCosts();

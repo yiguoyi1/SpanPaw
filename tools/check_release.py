@@ -489,6 +489,24 @@ def rpc(command, cwd):
     return server["version"]
 
 
+def check_proof(app, exe, temp):
+    """Compare the five offline replay cards with actual CLI and MCP receipts."""
+    payload = subprocess.check_output(
+        [sys.executable, "-B", "tools/check_proof.py", exe, "--temp-dir", temp], cwd=app, timeout=100)
+    runs = json.loads(payload)
+    assert set(runs) == {"match", "cell", "id", "order", "exists"}
+    plan = json.loads((app / "examples/prove-20.json").read_bytes())
+    page = (app / "showcase.html").read_text("utf8")
+    marker = '<script id="proof-data" type="application/json">'
+    assert page.count(marker) == 1, "Missing proof replay"
+    shown = json.loads(page.split(marker)[1].split("</script>", 1)[0])
+    line = (app / "examples/traffic.jsonl").read_bytes().splitlines(keepends=True)[20]
+    assert line.endswith(b"\n") and len(line) == runs["match"]["bytes"]
+    assert shown == {"plan": plan, "runs": runs, "record": line[:-1].decode("utf8")}
+    for filename in ("README.md", "README.en.md", "docs/pipeline.md", "docs/pipeline.zh-CN.md", "showcase.html"):
+        assert "pipeline --file examples/prove-20.json" in (app / filename).read_text("utf8"), filename
+
+
 def check_trial_pack(app, exe, temp):
     """Use a fresh task root for each plan. Keep the grader outside it."""
     for case in ("incident", "multiline", "edit"):
@@ -740,6 +758,7 @@ def check(portable, temp, rebuilt=None):
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
                  interface, f"examples/agent-cost-v{package['version']}.json",
                  "examples/cross-format-counts.json", "examples/sheet-counts-v0.9.6.json",
+                 "examples/prove-20.json", "tools/check_proof.py",
                  "tools/compare_pipelines.py", "tools/compare_scaling.py", "tools/compare_sheet_counts.py", "tools/check_contract.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
                  "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
                  "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
@@ -788,6 +807,7 @@ def check(portable, temp, rebuilt=None):
                        cwd=app, stdout=subprocess.DEVNULL, check=True, timeout=15)
     # The documented checks also need to run entirely from the extracted kit.
     check_trial_pack(app, exe, temp)
+    check_proof(app, exe, temp)
     contract = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_contract.py", exe, "--temp-dir", temp], cwd=app, timeout=120))
     assert contract["sources"] == 9 and contract["counts"] == 54 and len(contract["routes"]) == 5
