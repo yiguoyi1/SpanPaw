@@ -1,5 +1,5 @@
 # CLI command or option	简体中文	English
-inspect	识别格式、编码、字段和可用视图	Identify the format, encoding, fields and available views
+inspect	识别格式、编码、字段与可用操作	Discover the format, encoding, fields and available operations
 sample	抽看前几条，判断后续怎么读	Preview a few items to choose a reading strategy
 read	按行、页、单元格、路径或字节读取，也能分页读完	Read by line, page, cell, path or byte, or page through a whole file
 search	搜索原文，取位置、上下文、首个命中或总数	Find literal text, positions, context, the first hit or a count
@@ -8,7 +8,7 @@ diff	按行或字节比较，保留变化位置和两侧值	Compare lines or byt
 write	新建文件或目录，原样导出，受保护地追加或替换	Create files or directories, export original bytes, append or replace with guards
 edit	预览、局部修改、另存和备份	Preview a targeted edit, save a copy or keep a backup
 next	从书签继续。MCP 用原调用的 cursor	Resume a bookmark. In MCP pass cursor to the original tool
-pipeline	复用原始片段并核验导出	Reuse source ranges and verify exports
+pipeline	复用原始片段、核验导出或对照多种格式的计数	Reuse ranges, verify exports or compare counts across formats
 mcp	以指定权限启动本地服务或打印客户端配置	Serve local tools under explicit grants or print client settings
 help	查看具体命令。用 help --agent 获取速查	Inspect one command or use help --agent for the short reference
 @	发现与读取	Discover and read
@@ -21,6 +21,7 @@ member	选一个 ZIP 成员或 gzip 名称，位置相对于解压内容	Select 
 sheet	按工作表名选择。默认读取第一张可见数据表	Choose a sheet by name. Reads default to the first visible worksheet
 fields	发现列名、JSON 路径和类型。核对覆盖范围	Discover column names, JSON paths and types. Check coverage
 sample-rows	JSONL 字段发现抽样 1–1000 行，默认 32	Sample 1–1000 JSONL rows to discover fields. Default 32
+capabilities	按格式和当前授权列出候选操作与限制	List candidate operations and limits for this format and tool access
 edit-hints	在允许编辑时查看适用的修改预览模板	Get a preview template when editing is allowed
 view	切换视图，例如 entries、sheets 或 bytes。取值随操作变化	Pick a supported view such as entries, sheets or bytes
 since	按 start、end 或检查点增量读取只追加的文件。下次把 checkpoint 传给 since	Poll an append-only file from start, end or a checkpoint. Reuse checkpoint as since
@@ -51,7 +52,7 @@ context	搭配 first，返回前后各 1–50 行	With first, include 1–50 sur
 offsets	可用时附原文区间，行和记录包含结束符	Include source spans where available. Lines and records include terminators
 locations	只要位置，省略值	Return positions without values
 packed	顺序读行从 first_line 起逐行返回字符串。搜索、记录、反向或带偏移时按 columns 返回数组。字节 diff 按绝对偏移合并稀疏差异	Forward lines start at first_line. Hits, records, reverse and offsets use arrays in columns order. Byte diffs group sparse changes by absolute offset
-compact	省略重复说明，保留定位与续读信息	Trim repeated metadata while retaining positions and continuation
+compact	保留定位和续读信息，流水线计数可用 source_ref 共用来源说明	Keep positions and continuation. Pipeline counts may share metadata via source_ref
 limit	限制每页条数或显示组数。默认值取决于操作	Cap page items or displayed groups. Defaults depend on the operation
 max-bytes	限制单份 JSON 回复的 UTF-8 字节，包含末尾换行	Cap UTF-8 bytes of one JSON reply, including the final newline
 max-tokens	按 o200k_base 限制一份回复。协议封装另计	Limit one reply using o200k_base. Protocol framing costs extra

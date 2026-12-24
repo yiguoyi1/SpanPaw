@@ -156,6 +156,9 @@ impl Input {
         self.encoding = None;
     }
 
+    pub(crate) fn in_write_root(&self, scope: &Scope) -> bool {
+        self.path.as_deref().is_some_and(|p| scope.can_create(p))
+    }
     pub fn member_bytes(&self) -> Option<&[u8]> {
         self.member.as_ref().map(|_| self.data.as_slice())
     }
@@ -495,6 +498,8 @@ impl Input {
                 .take(remaining as u64)
                 .read_to_end(&mut bytes);
             self.pos = base + bytes.len() as u64;
+            #[cfg(test)]
+            LOADED.set(LOADED.get() + (bytes.len() - ready) as u64);
             self.scan.charge((bytes.len() - ready) as u64)?;
             if read? != remaining {
                 return Err(Fault::conflict());

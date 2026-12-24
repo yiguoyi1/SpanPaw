@@ -134,7 +134,17 @@ def exercise_sample(request, project):
     lines = call(55, "io_read", {"lines": "2-4", "packed": True, "compact": True})
     require(lines["first_line"] == 2 and lines["items"] == full["text"].splitlines()[1:4],
             "Lost physical line positions")
+    book = call(56, "io_inspect", {"resource": "traffic.xlsx", "fields": True, "capabilities": True})
+    require(book["fields"]["status"] == ["number"] and book["sheet"] == "Requests"
+            and book["packed_views"]["read"] == ["records"] and "pipeline" not in book["operations"],
+            "Incorrect worksheet discovery or tool grants")
+    packed_book = call(57, "io_read", {"resource": "traffic.xlsx", "sheet": book["sheet"],
+                                       "view": book["packed_views"]["read"][0], "rows": "22", "packed": True})
+    require(packed_book["version"] == book["version"] and packed_book["columns"] == ["row", "value"]
+            and packed_book["items"][0][0] == 22 and packed_book["items"][0][1]["status"] == 503,
+            "The discovered layout does not reproduce the expected row")
     return {"rows": schema["rows_sampled"], **sample, "full_bytes": full["end"],
+            "packed_sheet": packed_book["sheet"],
             "packed_rows": len(packed["items"]), "first_line": lines["first_line"],
             "locations": positions, "changed_offsets": item["at"]["offsets"],
             "excel_row": row["at"]["row"], "slide": slides["items"][0]["at"]["slide"],
@@ -226,30 +236,43 @@ def exercise_edits(request, project):
                               "path": "/http/status", "json": "200", "output": "out/result.jsonl.gz"})
     require(gz["member"] == "traffic.jsonl" and gz["change_count"] == 1, "gzip edit mismatch")
     require((project / "out/result.jsonl.gz").is_file(), "Missing gzip output")
-    hints = call(45, "io_inspect", {"resource": sheet["resource"], "member": sheet["member"],
-                                      "edit_hints": True})
-    template = hints["edit_hint"]["preview"]
-    require(template["cells"] == "A1" and template["if_version"] == hints["version"]
-            and template["member"] == sheet["member"] and template["dry_run"]
-            and hints["archive_version"] != hints["version"], "Bad member hint")
+    # A read-only source can be copied, but an in-place template would be unusable.
+    ask = {"resource": sheet["resource"], "member": sheet["member"],
+           "edit_hints": True, "capabilities": True}
+    source_info = call(45, "io_inspect", ask)
+    hint = source_info["edit_hint"]
+    require(source_info["operations"]["edit"]["target"] == "output_only"
+            and "preview" not in hint and hint["write_root"] == "out" and "output" in hint["next"],
+            "Hint went outside the write grant")
     matched = call(46, "io_edit", dict(sheet, output="out/from-hint.zip",
-                                       if_version=template["if_version"], dry_run=True))
+                                        if_version=source_info["version"], dry_run=True))
     require(not matched["committed"] and matched["changes"][0]["cell"] == "C22"
             and not (project / "out/from-hint.zip").exists(), "Member version did not bind")
+    hints = call(47, "io_inspect", dict(ask, resource=sheet["output"]))
+    template = hints["edit_hint"]["preview"]
+    require(template["cells"] == "A1" and template["if_version"] == hints["version"]
+            and template["resource"] == sheet["output"] and template["member"] == sheet["member"]
+            and template["dry_run"] and hints["archive_version"] != hints["version"], "Bad member hint")
+    reviewed = dict(template, sheet=sheet["sheet"], cells="C22", json="503", show_changes=True)
+    del reviewed["text"]
+    reverted = call(48, "io_edit", reviewed)
+    require(not reverted["committed"] and reverted["changes"][0]["before"] == 200
+            and reverted["changes"][0]["after"] == 503 and status(49, sheet["output"]) == 200,
+            "Previewing the suggested edit changed the writable copy")
     note = "out/log.txt"
-    call(47, "io_write", {"resource": note, "text": "alpha beta"})
-    plan = call(48, "io_edit", {"resource": note, "replace": [["alpha", "甲"], ["beta", "乙"]],
+    call(50, "io_write", {"resource": note, "text": "alpha beta"})
+    plan = call(51, "io_edit", {"resource": note, "replace": [["alpha", "甲"], ["beta", "乙"]],
                                 "dry_run": True, "reuse": True, "compact": True})
     require(not plan["committed"] and plan["spans"] == [[0, 5, 3], [6, 10, 3]]
             and (project / note).read_bytes() == b"alpha beta", "Wrong saved preview")
     approval = {"resource": note, "reuse": True, "if_plan": plan["plan"], "verify": True}
-    verified = call(49, "io_edit", approval)
+    verified = call(52, "io_edit", approval)
     require(verified["committed"] and verified["verified"]
             and (project / note).read_bytes() == "甲 乙".encode(), "Wrong result on approval")
-    call(50, "io_edit", approval, "PLAN_EXPIRED")
+    call(53, "io_edit", approval, "PLAN_EXPIRED")
     return {"native": ["docx", "pdf", "pptx", "xlsx", "zip", "gzip", "png", "webp"],
             "verified_reuse": verified["verified"],
-            "member_hint": True,
+            "member_hint": True, "output_only_hint": True,
             "row": hit["row"], "edits": preview["change_count"], "restored_bytes": len(original),
             "blocked": ["ACCESS_DENIED", "PLAN_CONFLICT", "VERSION_CONFLICT", "PLAN_EXPIRED"]}
 
@@ -296,8 +319,29 @@ def exercise_counts(request, project, app):
     short = call(7, "io_pipeline", dict(plan, max_scan_bytes=2 * len(source)), "SCAN_LIMIT")
     require(short["state"] == "partial" and short["completed"] == 2 and short["failed"] == "web"
             and short["committed"] == [], "The third scan exceeded its budget")
-    require(target.read_bytes() == source, "The read-only sample changed")
+    compact = call(8, "io_pipeline", dict(plan, compact=True))["results"]
+    require(compact["failed"] == result["results"]["failed"] and all(
+        compact[key] == {"count": expected[key], "exact": True, "source_ref": "failed"}
+        for key in ("recent", "web")), "Count metadata references changed")
+    cross = json.loads((app / "examples/cross-format-counts.json").read_bytes())
+    names = ["traffic.jsonl", "traffic.jsonl.gz", "traffic.xlsx", "incident.zip"]
+    require([step["resource"] for step in cross["steps"]] == ["examples/" + n for n in names]
+            and all(step["op"] == "query" and step.get("count") for step in cross["steps"]),
+            "Unexpected cross-format plan")
+    for name in names[1:]:
+        shutil.copyfile(project / name, target.parent / name)
+    combined = call(9, "io_pipeline", cross)
+    outputs = combined["results"]
+    require(combined["completed"] == 4 and combined["committed"] == []
+            and set(outputs) == {"log", "gzip", "book", "member"}
+            and all(s["exact"] and s["count"] == 1 and s["version"] for s in outputs.values())
+            and outputs["book"]["sheets_not_scanned"] == 1
+            and outputs["member"]["member"] == "reports/traffic.xlsx",
+            "Cross-format counts or logical coverage changed")
+    require(all((target.parent / n).read_bytes() == (app / "examples" / n).read_bytes() for n in names),
+            "A read-only sample changed")
     return {"counts": counts, "same_version": True, "limited_after": short["completed"],
+            "compact_source": compact["web"]["source_ref"], "cross_format": len(outputs),
             "blocked": short["error"]["code"]}
 
 
@@ -423,7 +467,7 @@ if __name__ == "__main__":
     parser.add_argument("--exercise-edits", action="store_true",
                         help="Test guarded edits and undo in a disposable output folder via Codex")
     parser.add_argument("--exercise-counts", action="store_true",
-                        help="Check overlapping counts and a scan refusal with only query and pipeline")
+                        help="Check overlapping and cross-format counts, compact replies and a scan refusal")
     args = parser.parse_args()
     if args.exercise_counts and (args.exercise or args.exercise_edits):
         parser.error("Run the query,pipeline profile separately from other exercises")

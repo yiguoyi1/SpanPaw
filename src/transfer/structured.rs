@@ -50,7 +50,7 @@ impl Format {
     }
 }
 
-fn non_native(path: &str) -> bool {
+pub(crate) fn non_native(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|s| s.to_str())

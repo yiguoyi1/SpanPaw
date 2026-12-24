@@ -12,6 +12,8 @@
 Find a failed request in a PDF, trace it to an Excel cell and copy the original log record. SpanPaw runs locally from the command line or through an AI assistant.
 
 > **New in v0.9.5** · [Read just the new bytes in a log](#log-polling) · [Count overlapping filters in one pass](#shared-counts) · [Change ten bytes in a large file](#range-edit)
+>
+> **Local preview v0.9.6-dev.1** · [Check four sources with one command](#cross-format-counts). The downloads below are v0.9.5. Use the development kit or build this checkout for preview examples.
 
 **Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SpanPaw-v0.9.5-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.5/SHA256SUMS)
 
@@ -286,7 +288,7 @@ Word paragraph 14 mentions the service. PDF page 2 and slide 3 identify the requ
 
 | Task | CLI | MCP |
 | --- | --- | --- |
-| Identify the format, encoding, fields and available views | `inspect` | `io_inspect` |
+| Discover the format, encoding, fields and available operations | `inspect` | `io_inspect` |
 | Preview a few items to choose a reading strategy | `sample` | — |
 | Read by line, page, cell, path or byte, or page through a whole file | `read` | `io_read` |
 | Find literal text, positions, context, the first hit or a count | `search` | `io_search` |
@@ -295,7 +297,7 @@ Word paragraph 14 mentions the service. PDF page 2 and slide 3 identify the requ
 | Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
 | Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
-| Reuse source ranges and verify exports | `pipeline` | `io_pipeline` |
+| Reuse ranges, verify exports or compare counts across formats | `pipeline` | `io_pipeline` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
 
@@ -590,18 +592,36 @@ In the [read-only plan](examples/overlapping-counts.json), the last two steps pi
 
 Use `query --count-by` for groups on one field. For overlapping conditions, place compatible counts on the same file together. v0.9.5 can scan once. Budget the full input for each step. [How sharing and limits work](docs/pipeline.md#shared-counts)
 
+<a id="cross-format-counts"></a>
+
+### The log has one web failure. Does the workbook in the ZIP agree?
+
+**v0.9.6-dev.1 preview** · From the development kit root, check whether Excel stores `status` as a number or text. Then compare four sources in one read-only call.
+
+```powershell
+.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities
+.\spanpaw.exe pipeline --file examples/cross-format-counts.json
+.\spanpaw.exe pipeline --file examples/overlapping-counts.json --compact
+```
+
+1. `--fields --capabilities` identifies numeric `status` and lists `count` and `sheet` in `operations.pipeline.query`. `sheets_not_scanned:1` means a second worksheet remains unchecked. `packed_views.read` lists `records`, so use `read examples/traffic.xlsx --view records --packed` to pack workbook rows.
+2. The [plan](examples/cross-format-counts.json) counts requests with `service = web` and status ≥ 500 in JSONL, gzip, the `Requests` worksheet and its copy inside a ZIP. Expect **1** in each. `expect_count` stops the plan on a mismatch. Equal totals alone cannot identify the record. Check request 20 for that.
+3. The last command repeats the three counts above. `--compact` keeps **6, 2 and 1** and each `exact` flag. For `source_ref:"failed"`, look up the shared version and scope once in `results.failed`.
+
+[Counting worksheets, document text and archive members](docs/pipeline.md#document-counts)
+
 ### We use SpanPaw on this repository
 
-Use SpanPaw on its own repository. Locate the first mention of a cell in both languages, then read the token count straight from the benchmark JSON. Run at the root of the checkout or kit. For the v0.9.0 kit use `agent-interface-v0.9.0.json`.
+Use SpanPaw on its own repository. Locate the first mention of a cell in both languages, then read the token count straight from the benchmark JSON. Run at the root of the checkout or development kit. For the v0.9.5 kit use `agent-interface-v0.9.5.json`.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.5.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.6-dev.1.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 480 tokens in v0.9.5 and 429 in v0.9.0.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The brief measures 491 tokens in v0.9.6-dev.1 and 480 in v0.9.5.
 
 ### Let the agent send the text once
 
@@ -617,9 +637,11 @@ The first command locates the first mention of the cell in both files and report
 - **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
 - **Keep search positions and project columns.** Read search results in `columns` order. `[4,74,140,…]` locates line 4 at source bytes `[74,140)`. The first query item `[1,[0,503,"api"]]` gives row 1 and its values in `value_fields` order. A missing field keeps the object keyed so it remains distinct from `null`. Keep `--packed --compact` on later pages.
 - **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint. Check `changes_omitted` beyond eight preview entries. An error’s `edit_index` counts from 1 in input order.
-- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.5.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
+- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.6-dev.1.json), the approval request for 64 changes took a median **39 tokens**, including tool name and arguments.
 
 **Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
+
+**Verify the bytes and the intended result.** In v0.9.6-dev.1 add `verify:true` to an approved `edit` step, then have `search` assert that the new value occurs on exactly one line. The first check reads back the full result and compares its digest. The second tests the requested outcome. Check the IDs in `committed` before retrying. [Preview and verify in two calls](docs/pipeline.md#verified-change)
 
 [Two real requests](skills/query-local-files/references/writing.md) · [Measurements with rg, jq and Python](docs/benchmarks.md#agent-cost)
 
@@ -668,7 +690,7 @@ MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structu
 .\spanpaw.exe inspect examples/incident.zip --member reports/traffic.xlsx --edit-hints
 ```
 
-`edit_hint.preview` includes the member name, current version and `dry_run=true`. Replace the placeholders `A1` and `<text>` after reading the target. Save a copy with `--output` or keep the original with `--backup` when editing in place.
+`edit_hint.preview` includes the member name, current version and `dry_run=true`. Replace the placeholders `A1` and `<text>` after reading the target. Save a copy with `--output` or keep the original with `--backup` when editing in place. If MCP in v0.9.6-dev.1 reports `output_only`, follow `edit_hint.next` and preview a copy under the write root. The original stays unchanged.
 
 <details>
 <summary><strong>Edit Word, slides, PDF text, CSV, images or gzip</strong></summary>
@@ -1152,11 +1174,24 @@ These commands assume an existing `out` subdirectory inside `workspace`. They on
 2. Preview with `dry_run:true`. Include `show_changes:true` only when values can be shared. Check the location, count and output path. Stop for preview-only requests.
 3. After approval keep the arguments, remove `dry_run` and `show_changes`, and pass `plan` as `if_plan`. Verify `committed`, the output version and the saved contents. Inspect files after a conflict or interruption.
 
-CLI `--root` scopes paths. MCP defaults to read-only. The [50 tested skill examples](tools/check_skill.py) in v0.9.5 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.0 kit has 43.
+CLI `--root` scopes paths. MCP defaults to read-only. The [55 tested skill examples](tools/check_skill.py) in v0.9.6-dev.1 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.5 kit has 50.
 
 </details>
 
 ## Benchmarks
+
+### Do three counts need three passes through Excel?
+
+**v0.9.6-dev.1 preview** · Count failures, failures in the last 1,000 rows and web failures in a 25,000-row workbook. All readers returned **3,573, 144 and 1,190**. Compatible counts on one sheet can share a pass.
+
+| Return all three counts | Median | Input + structured result |
+| --- | ---: | ---: |
+| SpanPaw MCP, one plan | **41.82 ms** | 290 tokens |
+| SpanPaw MCP, three compact queries | 120.70 ms | 273 tokens |
+| Python zipfile + ElementTree | 128.51 ms | — |
+| Python openpyxl | 334.89 ms | — |
+
+**One call can still cost more tokens.** With `compact:true` the same plan sends the version and worksheet once, for **228 tokens** here. Timings use the ordinary plan. Windows, warm OS cache, 31 rounds. Both Python readers run one pass in a warm interpreter. No model time. [Samples](examples/sheet-counts-v0.9.6-dev.1.json) · [P95, method and reproduction](docs/benchmarks.md#sheet-counts)
 
 ### What reaches the model, and what stays on disk?
 
@@ -1255,18 +1290,18 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.9.5 entry point | Measured | When to use it |
+| v0.9.6-dev.1 entry point | Measured | When to use it |
 | --- | ---: | --- |
-| `help --agent` | **480 tokens** | 18 CLI templates |
-| `SKILL.md` | **685 tokens** | Tool choice, completion, approval and recovery |
+| `help --agent` | **491 tokens** | 18 CLI templates |
+| `SKILL.md` | **695 tokens** | Tool choice, completion, approval and recovery |
 | `--tools read` | **630 tokens** | Read by position |
 | `--tools read,search` | **1147 tokens** | Find a match and read its source |
-| Default MCP | **2287 tokens** | Five read-only tools |
-| Add `--write-root out` | **2928 tokens** | Create under an existing directory |
-| Also add `--allow-edit` | **3992 tokens** | All seven regular tools |
+| Default MCP | **2303 tokens** | Five read-only tools |
+| Add `--write-root out` | **2944 tokens** | Create under an existing directory |
+| Also add `--allow-edit` | **4008 tokens** | All seven regular tools |
 | With edit grants select only `--tools edit` | **976 tokens** | Preview, commit and verify through `io_edit` |
 
-Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 395 tokens with search or 591 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.5 snapshot](examples/agent-interface-v0.9.5.json) · [v0.9.0 snapshot](examples/agent-interface-v0.9.0.json) · [Agent reference](llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 458 tokens with search or 660 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.6-dev.1 snapshot](examples/agent-interface-v0.9.6-dev.1.json) · [v0.9.5 snapshot](examples/agent-interface-v0.9.5.json) · [Agent reference](llms.txt)
 
 </details>
 
@@ -1312,7 +1347,7 @@ For two exports and comparison, the pipeline cut three calls to one and **saved 
 
 Resident MCP, 11 rounds per task, excluding inference. **Fewer calls do not guarantee lower tool time.** For two JSONL exports the direct path copies the first output. The plan reuses the original selection. Use `write --where` for a single export.
 
-With `--write-root out --tools query,search,write,diff,pipeline --structured-only`, the `io_pipeline` tool definition costs 591 tokens. Two exports with comparison saved 148 tokens per task. If the definition is sent once, 4 such tasks cover that cost. References expire after each call. **A failure stops the plan and leaves earlier writes in place.** Inspect `committed` before retrying. [Methods and raw results](docs/benchmarks.md#v095) · [Grants and budgets](docs/pipeline.md)
+In the v0.9.5-dev.1 run, with `--write-root out --tools query,search,write,diff,pipeline --structured-only`, the `io_pipeline` tool definition cost 591 tokens. Two exports with comparison saved 148 tokens per task. If the definition is sent once, 4 such tasks cover that cost. References expire after each call. **A failure stops the plan and leaves earlier writes in place.** Inspect `committed` before retrying. [Methods and raw results](docs/benchmarks.md#v095) · [Grants and budgets](docs/pipeline.md)
 
 </details>
 

@@ -950,6 +950,14 @@ fn slides_unsupported_math_is_located_even_on_search_miss() {
     assert_eq!(v["count"], 0);
     assert_eq!(v["exact"], false);
     assert_eq!(v["math_omissions"], info);
+    let check = json!({"steps":[{"id":"test","op":"search","resource":"report.pptx",
+        "contains":"1234","count":true,"expect_count":0}]});
+    let err = decode(
+        &pipe(d, &["pipeline", "--stdin"], check.to_string().as_bytes()),
+        5,
+    );
+    assert_eq!(err["error"]["code"], "INCOMPLETE_EXTRACTION");
+    assert_eq!(err["failed"], "test");
     let miss = run(d, &["search", "report.pptx", "--contains", "missing"]);
     assert_eq!(miss["math_omissions"], info);
     assert!(run(d, &["read", "report.pptx", "--slides", "2"])

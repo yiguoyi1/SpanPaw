@@ -298,7 +298,34 @@ def check_downloads(root, repository, version):
             raise ValueError(f"Missing release downloads in {name}: {sorted(expected - links)}")
 
 
+def check_sheet_tables(root):
+    """Keep workbook timings and round-trip counts tied to the same recording."""
+    ref = "examples/sheet-counts-v0.9.6-dev.1.json"
+    data = json.loads((root / ref).read_bytes())
+    assert data["version"] == "0.9.6-dev.1" and data["rounds"] >= 21 and data["rows"] == 25000
+    assert data["verified"] == {"failed": 3573, "recent": 144, "web": 1190}
+    assert data["method"]["tokens"] == "o200k_base" and re.fullmatch("[a-f0-9]{64}", data["exe_sha256"])
+    report = (root / "docs/benchmarks.md").read_text("utf8")
+    for key in ("pipeline_cli", "pipeline_mcp", "three_cli", "three_mcp", "zip_xml", "openpyxl"):
+        stats = data["milliseconds"][key]
+        assert len(stats["samples"]) == data["rounds"] and all(s > 0 for s in stats["samples"])
+        assert f'| {stats["median"]:.2f} | {stats["p95"]:.2f} |' in report, key
+    for key, result in data["mcp_context"].items():
+        assert result["calls"] == (3 if key == "separate" else 1)
+        assert result["total_tokens"] == result["input_tokens"] + result["output_tokens"]
+        assert "| " + " | ".join(str(result[k]) for k in (
+            "calls", "input_tokens", "output_tokens", "total_tokens")) + " |" in report, key
+    for name in ("README.md", "README.en.md"):
+        page = (root / name).read_text("utf8")
+        assert ref in page and "examples/cross-format-counts.json" in page
+        for method in ("pipeline_mcp", "three_mcp", "zip_xml", "openpyxl"):
+            assert f'{data["milliseconds"][method]["median"]:.2f} ms' in page, (name, method)
+        for values in data["mcp_context"].values():
+            assert f'{values["total_tokens"]} token' in page, name
+
+
 def check_docs(root):
+    check_sheet_tables(root)
     check_example_tables(root)
     check_large_io_tables(root)
     pattern = re.compile(r"(?i)(?<![a-z0-9:/])[a-z]:[\\/]")
@@ -684,6 +711,17 @@ def check(portable, temp, rebuilt=None):
     assert targets in settings and json.loads(targets) == json.loads(settings)["targets"]
     server = (app / "server.json").read_bytes()
     assert server in targets and json.loads(server)["name"] == "server"
+    routes = cli("inspect", "examples/traffic.xlsx", "--capabilities", "--fields")
+    assert routes["operations"]["pipeline"]["query"] == ["count", "sheet"]
+    assert routes["fields"]["status"] == ["number"] and routes["sheets_not_scanned"] == 1
+    cross = cli("pipeline", "--file", "examples/cross-format-counts.json")
+    assert cross["completed"] == 4 and cross["committed"] == []
+    assert set(cross["results"]) == {"log", "gzip", "book", "member"}
+    assert all(r["count"] == 1 and r["exact"] and r["version"] for r in cross["results"].values())
+    assert cross["results"]["member"]["member"] == "reports/traffic.xlsx"
+    assert cross["results"]["book"]["sheet"] == "Requests"
+    compact = cli("pipeline", "--file", "examples/overlapping-counts.json", "--compact")
+    assert compact["results"]["web"]["source_ref"] == "failed"
     preview = cli("pipeline", "--file", "examples/preview-edits.json")
     assert preview["committed"] == [] and preview["results"]["update"]["change_count"] == 2
     assert preview["results"]["update"]["plan"] and preview["results"]["update"]["bytes_written"] == 0
@@ -700,7 +738,8 @@ def check(portable, temp, rebuilt=None):
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
                  interface, f"examples/agent-cost-v{package['version']}.json",
-                 "tools/compare_pipelines.py", "tools/compare_scaling.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
+                 "examples/cross-format-counts.json", "examples/sheet-counts-v0.9.6-dev.1.json",
+                 "tools/compare_pipelines.py", "tools/compare_scaling.py", "tools/compare_sheet_counts.py", "tools/check_contract.py", "docs/pipeline.md", "docs/pipeline.zh-CN.md",
                  "examples/verified-export.json", "examples/verified-utf16.json", "examples/verified-csv.json",
                  "examples/pipelines-v0.8.0-dev.1.json", "examples/crlf-windows.json", "docs/benchmarks.md",
                  "tools/compare_json_pages.py", "tools/compare_file_groups.py",
@@ -743,7 +782,7 @@ def check(portable, temp, rebuilt=None):
     # Catch a missing local Python import even when optional baseline tools are absent.
     for script in ("baselines", "workloads", "benchmark", "compare_pipelines", "compare_scaling",
                    "compare_json_pages", "compare_file_groups", "compare_overlap", "compare_routes", "compare_edits",
-                   "compare_large_io"):
+                   "compare_large_io", "compare_sheet_counts"):
         subprocess.run([sys.executable, "-B", f"tools/{script}.py", "--help"],
                        cwd=app, stdout=subprocess.DEVNULL, check=True, timeout=15)
     # The documented checks also need to run entirely from the extracted kit.

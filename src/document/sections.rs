@@ -1,8 +1,8 @@
 //! One pagination and search contract for logical PDF pages and PPTX
 //! slides. Retain only text already requested, never a PDF object graph.
 use crate::{
-    budget::Payload,
     contract::{Request, Span},
+    document::DocumentReply,
     error::{Fault, Result},
     extraction::{Cache, MAX_PARSED},
     page::{Page, Pos},
@@ -47,7 +47,7 @@ pub(crate) fn read<S: Sections>(
     req: &Request,
     span: Span,
     load: impl Fn() -> Result<S>,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     let kind = S::KIND;
     let pages = kind == "page";
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -77,7 +77,7 @@ pub(crate) fn read<S: Sections>(
             let end = span.end.min(count as u64);
             let mut index = page.resume.map_or(span.start, |p| p.index);
             let needle = req.s("contains");
-            let counting = req.args.contains_key("count");
+            let counting = req.counting();
             let mut blanks = 0u64;
             let mut math = super::Omitted::default();
             let mut forms = super::Omitted::default();
@@ -169,7 +169,11 @@ pub(crate) fn read<S: Sections>(
                 page.annotate(json!({(coverage):blanks}));
                 math.annotate(&mut page, "math_omissions", "slides");
                 forms.annotate(&mut page, "form_omissions", "pages");
-                return page.count_result(hits, math.total == 0 && forms.total == 0);
+                return Ok(DocumentReply::Count {
+                    page,
+                    total: hits,
+                    exact: math.total == 0 && forms.total == 0,
+                });
             }
             let result = page.gather(next)?;
             // A search across blank pages must not imply an OCR result.
@@ -178,7 +182,7 @@ pub(crate) fn read<S: Sections>(
             }
             math.annotate(&mut page, "math_omissions", "slides");
             forms.annotate(&mut page, "form_omissions", "pages");
-            page.finish(result)
+            page.finish(result).map(DocumentReply::Items)
         })
     }))
     .map_err(|_| Fault::data("Cannot decode PDF or slide text."))?

@@ -94,7 +94,7 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
     let mut input = resource.open(scan.clone(), req.encoding)?;
     let mut points = None;
     let mut visit = None;
-    let counting = req.args.contains_key("count") || req.s("count_by").is_some();
+    let counting = req.aggregate();
     let mut count_dialect = None;
     let outcome = (|| -> Result<Payload> {
         if let Some(mark) = req.s("since") {
@@ -111,22 +111,18 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
             return crate::image::read(&scope.extraction, req, &mut input, budget);
         }
         if crate::archive::listing(req, requested) {
-            return crate::archive::list(req, &mut input, budget);
+            return crate::archive::list(req, &mut input, budget)?.pack();
         }
-        if req.op == Op::Query
-            && crate::archive::zip_name(name)
-            && req.member().is_none()
-            && req.s("as").is_none()
-        {
-            return Err(Fault::arg(
-                "Select a ZIP member to query. List entry names with read first.",
-            ));
+        if req.op == Op::Query {
+            query::check_source(req)?;
         }
         if let Some(view) = office {
-            return crate::office::read(&scope.extraction, req, &mut input, budget, view, span);
+            return crate::office::read(&scope.extraction, req, &mut input, budget, view, span)?
+                .pack();
         }
         if let Some(view) = crate::document::view(req, requested) {
-            return crate::document::read(&scope.extraction, req, &mut input, budget, view, span);
+            return crate::document::read(&scope.extraction, req, &mut input, budget, view, span)?
+                .pack();
         }
         if req.args.contains_key("reverse") {
             let page = Page::new(req, budget, "lines", input.version.as_deref(), None)?;
@@ -267,7 +263,7 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
                 "lines"
             });
             Page::new(req, budget, view, input.version.as_deref(), None)?
-                .partial_count(req.s("count_by"), count_dialect)?
+                .partial_count(req.group_field(), count_dialect)?
         }
         other => other?,
     };
@@ -372,7 +368,7 @@ fn items(
     } else if let Some(hints) = &points {
         index = hints.seek(input, span.start)?;
     }
-    if let Some(field) = req.s("count_by") {
+    if let Some(field) = req.group_field() {
         let rows = records
             .as_mut()
             .ok_or_else(|| Fault::arg("Grouping requires records."))?;
@@ -400,7 +396,7 @@ fn items(
     let metadata = req.metadata_only();
     let mut counted = 0;
     if req.op == Op::Query
-        && req.args.contains_key("count")
+        && req.counting()
         && page.resume.is_none()
         && span.start == 0
         && span.end == u64::MAX
@@ -411,7 +407,7 @@ fn items(
         }
     } else if req.op == Op::Search
         && records.is_none()
-        && req.args.contains_key("count")
+        && req.counting()
         && page.resume.is_none()
         && span.start == 0
         && span.end == u64::MAX
@@ -532,7 +528,7 @@ fn items(
         }
         Ok(None)
     };
-    if req.args.contains_key("count") {
+    if req.counting() {
         page.count_after(counted, || next().map(|item| item.is_some()))
     } else {
         page.collect(next)
@@ -547,7 +543,7 @@ fn diff(
     right: &mut Input,
     req: &Request,
 ) -> Result<Payload> {
-    let packed = req.args.contains_key("packed");
+    let packed = req.packed();
     let unbounded_scan = req.num("max_scan_bytes").is_none();
     let initial = page.resume.unwrap_or_default();
     if page.resume.is_some() && (initial.index < span.start || initial.index >= span.end) {

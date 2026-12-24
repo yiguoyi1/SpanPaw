@@ -221,7 +221,7 @@ pub(super) fn read(req: &Request, page: &Page, input: &Input) -> Result<Payload>
         };
         return Ok(Some((pos, item)));
     };
-    if req.args.contains_key("count") {
+    if req.counting() {
         page.count(|| next().map(|item| item.is_some()))
     } else {
         page.collect(next)

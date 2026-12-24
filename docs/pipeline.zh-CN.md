@@ -42,6 +42,33 @@ spanpaw pipeline --file examples/overlapping-counts.json
 - 不同文件的独立计数可同时读取，单个并行窗口的输入合计不超过 64 MiB 和剩余预算。是否并行取决于文件大小、可用线程、引用和断言。两个较小的文件、有版本或数量约束的步骤、已有内部并行的较大 JSONL 查询会留在窗口之外。写入始终按计划顺序提交。
 - 发现错误前，后续独立读取可能已经开始。回执按计划顺序指出最先失败的步骤，不交付后续结果。先前的提交会保留。如果**读取权限**取决于前一步结论，请在这里拆成两次请求。多份文件没有共享快照。
 
+<a id="document-counts"></a>
+
+## v0.9.6-dev.1 · 核对日志和工作表
+
+在开发包或本次源码的根目录试用。下载的 v0.9.5 不含这些扩展。独立 `inspect` 的 `operations`、`limits` 可以帮助选择操作。在 MCP 中先确认 `io_pipeline` 和对应的步骤工具都已启用。
+
+```sh
+spanpaw inspect examples/traffic.xlsx --fields --capabilities
+spanpaw pipeline --file examples/cross-format-counts.json
+spanpaw pipeline --file examples/overlapping-counts.json --compact
+```
+
+[四份输入](../examples/cross-format-counts.json)查同一条件。第一步要求日志里恰有一条 Web 服务的 5xx 记录，另三步用 `expect_count:"log"` 核对 gzip、工作簿和 ZIP 里的 `reports/traffic.xlsx`。检查 `completed:4`、`committed:[]`，四个 `count` 都应为 1。这个断言只比较数量。要确认是同一次故障，还需要核对请求号。
+
+| 选择 | `count:true` 的单位 | 需要保留的范围信息 |
+| --- | --- | --- |
+| XLSX `query` 或 `search` | 匹配的数据行或含匹配单元格的行，每行最多一次 | `sheet` 默认第一张可见表，留意 `sheets_not_scanned`。公式只读缓存值 |
+| PDF、DOCX、PPTX `search` | 含匹配文本的页、正文段落、幻灯片 | `text_only:true`。查看 `pages_without_text` 或 `slides_without_text`，不包含 OCR |
+| ZIP `search` | 匹配的成员名 | 在步骤中指定 `member` 才会查询成员内容。gzip 可按文件名自动选择内容 |
+| 成员 `query` 或 `search` | 解压后按该格式计数 | 保存 `member`、`version` 和 `view`。解压后的坐标只对成员有效 |
+
+这些逻辑选区只支持计数。`return:"ref"` 需要原始文件的字节位置。要看实际内容和位置，单独调用 `query` 或 `search`。要复制容器的原始片段，用 `read` 的 `bytes`。即使 `exact:true`，没有文字的扫描页也可能有图片证据。已知提取缺失或文件名解码不确定导致计数不完整时，计划以 `INCOMPLETE_EXTRACTION` 停止。用独立 `search` 查看范围和缺失项。
+
+- **版本。** 成员步骤的 `if_version` 要用该成员自己的版本。`if_version_ref` 可引用同一成员，或先用计划里的 `inspect` 锁定外层文件的版本。不同成员的版本不能互换。
+- **共读。** 同一独立工作簿、同一 `sheet` 选项的连续 `query` 计数可以共读一次，筛选条件每组合计最多 64 个。连续的 `search` 计数也能共读。每步仍按完整文件扣减扫描额度，选择成员还计入解压后的字节。写入前会为后续结果预留回复空间。预算很小时明确写出 `sheet` 或缩小顶层 `return`，可减少未知表名的预留。
+- **精简回执。** `--compact` 或顶层 `compact:true` 可把重复的版本和范围换成 `source_ref`。例如 `results.web.source_ref` 为 `failed` 时，去 `results.failed` 取完整的来源信息。保留本项的 `count` 和 `exact`。引用只指向本次返回的更早完整结果，不会形成链。省略该选项时各项自带来源。它不能用作 `from_ref`。
+
 ## 可直接运行的例子
 
 在仓库或解压包根目录，先读下面的计划并确认可以新建 `failed.jsonl`。已有同名文件时会拒绝覆盖。Windows 便携包可将命令里的 `spanpaw` 换成 `.\spanpaw.exe`。
@@ -157,8 +184,8 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 | --- | --- |
 | `inspect` | 读文件大小和版本。完整字段发现仍用单独的 `inspect` |
 | `read` | 指定 `bytes:"0:128"`、`lines:"2-5"`、`rows:"2-5"` 或 JSON `path` 中的一种，并设 `return:"ref"`。字节从 0 开始，右端不含。行和记录从 1 开始，包含右端。范围不全就停止 |
-| `query` | 对 CSV、TSV、JSONL 或 JSON 对象数组筛选。可用 `where`、`array`、`pointers`、`as`、`delimiter`、`no_header`。返回引用或用 `count:true` 计数。普通 JSON 的引用限单个对象 |
-| `search` | 用 `contains` 字面匹配物理行，按行计数或保留原始整行引用。跨行 CSV 应用 `query` |
+| `query` | 对 CSV、TSV、JSONL 或 JSON 对象数组筛选。可用 `where`、`array`、`pointers`、`as`、`delimiter`、`no_header`。返回引用或用 `count:true` 计数。普通 JSON 的引用限单个对象。开发版的 XLSX 和成员见[逻辑计数](#document-counts) |
+| `search` | 用 `contains` 字面匹配物理行，按行计数或保留原始整行引用。跨行 CSV 应用 `query`。开发版的文档和 ZIP 见[逻辑计数](#document-counts) |
 | `write` | 通过 `from_ref` 创建新文件，可设 `expect_bytes`。零条命中拒绝创建。带表头的表格默认保留表头，`include_header:false` 可去掉。可先 `dry_run` 再单独传 `if_plan` |
 | `diff` | 指定 `other` 比较两个文件，或给出 `from_ref` 直接与选中的原始字节比较。表头策略须与导出一致。需要失败即停时设 `expect_equal:true`，否则查看 `equal` |
 | `edit` | 单次字面或 JSON 指针替换、`edits` 批次，或条件记录修改。预览后单独传 `if_plan`。文档、图片和压缩包仍用单独的 `edit` |
@@ -180,6 +207,8 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 `committed=[]`，`results.fix.bytes_written=0`。`results.fix.spans` 按原件中的位置返回 `[[34,43,7],[74,79,4]]`，每项是起点、右端（不含）和插入字节数。第一项对应输入的第二组替换。审批前先检查 `changes_omitted`，需要核对原文时才在预览中加 `show_changes:true`。若只要预览，到此停止。
 
+<a id="verified-change"></a>
+
 **预览、备份和确认写入**
 
 例如 `app.conf` 里只有一处 `workers=2`，并且允许修改和备份。MCP 还需启用 `edit`、`--allow-edit` 和正确的 `--write-root`。先提交只含预览的请求，确认可以显示片段时再用 `show_changes`。
@@ -190,14 +219,16 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 ]}
 ```
 
-核对 `results.change` 后，用实际返回的 `plan` 替换占位符。保留目标、选择条件和备份路径。预览和真实提交不能混在同一个计划里，所有预览都要选入返回结果。
+核对 `results.change` 后，用实际返回的 `plan` 替换占位符。保留目标、选择条件和备份路径。预览和真实提交不能混在同一个计划里，所有预览都要选入返回结果。 v0.9.6-dev.1 可在提交步骤加 `verify:true`。使用 v0.9.5 时去掉这个字段，保留后面的查询。
 
 ```json
 {"steps":[
-  {"id":"change","op":"edit","resource":"app.conf","old":"workers=2","new":"workers=4","backup":"before.conf","if_plan":"<reviewed plan>"},
+  {"id":"change","op":"edit","resource":"app.conf","old":"workers=2","new":"workers=4","backup":"before.conf","if_plan":"<reviewed plan>","verify":true},
   {"id":"verify","op":"search","resource":"app.conf","contains":"workers=4","count":true,"expect_count":1}
 ],"return":["change","verify"]}
 ```
+
+在开发版里，检查 `results.change.verified:true`，确认写出的全部内容与审核过的结果一致。`results.verify.count:1` 另行确认有一行包含目标设置。两步的版本应相同。`verify:true` 必须与 `if_plan` 一起使用，不能用于预览。每次验证会额外占用结果长度的扫描预算，即使结果未变也会回读。当前步预算不足会在发布前停止。
 
 每个文件都按原有机制暂存并检查版本。**失败即停，已提交的文件保留。** 例如两步已完成，第三步的数量断言失败时，回执可能包含以下字段。
 
@@ -205,7 +236,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 {"state":"partial","failed":"check","completed":2,"committed":["save"],"error":{"code":"MATCH_COUNT"}}
 ```
 
-先核对 `committed`、`failed`、`error.code` 和可能存在的 `backup`。极小预算下可能只保留这些关键信息，并用 `STEP_FAILED` 表示后续步骤失败。CLI 退出码 5 表示未完成，6 表示提交结果未知。遇到 `unknown` 要先检查失败目标及备份，不能据已提交列表推断失败目标没有写入。不要直接重跑整份计划。版本冲突后重新读取，确认内容和授权再处理。受控写入仍无法阻止外部进程在最后检查和重命名之间竞争。
+先核对 `committed`、`failed`、`error.code` 和可能存在的 `backup`。极小预算下可能只保留这些关键信息，并用 `STEP_FAILED` 表示后续步骤失败。CLI 退出码 5 表示未完成，6 表示发布或验证未确认。如果是 `VERIFY_FAILED`，文件已经发布，该步也在 `committed` 中，同时有 `verified:false`。遇到 `unknown` 要先检查失败目标及备份，不能据已提交列表推断失败目标没有写入。不要直接重跑整份计划。版本冲突后重新读取，确认内容和授权再处理。受控写入仍无法阻止外部进程在最后检查和重命名之间竞争。
 
 ## 边界
 

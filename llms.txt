@@ -8,6 +8,7 @@ Check `spanpaw --version` and `spanpaw help --agent`. Use a trusted binary with 
 
 - MCP paths are relative. Default MCP and MCPB are read-only. `spanpaw mcp --root examples --tools read,search --print-config --client codex` prints local settings. Limit tools to the task. Read `structuredContent` once.
 - `io_inspect` discovers fields. `io_read` lists directories or reads ranges. Locate with `io_search`, filter or count with `io_query`, compare with `io_diff`. Batch 1–64 independent paths under `resource` for inspect, read or search. Check each result.
+- When listed, ask `io_inspect` for `capabilities:true`. Check `packed_views` before asking for `packed`. In plans use `count:true` for worksheets, extracted text and archive members. Resolve a compact `source_ref` in `results` for version and coverage.
 - Map `io_query` to CLI `query` and `max_tokens` to `--max-tokens`. Pipes are CLI only.
 
 ## Try from the kit root

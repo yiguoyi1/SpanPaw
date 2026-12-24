@@ -1,26 +1,26 @@
 # SpanPaw · 性能复验 / Reproduce the benchmarks
 
-[中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Growing logs](#large-io) · [v0.9.5-dev.1](#v095) · [Pipeline](#pipeline) · [Paging & batches](#pages) · [Parallel reads](#overlap) · [Editing](#edits) · [Routes](#routes) · [Scaling](#scaling) · [Previews](#preview-cost)
+[中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Excel counts](#sheet-counts) · [Growing logs](#large-io) · [v0.9.5-dev.1](#v095) · [Pipeline](#pipeline) · [Paging & batches](#pages) · [Parallel reads](#overlap) · [Editing](#edits) · [Routes](#routes) · [Scaling](#scaling) · [Previews](#preview-cost)
 
 ## 当前接入开销 / Current interface costs
 
-[v0.9.5 快照](../examples/agent-interface-v0.9.5.json)记录正式版的帮助、Skill 和运行中的 MCP 清单。可另查 [v0.9.0](../examples/agent-interface-v0.9.0.json) 及 [v0.8.0](../examples/agent-interface-v0.8.0.json) 两份发行版快照。后文各组历史测试保留原始版本和程序摘要。
+[v0.9.6-dev.1 开发版快照](../examples/agent-interface-v0.9.6-dev.1.json)记录帮助、Skill 和运行中的 MCP 清单。已发布的版本见 [v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
 
-The [v0.9.5 snapshot](../examples/agent-interface-v0.9.5.json) covers the brief, skill and live MCP schemas of this release. See [v0.9.0](../examples/agent-interface-v0.9.0.json) and [v0.8.0](../examples/agent-interface-v0.8.0.json) for the release snapshots. Historical reports retain their build identifiers.
+The [v0.9.6-dev.1 preview snapshot](../examples/agent-interface-v0.9.6-dev.1.json) covers the brief, skill and live MCP schemas. See [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for release snapshots. Historical reports retain their build identifiers.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
-| `help --agent` | 480 | — |
-| `skills/query-local-files/SKILL.md` | 685 | — |
-| `llms.txt` | 775 | — |
+| `help --agent` | 491 | — |
+| `skills/query-local-files/SKILL.md` | 695 | — |
+| `llms.txt` | 834 | — |
 | `--tools read` | 630 | 97 |
 | `--tools query` | 564 | 73 |
 | `--tools read,search --structured-only` | 1147 | 97 |
-| 默认只读 / Default read-only | 2287 | 97 |
-| `--write-root out` | 2928 | 107 |
+| 默认只读 / Default read-only | 2303 | 97 |
+| `--write-root out` | 2944 | 107 |
 | `--write-root out --allow-edit --tools edit --structured-only` | 976 | 58 |
-| `--write-root out --allow-edit` | 3992 | 137 |
-| `--write-root out --tools query,diff,write,pipeline` | 2082 | 95 |
+| `--write-root out --allow-edit` | 4008 | 137 |
+| `--write-root out --tools query,diff,write,pipeline` | 2134 | 95 |
 
 MCP 各行统计 `tools/list` 的紧凑 UTF-8 JSON `tools` 数组。会话说明另计。未包含协议封装、调用结果或客户端添加的内容。前三行分别统计完整文本，包括末尾换行。
 
@@ -32,8 +32,8 @@ The same snapshot also measures the single `io_pipeline` object under two profil
 
 | 启动选项 / Server options | 字节 / Bytes | o200k_base |
 | --- | ---: | ---: |
-| `--tools search,pipeline --structured-only` | 1436 | 395 |
-| `--write-root out --tools query,search,write,diff,pipeline --structured-only` | 2199 | 591 |
+| `--tools search,pipeline --structured-only` | 1706 | 458 |
+| `--write-root out --tools query,search,write,diff,pipeline --structured-only` | 2499 | 660 |
 
 ```sh
 python -B tools/check_entrypoints.py ./target/release/spanpaw --tokens
@@ -45,9 +45,9 @@ By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to
 
 <a id="agent-cost"></a>
 
-## v0.9.5 · 完成一次任务要传多少文字？ / Tokens per task
+## v0.9.6-dev.1 · 完成一次任务要传多少文字？ / Tokens per task
 
-[原始结果 / Raw measurements](../examples/agent-cost-v0.9.5.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
+[原始结果 / Raw measurements](../examples/agent-cost-v0.9.6-dev.1.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.12.14
 
 ### 带行号的源码与带记录号的查询 / Numbered lines and records
 
@@ -58,17 +58,17 @@ The replay checks line numbers, blank lines, text and projected values before co
 | 样本 / Input | 条目 / Items | 对象 / Objects | 打包 / Packed | 标准工具 / Baseline |
 | --- | ---: | ---: | ---: | ---: |
 | `tools/check_examples.py` | 50 | 1037 | 620 | `rg` 616 |
-| `src/read.rs` | 50 | 957 | 557 | `rg` 551 |
+| `src/read.rs` | 50 | 958 | 558 | `rg` 551 |
 | `examples/traffic.jsonl` | 24 | 631 | 293 | `jq` 262 |
 
-将单页上限设为 350 token，下面每格按 **调用次数 / 任务总 token** 记录。续读时重发的命令和游标也计入。以 `src/read.rs` 为例，打包后不限页时只需 557，限制每页反而累计到 664。
+将单页上限设为 350 token，下面每格按 **调用次数 / 任务总 token** 记录。续读时重发的命令和游标也计入。以 `src/read.rs` 为例，打包后不限页时只需 558，限制每页反而累计到 666。
 
-With a 350-token reply cap, each cell shows **calls / total tokens** including follow-up commands and cursors. A cap limits a single reply. The packed Rust example costs 557 without the cap and 664 with it.
+With a 350-token reply cap, each cell shows **calls / total tokens** including follow-up commands and cursors. A cap limits a single reply. The packed Rust example costs 558 without the cap and 666 with it.
 
 | 样本 / Input | 对象 / Objects | 打包 / Packed |
 | --- | ---: | ---: |
-| `tools/check_examples.py` | 4 / 1325 | 2 / 728 |
-| `src/read.rs` | 4 / 1262 | 2 / 664 |
+| `tools/check_examples.py` | 4 / 1327 | 2 / 724 |
+| `src/read.rs` | 4 / 1256 | 2 / 666 |
 
 ### 同一查询在 MCP 中的两份内容 / One query over MCP
 
@@ -91,13 +91,13 @@ A synthetic guide uses the first N English descriptions and their existing Chine
 
 | 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 278 | 331 | 321 | 300 | 279 | 40 |
-| 8 | 553 | 888 | 836 | 599 | 535 | 40 |
-| 24 | 1017 | 1922 | 1771 | 1079 | 1004 | 40 |
-| 64 | 2175 | 4476 | 4087 | 2235 | 2165 | 40 |
+| 1 | 277 | 328 | 316 | 300 | 279 | 40 |
+| 8 | 552 | 885 | 835 | 598 | 534 | 40 |
+| 24 | 1011 | 1911 | 1758 | 1074 | 1001 | 39 |
+| 64 | 2204 | 4532 | 4148 | 2263 | 2193 | 39 |
 
-- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者相差 10 个 token。已有可复用脚本时，Python 的输入成本还能更低。
-- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by 10 tokens at 64 pairs. A preinstalled Python script can reduce input further.
+- Python 保留解释器状态，计两段代码和标准输出。它在同目录暂存、同步并替换，核对原件与结果字节。SpanPaw 计两次 `io_edit` 的名称、参数和各一次结构化结果，全部在批准时加 `verify:true`。64 处任务两者相差 11 个 token。已有可复用脚本时，Python 的输入成本还能更低。
+- Python retains state across two code cells. We count code and stdout. It stages, syncs, replaces and checks bytes. SpanPaw counts two `io_edit` requests and one structured answer each, with `verify:true` on approval. The two compact approaches differ by 11 tokens at 64 pairs. A preinstalled Python script can reduce input further.
 - `reuse` 只在同一 MCP 会话显式启用。节约来自无需重发修改内容。计划标识与文件版本会影响计数。真实工具发现、客户端封装、模型推理、重试、计费和磁盘耗时另计。
 - `reuse` is opt-in within one MCP session. It removes the repeated edit text. Plan IDs and versions affect counts. Discovery, client framing, inference, retries, billing and disk time are outside the task totals.
 
@@ -108,6 +108,53 @@ python -B tools/check_agent_cost.py ./target/release/spanpaw --rg rg --jq jq --r
 在源码目录可复验全部样本。便携包不含 `src/read.rs`，脚本会跳过这项。需要 Python 和 tiktoken，省略 `--rg` 或 `--jq` 即可跳过对应工具。
 
 Use a checkout for all samples. The kit omits `src/read.rs` and skips that case. The script needs Python and tiktoken. Omit `--rg` or `--jq` to skip either comparison.
+
+<a id="sheet-counts"></a>
+
+## v0.9.6-dev.1 · Excel 一次读取，三组计数 / Three counts on one worksheet
+
+[逐轮结果 / Samples](../examples/sheet-counts-v0.9.6-dev.1.json) · [脚本 / Reproduction](../tools/compare_sheet_counts.py) · Windows x64 · Python 3.12.14 · openpyxl 3.1.5
+
+工作簿有 381,456 字节，`Events` 表含 25,000 行数据。分别统计 `status >= 500`、其中 `id >= 24000`、其中 `service = web`。按生成规则独立计算预期值，每次都必须得到 **3,573、144、1,190**。每个读法预热一轮，再打乱顺序跑 31 轮。每轮重新打开工作簿，系统缓存已热，答案复核另计。
+
+The 381,456-byte workbook has 25,000 data rows on `Events`. Count `status >= 500`, then two overlapping subsets with `id >= 24000` or `service = web`. Each answer must match the generator-derived totals **3,573, 144 and 1,190**. Each reader has one warm-up followed by 31 shuffled rounds, a fresh workbook open and a warm OS cache. Validation runs outside the timer.
+
+| 方法 / Method | P50 ms | P95 ms |
+| --- | ---: | ---: |
+| SpanPaw MCP · 1 plan | 41.82 | 46.54 |
+| SpanPaw MCP · 3 queries | 120.70 | 128.69 |
+| SpanPaw CLI · 1 plan | 51.06 | 57.60 |
+| SpanPaw CLI · 3 queries | 149.22 | 157.24 |
+| Python zipfile + ElementTree | 128.51 | 143.94 |
+| Python openpyxl · read_only, data_only | 334.89 | 357.80 |
+
+CLI 每次调用启动一个进程。MCP 始终用同一条 stdio 会话，关闭提取缓存。计划用 `if_version_ref` 关联后两项，单查逐项返回版本。两种 Python 读法都在常驻解释器里一次遍历算完。`zipfile` 与 ElementTree 的组合仅适用于该样本的固定列序、内联字符串和无缺失值的结构。不能把这组结果外推到任意工作簿。
+
+Each CLI call starts a process. MCP keeps one stdio session with extraction caching disabled. The plan pins two steps with `if_version_ref`. Individual queries report versions separately. Both Python baselines traverse once in a warm interpreter. The ZIP/XML reader relies on this fixture’s column order, inline strings and complete rows. Results apply to this workload.
+
+| MCP · `o200k_base` | 调用 / Calls | 输入 / Input | 返回 / Output | 合计 / Total |
+| --- | ---: | ---: | ---: | ---: |
+| io_query × 3 · compact | 3 | 97 | 176 | 273 |
+| io_pipeline | 1 | 118 | 172 | 290 |
+| io_pipeline · compact | 1 | 122 | 106 | 228 |
+
+只计算工具名、参数和一次 `structuredContent`。不含工具清单、协议封装与模型决策。三种调用都返回全部三项，展开 `source_ref` 后与普通计划逐项比较。版本字符串会影响分词。耗时表里的计划使用默认回执，精简计划单独测传输量。
+
+Count only tool names, arguments and one copy of each `structuredContent`. Exclude discovery, protocol frames and model time. All forms return all three totals. Expanding `source_ref` must reproduce the full plan results. File versions affect tokenization. Timings cover the standard plan. The compact plan is measured separately for payload size.
+
+```sh
+python -B tools/compare_sheet_counts.py ./target/release/spanpaw --rounds 31 --tokens
+```
+
+### 先核对结果 / Check the answers independently
+
+[组合测试](../tools/check_contract.py)在隔离目录按固定种子生成数据，覆盖 9 种输入和每种 6 个筛选条件。对照 Python 计算的答案，分别检查单查、插入 `inspect` 隔开步骤、相邻共读、精简回执和隐藏首项。再用已审核的计划修改一条请求，核对原件备份、结果摘要和导出的原始字节。此处只测正确性。
+
+The [contract check](../tools/check_contract.py) uses deterministic fixtures in an isolated directory. It compares six counts on nine inputs with a Python oracle, using direct calls, separated steps, adjacent counts, compact replies and a hidden first result. Then it checks an approved edit, its original backup and a byte-exact export. This test does not measure speed.
+
+```sh
+python -B tools/check_contract.py ./target/release/spanpaw --seed 96
+```
 
 <a id="large-io"></a>
 

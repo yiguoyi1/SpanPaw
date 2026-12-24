@@ -42,6 +42,33 @@ Expect `completed=3`, `committed=[]`, and exact counts of **6, 2 and 1** with th
 - Independent counts on different files can overlap within a 64 MiB window and the remaining scan allowance. The scheduler considers file sizes, worker availability, references and assertions. Small pairs, guarded steps and large JSONL queries with their own workers stay out of this window. It never overlaps writes.
 - A later independent read can start before the first failure is known. The response identifies the first failing step in plan order. No later result is published. Earlier commits remain. If permission to **read** a file depends on a previous result, split the requests at that point. There is no shared snapshot of multiple files.
 
+<a id="document-counts"></a>
+
+## v0.9.6-dev.1 · Check a log against a workbook
+
+Run from the development kit or checkout root. These extensions require the preview. Standalone `inspect` reports `operations` and `limits` on request. For MCP, check that `io_pipeline` and each required tool are enabled.
+
+```sh
+spanpaw inspect examples/traffic.xlsx --fields --capabilities
+spanpaw pipeline --file examples/cross-format-counts.json
+spanpaw pipeline --file examples/overlapping-counts.json --compact
+```
+
+The [four-source plan](../examples/cross-format-counts.json) requires exactly one web 5xx in the log. The other steps use `expect_count:"log"` to check gzip, the workbook and `reports/traffic.xlsx` in the ZIP. Expect `completed:4`, `committed:[]` and four counts of 1. This checks totals only. Check the request ID to verify identity.
+
+| Selection | Unit of `count:true` | Scope to retain |
+| --- | --- | --- |
+| XLSX `query` or `search` | Matching data rows or rows with a matching cell, once per row | `sheet` defaults to the first visible sheet. Check `sheets_not_scanned`. Formulas use cached values |
+| PDF, DOCX or PPTX `search` | Matching pages, main-story paragraphs or slides | `text_only:true`. Check `pages_without_text` or `slides_without_text`. No OCR |
+| ZIP `search` | Matching entry names | Set `member` on the step to inspect content. Gzip can select its payload by filename |
+| Member `query` or `search` | Units of the decoded format | Keep `member`, `version` and `view`. Decoded positions refer to the member only |
+
+These logical selections support counts only. `return:"ref"` requires original file byte ranges. Use a direct `query` or `search` for content and locations, or `read` with `bytes` to copy part of the physical container. Even with `exact:true`, a textless scan may contain visual evidence. If known omissions or uncertain name decoding make a count incomplete, the plan stops with `INCOMPLETE_EXTRACTION`. Check standalone `search` for details.
+
+- **Versions.** On a member step, supply the member’s own `if_version`. Use `if_version_ref` with the same member or with an earlier plan `inspect` of the outer file. Versions from different members are never interchangeable.
+- **Shared scan.** Consecutive `query` counts on one standalone workbook and the same `sheet` option can share a pass with up to 64 predicates per group. Consecutive `search` counts can also share a pass. Each step charges the full file, plus decoded bytes for a selected member. Before publication SpanPaw reserves reply space for later results. For a tight budget name the `sheet` or narrow the top-level `return` to avoid reserving space for an unknown sheet name.
+- **Compact receipts.** `--compact` or top-level `compact:true` may replace repeated version and coverage with `source_ref`. If `results.web.source_ref` is `failed`, use `results.failed` for the source details. Keep the local `count` and `exact`. A pointer goes directly to an earlier full result in this reply. Omit the option for self-contained counts. A `source_ref` cannot serve as `from_ref`.
+
 ## Run the example
 
 Start in the repository or extracted kit root. Review the plan below and make sure creating `failed.jsonl` is authorized. Creation refuses an existing name. In the Windows portable kit use `.\spanpaw.exe` for `spanpaw`.
@@ -157,8 +184,8 @@ Supply a unique `id` of 1–32 ASCII letters, digits, underscores or hyphens, an
 | --- | --- |
 | `inspect` | File size and version. Use the standalone command for field discovery |
 | `read` | Use `return:"ref"` with `bytes:"0:128"`, `lines:"2-5"`, `rows:"2-5"` or a JSON `path`. Bytes are zero-based and end-exclusive. Lines and rows are one-based and inclusive. Incomplete ranges fail |
-| `query` | Filter CSV, TSV, JSONL or a JSON array of objects. Supports `where`, `array`, `pointers`, `as`, `delimiter` and `no_header`. Choose a reference or `count:true`. JSON arrays require exactly one match for a reference |
-| `search` | Literal `contains` on physical lines. Count matching lines or keep a reference to the full lines. Use `query` for multiline CSV |
+| `query` | Filter CSV, TSV, JSONL or a JSON array of objects. Supports `where`, `array`, `pointers`, `as`, `delimiter` and `no_header`. Choose a reference or `count:true`. JSON arrays require exactly one match for a reference. See [worksheet and member counts](#document-counts) in the preview |
+| `search` | Literal `contains` on physical lines. Count matching lines or keep a reference to the full lines. Use `query` for multiline CSV. See [document and archive counts](#document-counts) in the preview |
 | `write` | Create from `from_ref`, optionally checking `expect_bytes`. Zero matches refuse creation. Keep the CSV/TSV header by default or set `include_header:false`. A `dry_run` can precede a separate `if_plan` request |
 | `diff` | Compare bytes against `other` or directly against `from_ref`. Use the same header setting as the export. Set `expect_equal:true` to stop on differences, otherwise inspect `equal` |
 | `edit` | One literal or JSON Pointer change, a list in `edits`, or a conditional record edit. Supply a reviewed `if_plan` in a separate call. Use standalone `edit` for documents, images and archives |
@@ -180,6 +207,8 @@ On selections, `expect_count` accepts a nonnegative integer or an earlier select
 
 Expect `committed=[]` and `results.fix.bytes_written=0`. The spans in `results.fix.spans` are `[[34,43,7],[74,79,4]]` in source order. Each gives the start, exclusive end and number of inserted bytes. The first span corresponds to the second input pair. Check `changes_omitted` before approval. Add `show_changes:true` to the preview only if you need to see the source text. Stop here for a preview-only request.
 
+<a id="verified-change"></a>
+
 **Preview, backup and approved write**
 
 Suppose `app.conf` contains exactly one `workers=2`, and the edit and backup are authorized. MCP also requires `edit`, `--allow-edit` and an appropriate `--write-root`. Start with the preview alone. Use `show_changes` only when sharing excerpts is permitted.
@@ -190,14 +219,16 @@ Suppose `app.conf` contains exactly one `workers=2`, and the edit and backup are
 ]}
 ```
 
-Review `results.change`. Replace the placeholder below with its actual `plan`. Keep the target, selectors and backup path unchanged. Return every preview and issue commits in a separate request.
+Review `results.change`. Replace the placeholder below with its actual `plan`. Keep the target, selectors and backup path unchanged. Return every preview and issue commits in a separate request. v0.9.6-dev.1 supports `verify:true` on the commit step. On v0.9.5 omit that field and keep the search.
 
 ```json
 {"steps":[
-  {"id":"change","op":"edit","resource":"app.conf","old":"workers=2","new":"workers=4","backup":"before.conf","if_plan":"<reviewed plan>"},
+  {"id":"change","op":"edit","resource":"app.conf","old":"workers=2","new":"workers=4","backup":"before.conf","if_plan":"<reviewed plan>","verify":true},
   {"id":"verify","op":"search","resource":"app.conf","contains":"workers=4","count":true,"expect_count":1}
 ],"return":["change","verify"]}
 ```
+
+In the preview build, `results.change.verified:true` confirms a full readback of the planned result. Separately, `results.verify.count:1` confirms that one line contains the requested value. Both versions should agree. Use `verify:true` with `if_plan` only on approval. Each readback charges the full result length even for an unchanged result. Insufficient allowance for that step stops it before publication.
 
 Each file uses the existing staged publication and version checks. **An error stops execution and leaves earlier commits in place.** An unexpected count on the third step can produce the following fields.
 
@@ -205,7 +236,7 @@ Each file uses the existing staged publication and version checks. **An error st
 {"state":"partial","failed":"check","completed":2,"committed":["save"],"error":{"code":"MATCH_COUNT"}}
 ```
 
-Check `committed`, `failed`, `error.code` and any `backup`. A tight reply cap may leave just the essential fields and a generic `STEP_FAILED` code. CLI exit 5 means incomplete work. Exit 6 means the commit is uncertain. On `unknown`, inspect the failed destination and backup even when the ID is absent from the confirmed list. Avoid replaying the whole plan. Reinspect after a conflict. Other processes can race the final path check and rename.
+Check `committed`, `failed`, `error.code` and any `backup`. A tight reply cap may leave just the essential fields and a generic `STEP_FAILED` code. CLI exit 5 means incomplete work. Exit 6 signals uncertainty about publication or verification. With `VERIFY_FAILED`, the edit was published and its ID appears in `committed` with `verified:false`. On `unknown`, inspect the failed destination and backup even when the ID is absent from the confirmed list. Avoid replaying the whole plan. Reinspect after a conflict. Other processes can race the final path check and rename.
 
 ## Limits
 

@@ -1,6 +1,7 @@
 //! Bounded file operations with local, versioned references. The CLI and MCP
 //! share exactly the same plan parser, grants and in-process executor.
 mod counts;
+mod logical;
 mod plan;
 mod run;
 
@@ -61,6 +62,12 @@ fn arguments(cmd: Command) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Read the JSON plan from stdin"),
         )
+        .arg(
+            Arg::new("compact")
+                .long("compact")
+                .action(ArgAction::SetTrue)
+                .help("Reuse an earlier returned count's source metadata via source_ref"),
+        )
         .group(
             ArgGroup::new("source")
                 .args(["file", "stdin"])
@@ -120,6 +127,12 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
         budget.validate()?;
         let scope = Scope::open(root, false, None)?;
         let mut args = load(&scope, opts)?;
+        if opts.get_flag("compact") {
+            if args.get("compact").is_some_and(|v| !v.is_boolean()) {
+                return Err(Fault::arg("Expected true or false for compact."));
+            }
+            args.insert("compact".into(), true.into());
+        }
         for (k, v) in caps {
             if args.get(&k).is_some_and(|n| !n.is_u64()) {
                 return Err(Fault::arg("Expected nonnegative integer budgets."));
@@ -148,28 +161,30 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
     let operations: Vec<_> = tools.iter().map(|op| op.name()).collect();
     let id = json!({"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$"});
     let mut fields = json!({"id":id,"op":{"type":"string","enum":operations},"resource":{"type":"string","minLength":1}});
+    use crate::contract::{StepKind::*, Type};
     for &op in tools {
-        for &key in plan::keys(op) {
-            fields[key] = match key {
-                "edits" => crate::mcp::edits_schema(false),
-                "replace" => crate::mcp::pairs_schema(),
-                "count" | "include_header" | "no_header" | "pointers" | "expect_equal"
-                | "dry_run" | "show_changes" | "compact" => json!({"type":"boolean"}),
-                "expect_bytes" | "expect_matches" => json!({"type":"integer","minimum":0}),
-                "where" => {
+        for &(key, kind) in op.step_fields() {
+            fields[key] = match kind {
+                Argument(Type::Edits) => crate::mcp::edits_schema(false),
+                Argument(Type::Pairs) => crate::mcp::pairs_schema(),
+                Argument(Type::Switch) => json!({"type":"boolean"}),
+                Argument(Type::Number) => json!({"type":"integer","minimum":0}),
+                Argument(Type::Conditions) => {
                     json!({"type":"array","minItems":1,"items":{"type":["string","object"]}})
                 }
-                "expect_count" => json!({"oneOf":[id,{"type":"integer","minimum":0}]}),
-                "return" => json!({"const":"ref"}),
-                "from_ref" | "if_version_ref" => id.clone(),
-                _ => json!({"type":"string"}),
+                Argument(Type::Fields) => json!({"type":"array","items":{"type":"string"}}),
+                Argument(Type::String) => json!({"type":"string"}),
+                CountOrId => json!({"oneOf":[id,{"type":"integer","minimum":0}]}),
+                Ref => json!({"const":"ref"}),
+                SourceId => id.clone(),
             };
         }
     }
     let mut properties = json!({
         "steps":{"type":"array","minItems":1,"maxItems":plan::MAX_STEPS,"items":{
             "type":"object","required":["id","op","resource"],"properties":fields,"additionalProperties":false}},
-        "return":{"type":"array","minItems":1,"maxItems":plan::MAX_STEPS,"uniqueItems":true,"items":id}
+        "return":{"type":"array","minItems":1,"maxItems":plan::MAX_STEPS,"uniqueItems":true,"items":id},
+        "compact":{"type":"boolean","description":"Counts can reuse a returned ID's version and coverage via source_ref."}
     });
     for (key, _, _) in LIMITS {
         properties[key] = json!({"type":"integer","minimum":1});
@@ -190,14 +205,14 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
         help.push_str(" read selects bytes, lines, rows or JSON path with return:'ref'.");
     }
     if tools.contains(&Op::Query) || tools.contains(&Op::Search) {
-        help.push_str(" Use count:true or return:'ref' for");
+        help.push_str(" Choose count:true or return:'ref'.");
         if tools.contains(&Op::Query) {
-            help.push_str(" query (CSV/TSV/JSONL or JSON array, one object per array ref)");
+            help.push_str(" Query CSV/TSV/JSONL or JSON arrays (one object per array ref). XLSX query takes count only.");
         }
         if tools.contains(&Op::Search) {
-            help.push_str(" search (lines)");
+            help.push_str(" Search lines. PDF/DOCX/PPTX/XLSX text and ZIP names take count only.");
         }
-        help.push_str(". expect_count checks a number or prior ID. Adjacent counts can share reads. Budget each pass.");
+        help.push_str(" Optional XLSX sheet. ZIP member and gzip take count only. expect_count checks a number or earlier ID. Budget each pass even for shared scans.");
     }
     if tools.contains(&Op::Diff) {
         help.push_str(" diff checks bytes against other or from_ref.");
@@ -206,7 +221,7 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
         help.push_str(" write from_ref creates files with table headers by default.");
     }
     if edit {
-        help.push_str(" edit takes replace pairs [old,new], edits or record filters. Preview with dry_run. Apply separately with if_plan.");
+        help.push_str(" edit takes replace pairs [old,new], edits or record filters. Preview with dry_run. Apply separately with if_plan. Add verify for full readback.");
     }
     if writes {
         help.push_str(" Reopened outputs are version-checked. Stops without rollback. Check committed before retrying.");

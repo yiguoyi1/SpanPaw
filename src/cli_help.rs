@@ -47,7 +47,7 @@ pub fn operation(op: Op) -> &'static str {
         Op::Inspect => concat!(
             "Discover names and types before choosing a filter\n",
             example!("inspect examples/traffic.jsonl --fields"),
-            example!("inspect examples/jobs.csv examples/traffic.xlsx"),
+            example!("inspect examples/jobs.csv examples/traffic.xlsx --capabilities"),
             "CSV assumes a header. Use --no-header if the first row is data.\n",
             "Check coverage and truncated before assuming a field is missing.",
         ),
@@ -135,6 +135,8 @@ pub const MCP: &str = concat!(
 pub const PIPELINE: &str = concat!(
     "Count overlapping filters without creating files. Expect 6, 2 and 1.\n",
     example!("pipeline --file examples/overlapping-counts.json"),
+    "\nCheck a web failure in JSONL, gzip, XLSX and a zipped workbook.\n",
+    example!("pipeline --file examples/cross-format-counts.json"),
     "\nReview the next example first. It creates failed.jsonl and verifies\n",
     "its bytes against six selected records. All paths are relative to --root.\n",
     example!("pipeline --file examples/verified-export.json"),
@@ -148,6 +150,8 @@ pub const PIPELINE: &str = concat!(
 ],"return":["save","check"]}"#,
     "\n\nUse count:true or return:\"ref\" for a query or line search. A reference\n",
     "lasts one call. Top-level return selects results (default last step).\n",
+    "For worksheets, document text, ZIP names or members use count:true only.\n",
+    "--compact can share count metadata via source_ref in the returned results.\n",
     "Adjacent counts on one input may share a scan. Independent counts may\n",
     "overlap. Budget one full pass per count. Results follow plan order.\n",
     "Preview edits first. Send a reviewed if_plan in a separate request.\n",

@@ -23,6 +23,7 @@ struct Counts {
 struct Reduction {
     counts: Counts,
     first: Option<(Pos, Item)>,
+    additional: Vec<Result<u64>>,
 }
 
 struct Stored {
@@ -66,15 +67,7 @@ pub(super) fn read(
 ) -> Result<Payload> {
     let records = view == "records";
     let first = req.args.contains_key("first");
-    let reduce = || -> Result<(Value, Reduction)> {
-        let mut pkg = Package::new(data)?;
-        let source = Book::open(&mut pkg)?.select(&mut pkg, req)?;
-        let result = pkg.decode_part(&source.sheet.path, first || rect.last <= 256, |xml| {
-            scan(&xml, &source.shared, req, records, span, rect)
-        })?;
-        let metadata = source.sheet.metadata(source.sheet_count);
-        Ok((metadata, result))
-    };
+    let reduce = || reduce(data, &[req], records, span, rect);
     // Never reuse an early stop as a statistic, a table or proof of uniqueness.
     if first {
         let (metadata, mut selection) = reduce()?;
@@ -110,20 +103,61 @@ pub(super) fn read(
     })
 }
 
+/// Only counts on the same sheet and view can be grouped. Resolve column
+/// names once per filter and keep later errors attached to their own step.
+pub(crate) fn pipeline_counts(
+    data: &[u8],
+    requests: &[&Request],
+) -> Result<crate::office::SheetCounts> {
+    let records = requests[0].op == crate::contract::Op::Query;
+    let (mut coverage, result) = reduce(data, requests, records, Span::ALL, Rect::parse(None)?)?;
+    coverage["view"] = if records { "records" } else { "cells" }.into();
+    let totals = std::iter::once(Ok(result.counts.total))
+        .chain(result.additional)
+        .collect();
+    Ok(crate::office::SheetCounts { coverage, totals })
+}
+
+fn reduce(
+    data: &[u8],
+    requests: &[&Request],
+    records: bool,
+    span: Span,
+    rect: Rect,
+) -> Result<(Value, Reduction)> {
+    let req = requests[0];
+    let mut pkg = Package::new(data)?;
+    let source = Book::open(&mut pkg)?.select(&mut pkg, req)?;
+    let prefix = req.args.contains_key("first") || rect.last <= 256;
+    let result = pkg.decode_part(&source.sheet.path, prefix, |xml| {
+        scan(&xml, &source.shared, requests, records, span, rect)
+    })?;
+    Ok((source.sheet.metadata(source.sheet_count), result))
+}
+
 fn scan(
     xml: &[u8],
     shared: &[String],
-    req: &Request,
+    requests: &[&Request],
     records: bool,
     span: Span,
     rect: Rect,
 ) -> Result<Reduction> {
+    let (req, rest) = requests.split_first().expect("at least one reduction");
     let header = OnceCell::new();
     let mut known = Vec::new();
     let mut plan = None::<Plan>;
     let mut group = None;
-    let group_by = req.s("count_by");
+    let group_by = req.group_field();
     let mut result = Reduction::default();
+    let mut other_plans = Vec::new();
+    let other_needles = rest
+        .iter()
+        .filter_map(|r| r.s("contains").map(Finder::new))
+        .collect::<Vec<_>>();
+    result
+        .additional
+        .extend(other_needles.iter().map(|_| Ok(0)));
     let counts = &mut result.counts;
     let first_only = req.args.contains_key("first");
     let needle = req.s("contains").map(Finder::new);
@@ -137,6 +171,15 @@ fn scan(
                 let parsed = Header::parse(first)?;
                 known = parsed.known;
                 plan = Some(Plan::new(req, &parsed.names)?);
+                for query in rest {
+                    match Plan::new(query, &parsed.names) {
+                        Ok(filter) => {
+                            other_plans.push((result.additional.len(), filter));
+                            result.additional.push(Ok(0));
+                        }
+                        Err(fault) => result.additional.push(Err(fault)),
+                    }
+                }
                 if let Some(field) = group_by {
                     // Plan::new has verified the requested name.
                     group = parsed
@@ -150,11 +193,22 @@ fn scan(
             }
             validate_columns(row, &known)?;
         }
-        if row.number <= span.start
-            || row.number > span.end
-            || needle
-                .as_ref()
-                .is_some_and(|n| !row.cells.iter().any(|c| contains_scalar(&c.value, n)))
+        if row.number <= span.start || row.number > span.end {
+            return Ok(false);
+        }
+        for (i, filter) in &other_plans {
+            if filter.matches(|col| row.get(col)) {
+                *result.additional[*i].as_mut().expect("valid filter") += 1;
+            }
+        }
+        for (finder, total) in other_needles.iter().zip(&mut result.additional) {
+            if row.cells.iter().any(|c| contains_scalar(&c.value, finder)) {
+                *total.as_mut().expect("literal") += 1;
+            }
+        }
+        if needle
+            .as_ref()
+            .is_some_and(|n| !row.cells.iter().any(|c| contains_scalar(&c.value, n)))
             || plan
                 .as_ref()
                 .is_some_and(|p| !p.matches(|col| row.get(col)))

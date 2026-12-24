@@ -1,4 +1,5 @@
 mod aggregate;
+pub(super) use aggregate::pipeline_counts;
 mod cells;
 pub(super) mod update;
 
@@ -78,7 +79,7 @@ impl Book {
                         (2, b"sheets") => list = true,
                         (3, b"sheet") if list => {
                             let name = t.required(b"name")?;
-                            if name.len() > 1024 || !names.insert(name.clone()) {
+                            if name.len() > super::MAX_SHEET_NAME || !names.insert(name.clone()) {
                                 return Err(bad());
                             }
                             let visibility = t
@@ -302,7 +303,7 @@ fn load_table(
 }
 
 pub(crate) struct Schema {
-    pub name: String,
+    pub coverage: Value,
     pub fields: Vec<(String, BTreeSet<&'static str>)>,
     pub rows: usize,
 }
@@ -327,7 +328,7 @@ pub(super) fn fields(
         .map(|(i, n)| (n.to_owned(), std::mem::take(&mut types[usize::from(i)])))
         .collect();
     Ok(Schema {
-        name: table.sheet.name.clone(),
+        coverage: table.sheet.metadata(table.sheet_count),
         fields,
         rows: table.rows.len() - 1,
     })
@@ -378,10 +379,7 @@ pub(super) fn read(
     // A record range still needs the header. Nothing after its physical
     // last row can alter a value within the requested range.
     rect.last = rect.last.min(span.end);
-    if req.s("count_by").is_some()
-        || req.args.contains_key("count")
-        || req.args.contains_key("first") && page.resume.is_none()
-    {
+    if req.aggregate() || req.args.contains_key("first") && page.resume.is_none() {
         return aggregate::read(cache, data, req, page, view, span, rect);
     }
     let table = load_table(cache, data, req, rect)?;

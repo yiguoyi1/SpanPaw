@@ -25,6 +25,34 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+/// Share actionable routing errors between standalone queries and plan
+/// validation. An explicit record format still allows an unusual suffix.
+pub(crate) fn check_source(req: &Request) -> Result<()> {
+    if req.s("as").is_some() {
+        return Ok(());
+    }
+    if crate::archive::zip_name(req.resource()) && req.member().is_none() {
+        return Err(Fault::arg(
+            "Select a ZIP member to query. List entry names with read first.",
+        ));
+    }
+    let name = req.logical_name();
+    if crate::document::is_docx(name)
+        || crate::document::is_pdf(name)
+        || crate::office::format(name) == Some("pptx")
+    {
+        return Err(Fault::unsupported(
+            "Use search with a literal and count for document text. Query needs records.",
+        ));
+    }
+    if crate::image::change::supported(name) {
+        return Err(Fault::unsupported(
+            "Use read with max_edge (--max-edge) for an image preview or ocr for text. Query needs records.",
+        ));
+    }
+    Ok(())
+}
+
 fn malformed(err: serde_json::Error, where_: &str) -> Fault {
     Fault::data(format!(
         "Malformed JSON in {where_} at line {}, column {}.",
@@ -373,7 +401,7 @@ impl Records {
             .flatten()
             .map(|f| f.as_str().unwrap_or_default().to_owned())
             .collect::<Vec<_>>();
-        if let Some(field) = req.s("count_by") {
+        if let Some(field) = req.group_field() {
             projection.push(field.to_owned());
         }
         if req.args.contains_key(projection_key) {

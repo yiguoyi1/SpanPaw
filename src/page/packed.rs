@@ -18,7 +18,7 @@ pub(super) enum Layout<'a> {
 }
 
 pub(super) fn describe(req: &Request, view: &str, base: &mut Value) -> Result<bool> {
-    if req.op == Op::Diff || !req.args.contains_key("packed") {
+    if req.op == Op::Diff || !req.packed() {
         return Ok(false);
     }
     let reverse = req.args.contains_key("reverse");
@@ -33,6 +33,7 @@ pub(super) fn describe(req: &Request, view: &str, base: &mut Value) -> Result<bo
         "lines" if reverse => "from_end",
         "lines" => "line",
         "records" => "row",
+        "cells"|"sheets" => return Err(Fault::arg("Use view records (--view records) with packed for XLSX rows. Omit cells or omit packed.")),
         _ => return Err(Fault::arg("Use packed with lines or records.")),
     };
     // Reverse lines always carry byte bounds. Workbook rows have a logical

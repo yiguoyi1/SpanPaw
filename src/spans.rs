@@ -168,7 +168,7 @@ impl SpanSet {
         let kind = if req.s("path").is_some() {
             Some("json")
         } else if req.op == Op::Query || req.s("rows").is_some() {
-            Some(input.format(req.resource(), req)?)
+            Some(input.format(req.logical_name(), req)?)
         } else {
             None
         };

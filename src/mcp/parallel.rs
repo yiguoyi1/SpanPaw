@@ -30,7 +30,7 @@ fn foreground(message: &Value) -> bool {
         Some("io_inspect") => args.keys().all(|k| {
             matches!(
                 k.as_str(),
-                "resource" | "max_bytes" | "max_tokens" | "max_scan_bytes"
+                "resource" | "max_bytes" | "max_tokens" | "max_scan_bytes" | "capabilities"
             )
         }),
         Some("io_read") => {

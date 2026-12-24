@@ -71,7 +71,7 @@ pub(crate) fn edits_schema(documents: bool) -> Value {
 fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> Value {
     // The schema already advertises the available selectors and limits.
     let mut description = match op {
-        Op::Inspect => "Identify format, version, dimensions or fields.",
+        Op::Inspect => "Discover format, version, fields or supported operations.",
         Op::Read => {
             "Read text, JSON, PDF or Office ranges. List archives/directories. Preview images."
         }
@@ -261,6 +261,7 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
             "sheet" => "",
             "member" => "ZIP/gzip.",
             "cells" => "XLSX A1:C8.",
+            "capabilities" => "Available operations and limits.",
             "edit_hints" => "Edit preview template.",
             "fields" => "Names and types. CSV assumes a header.",
             "no_header" => "col1,col2,…",
@@ -495,7 +496,11 @@ impl Session {
         guide
     }
 
-    pub fn new(scope: Scope, names: Option<&str>, structured_only: bool) -> Result<Self, Fault> {
+    pub fn new(
+        mut scope: Scope,
+        names: Option<&str>,
+        structured_only: bool,
+    ) -> Result<Self, Fault> {
         let write_root = scope.write_root()?;
         let mut tools = Vec::new();
         let mut pipeline = false;
@@ -534,6 +539,7 @@ impl Session {
                     && (*op != Op::Edit || scope.allow_edit && write_root.is_some())
             }));
         }
+        scope.surface = crate::contract::Surface::mcp(&tools, pipeline);
         let plans = (tools.contains(&Op::Edit) && std::env::var_os("SPANPAW_NO_CACHE").is_none())
             .then(plans::Plans::default);
         Ok(Self {
@@ -607,7 +613,8 @@ impl Session {
                         describe(
                             op,
                             self.write_root.as_deref(),
-                            self.scope.allow_edit,
+                            self.scope.allow_edit
+                                && (op != Op::Inspect || self.scope.surface.has(Op::Edit)),
                             self.plans.is_some(),
                         )
                     })

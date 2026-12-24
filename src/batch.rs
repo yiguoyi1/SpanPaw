@@ -208,7 +208,7 @@ fn probe_many(
             .bytes
             .min(128 * 1024)
             .min(4 * 1024 * 1024 / files.len());
-        let cap = if req.args.contains_key("count") {
+        let cap = if req.counting() {
             count_workers(files.len())
         } else if req.args.contains_key("full") {
             files.len().div_ceil(4).clamp(4, 8)

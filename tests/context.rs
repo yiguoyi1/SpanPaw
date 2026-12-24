@@ -291,6 +291,7 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
         "old.conf",
         "new.conf",
         "overlapping-counts.json",
+        "cross-format-counts.json",
         "verified-export.json",
     ] {
         let path = format!("examples/{name}");

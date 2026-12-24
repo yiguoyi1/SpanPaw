@@ -12,6 +12,7 @@ pub struct Scope {
     writable: Option<PathBuf>,
     pub mcp: bool,
     pub batch_worker: bool,
+    pub(crate) surface: crate::contract::Surface,
     pub allow_edit: bool,
     pub checkpoints: crate::checkpoints::Cache,
     pub arrays: Option<crate::query::document::ArrayCache>,
@@ -384,6 +385,11 @@ impl Scope {
             writable: None,
             mcp,
             batch_worker: false,
+            surface: if mcp {
+                Default::default()
+            } else {
+                crate::contract::Surface::CLI
+            },
             allow_edit: !mcp,
             checkpoints: Default::default(),
             arrays: caching.then(Default::default),
@@ -557,6 +563,7 @@ impl Scope {
             writable: self.writable.clone(),
             mcp: self.mcp,
             batch_worker: true,
+            surface: self.surface,
             allow_edit: self.allow_edit,
             root_id: self.root_id,
             checkpoints: Default::default(),

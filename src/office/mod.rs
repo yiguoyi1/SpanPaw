@@ -7,13 +7,16 @@ mod slides;
 mod xml;
 
 use crate::{
-    budget::{Budget, Payload},
+    budget::Budget,
     contract::{Op, Request, Span},
+    document::DocumentReply,
     error::{Fault, Result},
     page::Page,
     source::{Input, MAX_DOCUMENT},
 };
 use std::path::Path;
+
+pub(crate) const MAX_SHEET_NAME: usize = 1024;
 
 fn bad() -> Fault {
     Fault::data("Invalid or incomplete Office XML package. Use a valid, unencrypted XLSX or PPTX, or read the original bytes.")
@@ -122,14 +125,13 @@ pub fn read(
     budget: Budget,
     view: &str,
     span: Span,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     let page = Page::new(req, budget, view, input.version.as_deref(), None)?;
     let data = match load(req, input) {
-        Err(e)
-            if e.code == "SCAN_LIMIT"
-                && (req.args.contains_key("count") || req.s("count_by").is_some()) =>
-        {
-            return page.partial_count(req.s("count_by"), None);
+        Err(e) if e.code == "SCAN_LIMIT" && (req.aggregate()) => {
+            return page
+                .partial_count(req.group_field(), None)
+                .map(DocumentReply::Items);
         }
         result => result?,
     };
@@ -137,10 +139,23 @@ pub fn read(
         return slides::read(cache, &data, req, page, span);
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sheet::read(cache, &data, req, page, view, span)
+        sheet::read(cache, &data, req, page, view, span).map(DocumentReply::Items)
     }))
     .map_err(|_| bad())?
 }
+pub(crate) struct SheetCounts {
+    pub coverage: serde_json::Value,
+    pub totals: Vec<Result<u64>>,
+}
+
+pub(crate) fn sheet_counts(requests: &[&Request], input: &mut Input) -> Result<SheetCounts> {
+    let data = load(requests[0], input)?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sheet::pipeline_counts(&data, requests)
+    }))
+    .map_err(|_| bad())?
+}
+
 pub fn fields(
     req: &Request,
     input: &mut Input,

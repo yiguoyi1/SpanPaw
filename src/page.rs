@@ -384,6 +384,16 @@ impl Page {
         self.count_result(total, matches!(end, End::Done))
     }
 
+    /// Keep the logical view and extraction coverage for a selected
+    /// pipeline result. Version and count come from the verified step.
+    pub(crate) fn into_coverage(mut self) -> Value {
+        let metadata = self.base.as_object_mut().expect("page envelope");
+        for key in ["v", "op", "resource", "version", "items", "state", "next"] {
+            metadata.remove(key);
+        }
+        self.base
+    }
+
     pub fn count_result(&self, total: u64, exact: bool) -> Result<Payload> {
         let mut body = self.envelope(if exact { End::Done } else { End::Partial });
         body["count"] = total.into();

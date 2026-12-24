@@ -511,7 +511,7 @@ pub fn query(
     if let Some(visit) = visit {
         visit.bounds = Some(resume::Bounds::validated(&rows));
     }
-    if let Some(field) = req.s("count_by") {
+    if let Some(field) = req.group_field() {
         return page.grouped(|groups| {
             let more = rows.tally(span, field, groups)?;
             if !more {
@@ -536,7 +536,7 @@ pub fn query(
         };
         Ok(Some(item(req, row, start, end, value)))
     };
-    if req.args.contains_key("count") {
+    if req.counting() {
         page.count(|| next().map(|item| item.is_some()))
     } else {
         page.collect(next)

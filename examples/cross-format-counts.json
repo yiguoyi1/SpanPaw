@@ -1,0 +1,59 @@
+{
+  "steps": [
+    {
+      "id": "log",
+      "op": "query",
+      "resource": "examples/traffic.jsonl",
+      "pointers": true,
+      "where": [
+        "/service = web",
+        "/http/status >= 500"
+      ],
+      "count": true,
+      "expect_count": 1
+    },
+    {
+      "id": "gzip",
+      "op": "query",
+      "resource": "examples/traffic.jsonl.gz",
+      "pointers": true,
+      "where": [
+        "/service = web",
+        "/http/status >= 500"
+      ],
+      "count": true,
+      "expect_count": "log"
+    },
+    {
+      "id": "book",
+      "op": "query",
+      "resource": "examples/traffic.xlsx",
+      "sheet": "Requests",
+      "where": [
+        "service = web",
+        "status >= 500"
+      ],
+      "count": true,
+      "expect_count": "log"
+    },
+    {
+      "id": "member",
+      "op": "query",
+      "resource": "examples/incident.zip",
+      "member": "reports/traffic.xlsx",
+      "sheet": "Requests",
+      "where": [
+        "service = web",
+        "status >= 500"
+      ],
+      "count": true,
+      "expect_count": "log"
+    }
+  ],
+  "return": [
+    "log",
+    "gzip",
+    "book",
+    "member"
+  ]
+}

@@ -3,11 +3,12 @@
 //! bytes to the same parsers as a regular file. Nothing is extracted to disk.
 mod names;
 use crate::{
-    budget::{Budget, Payload},
+    budget::Budget,
     contract::{Op, Request},
+    document::DocumentReply,
     error::{Fault, Result},
     page::{Page, Pos},
-    source::{Input, MAX_DOCUMENT},
+    source::{Input, Scan, MAX_DOCUMENT},
 };
 use flate2::read::MultiGzDecoder;
 pub(crate) use names::Names;
@@ -165,6 +166,22 @@ pub fn select(req: &Request, input: &mut Input) -> Result<()> {
     input.select_member(name, bytes);
     Ok(())
 }
+/// Pipeline budgets are shared by every step. Bound the expansion before
+/// allocating it and debit it once, in addition to the compressed input.
+pub(crate) fn select_metered(req: &Request, input: &mut Input, scan: &Scan) -> Result<()> {
+    let name = req.member().expect("selected archive member");
+    if input.len.is_some_and(|n| n > scan.remaining()) {
+        return Err(Fault::scan());
+    }
+    let data = load(input, req)?;
+    let cap = scan.remaining().min(MAX_DOCUMENT as u64) as usize;
+    let bytes = with_member(req.resource(), &data, name, cap, |reader, size| {
+        decode(reader, cap, size)
+    })?;
+    scan.charge(bytes.len() as u64)?;
+    input.select_member(name, bytes);
+    Ok(())
+}
 pub(crate) fn extract(req: &Request, data: &[u8], name: &str) -> Result<Vec<u8>> {
     let cap = req
         .num("max_scan_bytes")
@@ -246,7 +263,7 @@ pub fn listing(req: &Request, requested: Option<&str>) -> bool {
         && (requested == Some("entries")
             || (requested.is_none() && req.s("as").is_none() && zip_name(req.resource())))
 }
-pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload> {
+pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<DocumentReply> {
     if req.table_options()
         || req.args.contains_key("reverse")
         || req.args.contains_key("offsets")
@@ -286,7 +303,7 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
                 index: i as u64,
                 ..Default::default()
             };
-            if req.args.contains_key("count") {
+            if req.counting() {
                 return Ok(Some((pos, Value::Null)));
             }
             let mut entry = json!({"at":{"entry":idx},"name":name});
@@ -313,14 +330,18 @@ pub fn list(req: &Request, input: &mut Input, budget: Budget) -> Result<Payload>
         }
         Ok(None)
     };
-    if req.args.contains_key("count") {
+    if req.counting() {
         let mut total = 0;
         while next()?.is_some() {
             total += 1;
         }
-        page.count_result(total, !names.inferred)
+        Ok(DocumentReply::Count {
+            page,
+            total,
+            exact: !names.inferred,
+        })
     } else {
-        page.collect(next)
+        page.collect(next).map(DocumentReply::Items)
     }
 }
 

@@ -22,6 +22,10 @@ fn extension(name: &str, ext: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
+pub fn is_pdf(name: &str) -> bool {
+    extension(name, "pdf")
+}
+
 pub fn is_docx(name: &str) -> bool {
     extension(name, "docx")
 }
@@ -31,7 +35,7 @@ pub fn view(req: &Request, requested: Option<&str>) -> Option<&'static str> {
         Some("pages") => Some("pages"),
         Some("paragraphs") => Some("paragraphs"),
         None if matches!(req.op, Op::Read | Op::Search | Op::Sample) && req.s("as").is_none() => {
-            if extension(req.logical_name(), "pdf") {
+            if is_pdf(req.logical_name()) {
                 Some("pages")
             } else if is_docx(req.logical_name()) {
                 Some("paragraphs")
@@ -119,16 +123,32 @@ impl crate::extraction::Retained for Paragraphs {
         }
     }
 }
+/// Standalone requests serialize once. A pipeline consumes a typed count
+/// and coverage before any reply budget is applied or JSON is encoded.
+pub(crate) enum DocumentReply {
+    Items(Payload),
+    Count { page: Page, total: u64, exact: bool },
+}
+
+impl DocumentReply {
+    pub(crate) fn pack(self) -> Result<Payload> {
+        match self {
+            Self::Items(payload) => Ok(payload),
+            Self::Count { page, total, exact } => page.count_result(total, exact),
+        }
+    }
+}
+
 fn word_page(
     mut page: Page,
     req: &Request,
     data: &[u8],
     span: Span,
     cached: Option<&mut Paragraphs>,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     let from = page.resume.map_or(span.start, |p| p.index);
-    let counting = req.args.contains_key("count");
-    let locations = req.args.contains_key("locations");
+    let counting = req.counting();
+    let locations = req.locations();
     let needle = req.s("contains");
     let keep = req.item_limit() as usize + 1;
     let mut selected = Vec::new();
@@ -190,7 +210,11 @@ fn word_page(
     math.annotate(&mut page, "math_omissions", "paragraphs");
     symbols.annotate(&mut page, "symbol_omissions", "paragraphs");
     if counting {
-        return page.count_result(hits, math.total == 0 && symbols.total == 0);
+        return Ok(DocumentReply::Count {
+            page,
+            total: hits,
+            exact: math.total == 0 && symbols.total == 0,
+        });
     }
     let mut items = selected.into_iter();
     page.collect(|| {
@@ -214,6 +238,7 @@ fn word_page(
             )
         }))
     })
+    .map(DocumentReply::Items)
 }
 
 pub fn read(
@@ -223,7 +248,7 @@ pub fn read(
     budget: Budget,
     view: &str,
     span: Span,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     if !matches!(req.op, Op::Read | Op::Search | Op::Sample)
         || req.s("as").is_some()
         || req.encoding.is_some()
@@ -236,17 +261,21 @@ pub fn read(
         return Err(Fault::arg("Use PDF pages or DOCX paragraphs without encoding, byte offsets, reverse, snippets or context. Use locations for logical positions."));
     }
     let page = Page::new(req, budget, view, input.version.as_deref(), None)?;
-    let counting = req.args.contains_key("count");
+    let counting = req.counting();
     let cap = req.num("max_scan_bytes").unwrap_or(u64::MAX);
-    let short_scan = || {
+    let short_scan = |page| {
         if counting {
-            page.count_result(0, false)
+            Ok(DocumentReply::Count {
+                page,
+                total: 0,
+                exact: false,
+            })
         } else {
             Err(Fault::scan())
         }
     };
     if input.len.is_some_and(|n| n > cap) {
-        return short_scan();
+        return short_scan(page);
     }
     if input.len.is_some_and(|n| n > MAX_DOCUMENT as u64) {
         return Err(Fault::limit(
@@ -260,7 +289,7 @@ pub fn read(
         ));
     }
     if !input.finished() {
-        return short_scan();
+        return short_scan(page);
     }
     if view == "paragraphs" {
         return std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

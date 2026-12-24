@@ -1510,7 +1510,11 @@ fn packed_literal_previews_in_a_plan_preserve_the_same_guards() {
         let mut invalid = request.clone();
         invalid["steps"][0][key] = true.into();
         assert_eq!(plan(root, &invalid, 2)["error"]["code"], "INVALID_ARGUMENT");
-        assert!(props.get(key).is_none());
+        if key == "verify" {
+            assert_eq!(props[key]["type"], "boolean");
+        } else {
+            assert!(props.get(key).is_none());
+        }
     }
     assert_eq!(fs::read(&file).unwrap(), b"dog cat");
     let mut bad = request.clone();
@@ -1760,4 +1764,483 @@ fn all_selected_receipts_keep_exact_wire_order_and_report_the_first_overflow() {
     assert_eq!(short["failed"], "r00");
     assert_eq!(short["committed"], json!([]));
     assert!(short.get("results").is_none());
+}
+
+fn workbook_at(root: &Path) -> u64 {
+    fs::copy("examples/traffic.xlsx", root.join("traffic.xlsx")).unwrap()
+}
+
+#[test]
+fn logical_counts_check_different_schemas_and_keep_sheet_coverage_on_both_transports() {
+    let tmp = workspace();
+    let root = tmp.path();
+    workbook_at(root);
+    fs::copy("examples/traffic.jsonl", root.join("traffic.jsonl")).unwrap();
+    let body = json!({"steps":[
+        {"id":"log","op":"query","resource":"traffic.jsonl","pointers":true,
+            "where":["/service = web","/http/status >= 500"],"count":true},
+        {"id":"book","op":"inspect","resource":"traffic.xlsx"},
+        {"id":"sheet","op":"query","resource":"traffic.xlsx","where":["service = web","status >= 500"],
+            "count":true,"if_version_ref":"book","expect_count":"log"},
+        {"id":"other","op":"search","resource":"traffic.xlsx","sheet":"Services",
+            "contains":"error_rate","count":true,"if_version_ref":"sheet","expect_count":1},
+        {"id":"services","op":"query","resource":"traffic.xlsx","sheet":"Services",
+            "count":true,"if_version_ref":"other","expect_count":3}
+    ],"return":["log","book","sheet","other","services"]});
+    let v = plan(root, &body, 0);
+    let direct = run(
+        root,
+        &[
+            "query",
+            "traffic.xlsx",
+            "--where",
+            "service = web",
+            "--where",
+            "status >= 500",
+            "--count",
+        ],
+    );
+    let result = &v["results"];
+    assert_eq!(result["log"]["count"], 1);
+    assert_eq!(result["sheet"]["view"], "records");
+    for key in [
+        "version",
+        "count",
+        "exact",
+        "sheet",
+        "visibility",
+        "formula_mode",
+        "sheet_count",
+        "sheets_not_scanned",
+    ] {
+        assert_eq!(result["sheet"][key], direct[key], "{key}");
+    }
+    assert_eq!(result["sheet"]["sheet"], "Requests");
+    assert_eq!(result["other"]["sheet"], "Services");
+    assert_eq!(result["other"]["view"], "cells");
+    assert_eq!(result["services"]["version"], result["book"]["version"]);
+    assert!(result["sheet"].get("items").is_none());
+    let mcp = session(root, &["--tools", "inspect,query,search,pipeline"], &body);
+    assert_eq!(mcp[2]["result"]["structuredContent"], v);
+    let desc = &mcp[1]["result"]["tools"][3];
+    assert_eq!(
+        desc["inputSchema"]["properties"]["steps"]["items"]["properties"]["sheet"]["type"],
+        "string"
+    );
+    let limited = session(root, &["--tools", "inspect,query,pipeline"], &body);
+    assert_eq!(
+        limited[2]["result"]["structuredContent"]["error"]["code"],
+        "ACCESS_DENIED"
+    );
+}
+
+#[test]
+fn logical_counts_require_full_scan_and_recheck_guards_in_step_order() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let size = workbook_at(root);
+    let mut body = json!({"steps":[
+        {"id":"web","op":"query","resource":"traffic.xlsx","where":["service = web","status >= 500"],"count":true},
+        {"id":"errors","op":"query","resource":"traffic.xlsx","where":["status >= 500"],
+            "if_version_ref":"web","count":true,"expect_count":6}
+    ],"max_scan_bytes":2*size});
+    let res = plan(root, &body, 0);
+    assert_eq!(res["results"]["errors"]["sheet"], "Requests");
+    assert_eq!(res["results"]["errors"]["count"], 6);
+    body["max_scan_bytes"] = (2 * size - 1).into();
+    let short = plan(root, &body, 5);
+    assert_eq!(short["failed"], "errors");
+    assert_eq!(short["error"]["code"], "SCAN_LIMIT");
+    body["max_scan_bytes"] = (size - 1).into();
+    assert_eq!(plan(root, &body, 5)["failed"], "web");
+    body["max_scan_bytes"] = (2 * size).into();
+    body["steps"][1]["expect_count"] = "web".into();
+    assert_eq!(plan(root, &body, 4)["error"]["code"], "MATCH_COUNT");
+    body["steps"][1]["where"] = json!(["missing = x"]);
+    let error = plan(root, &body, 2);
+    assert_eq!(error["failed"], "errors");
+    assert_eq!(error["completed"], 1);
+    body["steps"][0]["if_version"] = "stale".into();
+    assert_eq!(plan(root, &body, 4)["error"]["code"], "VERSION_CONFLICT");
+}
+
+#[test]
+fn logical_counts_reject_invented_ranges_before_any_publication() {
+    let tmp = workspace();
+    let root = tmp.path();
+    workbook_at(root);
+    traffic(root);
+    for op in ["search", "query"] {
+        let mut step = json!({"id":"bad","resource":"traffic.xlsx","op":op,"return":"ref"});
+        if op == "search" {
+            step["contains"] = "web".into();
+        }
+        let body = json!({"steps":[
+            {"id":"row","op":"read","resource":"traffic.jsonl","lines":"1","return":"ref"},
+            {"id":"out","op":"write","resource":"out.jsonl","from_ref":"row"},
+            step
+        ]});
+        let error = plan(root, &body, 3);
+        assert_eq!(error["error"]["code"], "UNSUPPORTED");
+        assert!(error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("count:true"));
+        assert!(!root.join("out.jsonl").exists());
+    }
+    let raw = json!({"steps":[{"id":"magic","op":"read","resource":"traffic.xlsx",
+        "bytes":"0:4","return":"ref"},{"id":"save","op":"write","resource":"raw","from_ref":"magic"}]});
+    plan(root, &raw, 0);
+    assert_eq!(fs::read(root.join("raw")).unwrap(), b"PK\x03\x04");
+    let invalid = json!({"steps":[{"id":"bad","op":"query","resource":"traffic.jsonl","sheet":"Services","count":true}]});
+    assert_eq!(plan(root, &invalid, 2)["error"]["code"], "INVALID_ARGUMENT");
+}
+
+#[test]
+fn logical_counts_match_direct_document_search_including_textless_pages() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let mut steps = vec![];
+    let mut expected = vec![];
+    for (i, name) in [
+        "incident.pdf",
+        "incident.docx",
+        "incident.pptx",
+        "traffic.xlsx",
+        "scanned-tickets.pdf",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs::copy(Path::new("examples").join(name), root.join(name)).unwrap();
+        let id = format!("doc{i}");
+        steps.push(json!({"op":"search","id":id,"resource":name,"contains":"web","count":true}));
+        let mut direct = run(root, &["search", name, "--contains", "web", "--count"]);
+        for key in ["resource", "state", "items", "next", "v", "op"] {
+            direct.as_object_mut().unwrap().remove(key);
+        }
+        expected.push((id, direct));
+    }
+    let ids = expected.iter().map(|e| &e.0).collect::<Vec<_>>();
+    let answer = plan(root, &json!({"steps":steps,"return":ids}), 0);
+    for (id, summary) in expected {
+        assert_eq!(answer["results"][&id], summary, "{id}");
+    }
+    assert_eq!(answer["results"]["doc4"]["pages_without_text"], 3);
+    assert_eq!(answer["results"]["doc4"]["text_only"], true);
+}
+
+#[test]
+fn logical_counts_archive_versions_are_bound_to_the_exact_member() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let size = fs::copy("examples/incident.zip", root.join("incident.zip")).unwrap();
+    let outer = run(root, &["inspect", "incident.zip"]);
+    let member = "reports/traffic.xlsx";
+    let direct = run(
+        root,
+        &[
+            "query",
+            "incident.zip",
+            "--member",
+            member,
+            "--where",
+            "status >= 500",
+            "--count",
+        ],
+    );
+    let len = run(root, &["inspect", "incident.zip", "--member", member])["size_bytes"]
+        .as_u64()
+        .unwrap();
+    let mut body = json!({"steps":[
+        {"id":"archive","op":"inspect","resource":"incident.zip"},
+        {"id":"errors","op":"query","resource":"incident.zip","member":member,"where":["status >= 500"],
+            "if_version_ref":"archive","count":true,"expect_count":6},
+        {"id":"header","op":"search","resource":"incident.zip","member":member,"sheet":"Services",
+            "contains":"error_rate","count":true,"if_version_ref":"errors","expect_count":1}
+    ],"return":["errors","header"],"max_scan_bytes":(size+len)*2});
+    let v = plan(root, &body, 0);
+    for id in ["errors", "header"] {
+        assert_eq!(v["results"][id]["member"], member);
+        assert_eq!(v["results"][id]["version"], direct["version"]);
+        assert_ne!(v["results"][id]["version"], outer["version"]);
+    }
+    assert_eq!(
+        session(root, &["--tools", "inspect,query,search,pipeline"], &body)[2]["result"]
+            ["structuredContent"],
+        v
+    );
+    body["max_scan_bytes"] = ((size + len) * 2 - 1).into();
+    let short = plan(root, &body, 5);
+    assert_eq!(short["failed"], "header");
+    assert_eq!(short["error"]["code"], "SCAN_LIMIT");
+    body.as_object_mut().unwrap().remove("max_scan_bytes");
+    body["steps"][2].as_object_mut().unwrap().remove("sheet");
+    body["steps"][2]["member"] = "reports/incident.pdf".into();
+    assert_eq!(plan(root, &body, 2)["error"]["code"], "INVALID_ARGUMENT");
+    body["steps"][2]["if_version_ref"] = "archive".into();
+    body["steps"][2]["contains"] = "web".into();
+    body["steps"][2]["expect_count"] = 2.into();
+    assert_eq!(plan(root, &body, 0)["results"]["header"]["page_count"], 2);
+    body["steps"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("if_version_ref");
+    body["steps"][1]["if_version"] = direct["version"].clone();
+    plan(root, &body, 0);
+    body["steps"][1]["if_version"] = outer["version"].clone();
+    assert_eq!(plan(root, &body, 4)["error"]["code"], "VERSION_CONFLICT");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
+fn logical_counts_compressed_records_charge_the_stream_and_the_expansion() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let gzip = fs::copy("examples/traffic.jsonl.gz", root.join("traffic.jsonl.gz")).unwrap();
+    let zip = fs::copy("examples/incident.zip", root.join("incident.zip")).unwrap();
+    let len = fs::metadata("examples/traffic.jsonl").unwrap().len();
+    let total = 2 * zip + gzip + 2 * len;
+    let mut body = json!({"steps":[
+        {"id":"names","op":"search","resource":"incident.zip","contains":"reports/","count":true,"expect_count":4},
+        {"id":"gz","op":"query","resource":"traffic.jsonl.gz","pointers":true,
+         "where":["/service = web","/http/status >= 500"],"count":true,"expect_count":1},
+        {"id":"zip","op":"query","resource":"incident.zip","member":"logs/traffic.jsonl",
+         "pointers":true,"where":["/service = web","/http/status >= 500"],"count":true,
+         "if_version_ref":"names","expect_count":"gz"}
+    ],"return":["gz","zip","names"],"max_scan_bytes":total});
+    let v = plan(root, &body, 0);
+    assert_eq!(v["results"]["names"]["view"], "entries");
+    assert_eq!(v["results"]["gz"]["member"], "traffic.jsonl");
+    assert_eq!(v["results"]["zip"]["member"], "logs/traffic.jsonl");
+    assert_eq!(v["results"]["zip"]["view"], "records");
+    body["max_scan_bytes"] = (total - 1).into();
+    assert_eq!(plan(root, &body, 5)["failed"], "zip");
+    body["max_scan_bytes"] = (zip + gzip + len - 1).into();
+    assert_eq!(plan(root, &body, 5)["failed"], "gz");
+    for path in ["traffic.jsonl.gz", "incident.zip"] {
+        let bad = json!({"steps":[{"id":"x","op":"search","resource":path,"contains":"web","return":"ref"}]});
+        assert_eq!(plan(root, &bad, 3)["error"]["code"], "UNSUPPORTED");
+    }
+    let missing = json!({"steps":[{"id":"x","op":"query","resource":"incident.zip","count":true}]});
+    assert!(plan(root, &missing, 2)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("member"));
+}
+
+#[test]
+fn logical_counts_reserve_coverage_before_installing_an_earlier_file() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    workbook_at(root);
+    let body = json!({"steps":[
+        {"id":"row","op":"read","resource":"traffic.jsonl","lines":"1","return":"ref"},
+        {"id":"save","op":"write","from_ref":"row","resource":"out.jsonl"},
+        {"id":"review","op":"query","resource":"traffic.xlsx","count":true}
+    ],"max_bytes":245});
+    let v = plan(root, &body, 2);
+    assert_eq!(v["error"]["code"], "BUDGET_TOO_SMALL");
+    assert_eq!(v["committed"], json!([]));
+    assert!(!root.join("out.jsonl").exists());
+}
+
+#[test]
+fn compact_counts_reference_only_selected_identical_sources_and_remain_guardable() {
+    let w = workspace();
+    let root = w.path();
+    let size = workbook_at(root);
+    let mut body = json!({"steps":[
+        {"id":"hidden","op":"query","resource":"traffic.xlsx","where":["status >= 500"],"count":true},
+        {"id":"z","op":"query","resource":"traffic.xlsx","where":["status >= 500"],"count":true,"expect_count":"hidden"},
+        {"id":"a","op":"query","resource":"./traffic.xlsx","where":["status >= 500","service = web"],"count":true,"if_version_ref":"z"},
+        {"id":"b","op":"query","resource":"traffic.xlsx","where":["status >= 500"],"count":true,"if_version_ref":"a","expect_count":"z"},
+        {"id":"other","op":"query","resource":"traffic.xlsx","sheet":"Services","count":true,"if_version_ref":"a"},
+        {"id":"code","op":"search","resource":"traffic.xlsx","contains":"503","count":true,"expect_count":"b"}
+    ],"return":["a","b","z","other","code"],"max_scan_bytes":size*6});
+    let verbose = plan(root, &body, 0);
+    assert!(verbose["results"]["b"].get("source_ref").is_none());
+    let compact = decode(
+        &pipe(
+            root,
+            &["pipeline", "--stdin", "--compact"],
+            body.to_string().as_bytes(),
+        ),
+        0,
+    );
+    let r = &compact["results"];
+    assert!(r.get("hidden").is_none());
+    assert_eq!(r["a"], json!({"count":1,"exact":true,"source_ref":"z"}));
+    assert_eq!(r["b"], json!({"count":6,"exact":true,"source_ref":"z"}));
+    assert_eq!(r["z"], verbose["results"]["z"]);
+    assert_eq!(r["code"], verbose["results"]["code"]);
+    assert_eq!(r["other"]["sheet"], "Services");
+    body["compact"] = true.into();
+    let mcp = session(root, &["--tools", "query,search,pipeline"], &body);
+    assert_eq!(mcp[2]["result"]["structuredContent"], compact);
+    assert_eq!(
+        mcp[1]["result"]["tools"][2]["inputSchema"]["properties"]["compact"]["type"],
+        "boolean"
+    );
+    assert!(compact.to_string().len() + 150 < verbose.to_string().len());
+    body["max_bytes"] = (compact.to_string().len() + 1).into();
+    assert_eq!(plan(root, &body, 0), compact);
+    body["max_bytes"] = compact.to_string().len().into();
+    assert_eq!(plan(root, &body, 2)["error"]["code"], "BUDGET_TOO_SMALL");
+    body.as_object_mut().unwrap().remove("max_bytes");
+    body["compact"] = "true".into();
+    assert_eq!(plan(root, &body, 2)["error"]["code"], "INVALID_ARGUMENT");
+}
+
+#[test]
+fn compact_counts_keep_versions_when_origins_are_long_or_the_source_has_changed() {
+    let w = workspace();
+    let root = w.path();
+    traffic(root);
+    let name = "this_step_has_a_very_long_id";
+    let body = json!({"compact":true,"steps":[
+        {"id":name,"op":"query","resource":"traffic.jsonl","count":true},
+        {"id":"copy","op":"query","resource":"traffic.jsonl","count":true,"expect_count":name},
+        {"id":"again","op":"query","resource":"traffic.jsonl","count":true,"expect_count":name}
+    ],"return":[name,"copy","again"]});
+    let v = plan(root, &body, 0);
+    assert!(v["results"]["copy"]["version"].is_string());
+    assert_eq!(v["results"]["again"]["source_ref"], "copy");
+    let mut modified = json!({"steps":[
+        {"id":"one","op":"search","resource":"traffic.jsonl","contains":"status","count":true},
+        {"id":"save","op":"edit","resource":"traffic.jsonl","replace":[["private-token","updated-value"]],"dry_run":true}
+    ]});
+    let preview = plan(root, &modified, 0);
+    modified["steps"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("dry_run");
+    modified["steps"][1]["if_plan"] = preview["results"]["save"]["plan"].clone();
+    let another = json!({"id":"two","op":"search","resource":"traffic.jsonl","contains":"status","count":true});
+    modified["steps"].as_array_mut().unwrap().push(another);
+    modified["return"] = json!(["one", "two"]);
+    modified["compact"] = true.into();
+    let v = plan(root, &modified, 0);
+    assert_eq!(v["committed"], json!(["save"]));
+    assert!(v["results"]["two"]["version"].is_string());
+    assert_ne!(
+        v["results"]["one"]["version"],
+        v["results"]["two"]["version"]
+    );
+}
+
+#[test]
+fn contract_plan_hints_distinguish_direct_options_and_never_publish_on_rejection() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    for (key, value, hint) in [
+        ("count_by", json!("status"), "query"),
+        ("--no-header", json!(true), "no_header"),
+        (
+            "private-argument-name",
+            json!("secret-value"),
+            "Unexpected option",
+        ),
+    ] {
+        let mut bad = example();
+        bad["steps"][2][key] = value;
+        let f = plan(root, &bad, 2);
+        assert_eq!(f["error"]["code"], "INVALID_ARGUMENT");
+        let msg = f["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(hint) && msg.contains("verify"), "{f}");
+        assert!(!msg.contains("private-argument-name") && !msg.contains("secret-value"));
+        assert!(!root.join("failed.jsonl").exists());
+    }
+}
+
+#[test]
+fn contract_verify_pipeline_reserves_readback_before_edit_and_checks_each_result() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let file = root.join("first.txt");
+    let next = root.join("second.txt");
+    fs::write(&file, b"AAAA").unwrap();
+    fs::write(&next, b"BBBB").unwrap();
+    let mut request = json!({"steps":[
+        {"id":"one","op":"edit","resource":"first.txt","backup":"first.bak","edits":[{"bytes":"0:1","text":"xy"}],"dry_run":true},
+        {"id":"two","op":"edit","resource":"second.txt","edits":[{"bytes":"0:4","text":"xyAAA"}],"dry_run":true}
+    ],"return":["one","two"]});
+    let previews = plan(root, &request, 0);
+    for (i, id) in ["one", "two"].iter().enumerate() {
+        let step = &mut request["steps"][i];
+        step.as_object_mut().unwrap().remove("dry_run");
+        step["if_plan"] = previews["results"][*id]["plan"].clone();
+        step["verify"] = true.into();
+    }
+    // Each commit charges two reads of 4 source bytes and one read of 5 result bytes.
+    request["max_scan_bytes"] = 12.into();
+    let low = plan(root, &request, 5);
+    assert_eq!(low["error"]["code"], "SCAN_LIMIT");
+    assert_eq!(low["committed"], json!([]));
+    assert_eq!(fs::read(&file).unwrap(), b"AAAA");
+    assert!(!root.join("first.bak").exists());
+    let mut tiny = request.clone();
+    tiny["max_scan_bytes"] = 100.into();
+    tiny["max_bytes"] = 110.into();
+    assert_eq!(plan(root, &tiny, 2)["error"]["code"], "BUDGET_TOO_SMALL");
+    assert!(!root.join("first.bak").exists());
+    assert_eq!(fs::read(&file).unwrap(), b"AAAA");
+    request["max_scan_bytes"] = 26.into();
+    let opts = [
+        "--tools",
+        "edit,pipeline",
+        "--allow-edit",
+        "--write-root",
+        ".",
+    ];
+    let replies = session(root, &opts, &request);
+    let done = &replies[2]["result"]["structuredContent"];
+    assert_eq!(done["committed"], json!(["one", "two"]), "{done}");
+    for id in ["one", "two"] {
+        assert_eq!(done["results"][id]["verified"], true);
+        assert_eq!(done["results"][id]["bytes_written"], 5);
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"xyAAA");
+    assert_eq!(fs::read(&next).unwrap(), b"xyAAA");
+    assert_eq!(fs::read(root.join("first.bak")).unwrap(), b"AAAA");
+}
+
+#[test]
+fn contract_verified_prefix_survives_later_conflict_and_unchanged_verify_is_charged() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("a"), b"old").unwrap();
+    fs::write(root.join("b"), b"old").unwrap();
+    let mut req = json!({"steps":[
+        {"id":"a","op":"edit","resource":"a","edits":[{"bytes":"0:3","text":"new"}],"dry_run":true},
+        {"id":"b","op":"edit","resource":"b","edits":[{"bytes":"0:3","text":"new"}],"dry_run":true}
+    ],"return":["a","b"]});
+    let preview = plan(root, &req, 0);
+    for step in req["steps"].as_array_mut().unwrap() {
+        step.as_object_mut().unwrap().remove("dry_run");
+        step["if_plan"] = preview["results"][step["id"].as_str().unwrap()]["plan"].clone();
+        step["verify"] = true.into();
+    }
+    fs::write(root.join("b"), b"BAD").unwrap();
+    let error = plan(root, &req, 5);
+    assert_eq!(error["failed"], "b");
+    assert_eq!(error["committed"], json!(["a"]));
+    assert_eq!(error["error"]["code"], "PLAN_CONFLICT");
+    assert_eq!(fs::read(root.join("a")).unwrap(), b"new");
+    assert_eq!(fs::read(root.join("b")).unwrap(), b"BAD");
+
+    let mut one = json!({"steps":[{"id":"ok","op":"edit","resource":"a","edits":[{"bytes":"0:3","text":"new"}],"dry_run":true}]});
+    let again = plan(root, &one, 0);
+    let step = &mut one["steps"][0];
+    step.as_object_mut().unwrap().remove("dry_run");
+    step["if_plan"] = again["results"]["ok"]["plan"].clone();
+    step["verify"] = true.into();
+    one["max_scan_bytes"] = 8.into();
+    assert_eq!(plan(root, &one, 5)["error"]["code"], "SCAN_LIMIT");
+    one["max_scan_bytes"] = 9.into();
+    let noop = plan(root, &one, 0);
+    assert_eq!(noop["committed"], json!([]));
+    assert_eq!(noop["results"]["ok"]["verified"], true);
 }

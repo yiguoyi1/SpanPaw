@@ -43,7 +43,7 @@ impl<'a> Plan<'a> {
                 .collect();
             unique_fields(&selected)?;
         }
-        if let Some(group) = req.s("count_by") {
+        if let Some(group) = req.group_field() {
             selected.push(group.to_owned());
         }
         let mut output = vec![None; names.last().map_or(0, |&(i, _)| usize::from(i) + 1)];

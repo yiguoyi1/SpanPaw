@@ -66,6 +66,40 @@ For one grouping field use `count_by`. When counts can overlap, ask for each one
 
 Check `completed=3`, `committed=[]`, one version and three exact counts. There are six failures. Two have request IDs of at least 16. One came from web and is in both groups. Adding the counts would double-count requests. In v0.9.5 adjacent compatible counts can reuse a scan. Budget a full pass per step even when they share I/O. Keep guards on dependent reads.
 
+## Discover and count one worksheet
+
+On v0.9.6-dev.1 or later check the listed fields first. Use the examples folder as the server root. For a read-only session with the plan below, enable `--tools inspect,query,pipeline`. The default server omits the plan tool.
+
+```json
+{"name":"io_inspect","arguments":{"resource":"traffic.xlsx","fields":true,"capabilities":true}}
+```
+
+Check `operations`, `limits`, `packed_views` and `fields`. `Requests` has a numeric `status` column. `sheets_not_scanned:1` puts the other sheet outside this result. The candidate operations still require valid arguments and access to each path.
+
+For a packed workbook row choose `view:"records"`. The default cell view does not support this layout.
+
+```json
+{"name":"io_read","arguments":{"resource":"traffic.xlsx","view":"records","sheet":"Requests","rows":"22","packed":true}}
+```
+
+Expect the first item to contain row 22 and the values for request 20. To count instead, omit `packed` and use the next plan.
+
+```json
+{
+  "name":"io_pipeline",
+  "arguments":{
+    "steps":[
+      {"id":"failure","op":"query","resource":"traffic.xlsx","sheet":"Requests","where":["status >= 500"],"count":true},
+      {"id":"webOnly","op":"query","resource":"traffic.xlsx","sheet":"Requests","where":["status >= 500","service = web"],"count":true,"if_version_ref":"failure"}
+    ],
+    "compact":true,
+    "return":["failure","webOnly"]
+  }
+}
+```
+
+Expect six failures, one from web. With `source_ref:"failure"` look up `results.failure` for the shared version, sheet and coverage. Keep each result’s own `count` and `exact`. Formulas use cached values. XLSX, document text and selected archive members allow counts only in plans. Use a direct query for rows or a direct search for locations.
+
 ## Trace one fact across formats
 
 ```json

@@ -263,6 +263,10 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 
 ## 先看字段，再决定要传回多少数据
 
+**v0.9.6-dev.1 可先询问工具能做什么。** 运行 `.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities`，或在已列出这些参数的 `io_inspect` 里传 `fields:true` 和 `capabilities:true`。`coverage:"sheet"` 表示只检查选中的工作表。`operations` 按识别出的格式、当前接口和工具授权列出候选操作，`limits` 提醒你留意公式缓存、未查工作表或成员坐标。选了 `member` 就看该成员。MCP 默认没有 `pipeline`，开启时还要允许相应步骤。候选操作仍受路径权限、参数和运行时检查约束。只需版本时省略这两个选项。
+
+`packed_views` 按操作列出能与 `packed` 配合的视图。例如 Excel 默认读取单元格，打包行时显式指定 `--view records --packed`。计数、分组、上下文和片段不能打包。`compact` 可以独立使用，默认仍按对象返回。
+
 ```powershell
 .\spanpaw.exe inspect examples/traffic.jsonl --fields --sample-rows 12
 .\spanpaw.exe query examples/traffic.jsonl --pointers `
@@ -496,6 +500,8 @@ $review
 
 `--verify` 会额外完整读取一次结果。`verified:true` 表示文件身份和字节摘要已核对。内容是否符合业务预期仍需判断。无变化时可以同时得到 `verified:true`、`committed:false`。如果发布后回读失败，`VERIFY_FAILED` 且 `committed:true`，先检查目标文件。
 
+开发版在流水线的编辑提交中也支持 `verify:true`。为回读额外预留结果长度的扫描额度。流水线的 `committed` 是步骤 ID 数组。若发布后验证失败，会保留当前 ID 及 `verified:false`。[带备份的示例](pipeline.zh-CN.md#verified-change)
+
 在独立 MCP 会话中，`io_edit` 的预览与提交都可以显式设置 `reuse:true`。审核通过后只重发全部原路径（`resource` 和用过的 `output`、`member`、`backup`）、`reuse:true` 和 `if_plan`，可另带 `verify`、`compact` 和回复预算。每份暂存请求只能用一次，提交冲突也会消耗它。`PLAN_EXPIRED` 时重新预览。参见[两次调用示例](../skills/query-local-files/references/writing.md)和[内存保留限制](../SECURITY.md)。
 
 ### 选择修改方式
@@ -546,6 +552,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 ### 文档、图片和压缩文件
 
 先读目标范围。对某个路径执行 `inspect PATH --edit-hints`，或在授权的 `io_inspect` 传 `edit_hints:true`，得到不含文件正文的预览模板。模板里的坐标和值只是示例，需要用读到的目标替换。先用 `--dry-run`，允许披露原文时才加 `--show-changes`。确认后去掉两个预览选项，把回执中的 `plan` 作为 `--if-plan`，其他选择和路径保持不变。模板无法判断每个文件的字体、保护状态或权限。
+
+**原件在可写目录外时**，v0.9.6-dev.1 的 MCP 会返回 `edit_hint.next` 和 `edit_hint.write_root`，省略 `preview`。例如，服务只允许写入 `out`，而原件是 `incident.zip`。要修改里面的工作表，请保留 `resource` 和 `member`，用返回的成员 `version` 作为 `if_version`，指定 `output` 为 `out/fixed.zip`，再用 `dry_run:true` 预览。确认后原件保持不变。
 
 #### 新建和追加
 
@@ -641,6 +649,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 在 v0.9.5 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
 **只读计数与预算。** 在 v0.9.5 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+
+v0.9.6-dev.1 包内的同一检查还会通过 Codex 解析 `source_ref`，并对照 JSONL、gzip、XLSX 和 ZIP 内工作表的计数。单独的 `--exercise` 会读取 `packed_views`，再按返回的视图获取 Excel 第 22 行。
 
 `--tools inspect,query` 同时限制工具列表和允许的调用。指定工具名单时，`--write-root` 需配合 `write` 或 `edit`。启用 `edit` 还要指定 `--allow-edit`。仅当客户端已能直接读取 `structuredContent` 时启用 `--structured-only`，它会省去兼容文本，原图仍通过 `content` 的图像块交付。默认保留[兼容文本](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。
 
@@ -768,7 +778,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 | 要做的事 | CLI | MCP |
 | --- | --- | --- |
-| 识别格式、编码、字段和可用视图 | `inspect` | `io_inspect` |
+| 识别格式、编码、字段与可用操作 | `inspect` | `io_inspect` |
 | 抽看前几条，判断后续怎么读 | `sample` | — |
 | 按行、页、单元格、路径或字节读取，也能分页读完 | `read` | `io_read` |
 | 搜索原文，取位置、上下文、首个命中或总数 | `search` | `io_search` |
@@ -777,7 +787,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | 新建文件或目录，原样导出，受保护地追加或替换 | `write` | `io_write` |
 | 预览、局部修改、另存和备份 | `edit` | `io_edit` |
 | 从书签继续。MCP 用原调用的 cursor | `next` | — |
-| 复用原始片段并核验导出 | `pipeline` | `io_pipeline` |
+| 复用原始片段、核验导出或对照多种格式的计数 | `pipeline` | `io_pipeline` |
 | 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
 | 查看具体命令。用 help --agent 获取速查 | `help` | — |
 
@@ -794,6 +804,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--sheet` | inspect, sample, read, search, query, write, edit | `sheet` | 按工作表名选择。默认读取第一张可见数据表 |
 | `--fields` | inspect | `fields` | 发现列名、JSON 路径和类型。核对覆盖范围 |
 | `--sample-rows` | inspect | `sample_rows` | JSONL 字段发现抽样 1–1000 行，默认 32 |
+| `--capabilities` | inspect | `capabilities` | 按格式和当前授权列出候选操作与限制 |
 | `--edit-hints` | inspect | `edit_hints` | 在允许编辑时查看适用的修改预览模板 |
 | `--view` | sample, read, search, query, diff | `view` | 切换视图，例如 entries、sheets 或 bytes。取值随操作变化 |
 | `--since` | read | `since` | 按 start、end 或检查点增量读取只追加的文件。下次把 checkpoint 传给 since |
@@ -832,7 +843,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--offsets` | sample, read, search, query | `offsets` | 可用时附原文区间，行和记录包含结束符 |
 | `--locations` | search, query | `locations` | 只要位置，省略值 |
 | `--packed` | read, search, query, diff | `packed` | 顺序读行从 first_line 起逐行返回字符串。搜索、记录、反向或带偏移时按 columns 返回数组。字节 diff 按绝对偏移合并稀疏差异 |
-| `--compact` | sample, read, search, query, diff, edit | `compact` | 省略重复说明，保留定位与续读信息 |
+| `--compact` | sample, read, search, query, diff, edit, pipeline | `compact` | 保留定位和续读信息，流水线计数可用 source_ref 共用来源说明 |
 | `--limit` | sample, read, search, query, diff, next | `limit` | 限制每页条数或显示组数。默认值取决于操作 |
 | `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | 限制单份 JSON 回复的 UTF-8 字节，包含末尾换行 |
 | `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | 按 o200k_base 限制一份回复。协议封装另计 |
@@ -912,7 +923,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 批量读取可提交 1 至 64 个路径。满足条件且至少 8 个文件的批次使用最多 8 个工作线程准备有限大小的结果，再按请求顺序组装。注意总预算和每个文件的状态。密集的 UTF-8 JSONL 计数和导出可用最多 4 个线程，在 4 MiB 窗口中处理完整记录。标准流、提前返回和不确定的记录走常规读取。MCP 默认按顺序处理各次请求。[只读服务可同时接收一项独立的小读取](#大日志还在扫先读一份配置)。
 
-同一文件有多处变更时，把互不重叠的操作放进 `edits` 或 `--edits -`。审核后按计划提交会暂存完整结果。备份可以在最终内容复核时同步写出。使用 `if_version` 时，如果每处替换都保持原来的字节宽度，程序会核对这些区间，全部相同就跳过暂存。真正发生修改时仍在目标目录写完整副本，追加也一样。
+同一文件有多处变更时，把互不重叠的操作放进 `edits` 或 `--edits -`。审核后按计划提交会暂存完整结果。备份可以在最终内容复核时同步写出。使用 `if_version` 时，如果每处替换都保持原来的字节宽度，程序会核对这些区间，全部相同就跳过暂存。默认 `staged` 在目标目录暂存完整结果，非空追加也一样。符合条件的区间修改可以在支持的文件系统上克隆未变的数据块，仍应按完整文件预留空间。只有明确选择 `--strategy direct` 的追加才会直接写文件尾，中断时可能只写入一部分。
 
 <a id="v070-checks"></a>
 

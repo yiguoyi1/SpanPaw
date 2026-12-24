@@ -1,5 +1,6 @@
 //! Validate the entire, closed set of instructions before opening a stage.
 //! All references become backwards indices; no user data becomes an instruction.
+use super::logical::Logical;
 use crate::{
     contract::{Op, Request},
     error::{Fault, Result},
@@ -17,6 +18,7 @@ pub(super) const MAX_SCAN: u64 = 1 << 34;
 
 pub(super) struct Plan {
     pub steps: Vec<Step>,
+    pub compact: bool,
     pub scan: Scan,
     pub slots: usize,
 }
@@ -25,6 +27,8 @@ pub(super) struct Step {
     pub id: String,
     pub req: Request,
     pub size_hint: Option<u64>,
+    pub logical: Option<Logical>,
+    pub guard_member: bool,
     pub keep: bool,
     pub for_copy: bool,
     pub explicit_header: bool,
@@ -133,89 +137,35 @@ fn path(paths: &Preflight<'_>, name: &str, write: bool, steps: &[Step]) -> Resul
     paths.check(name, write)
 }
 
-/// Shared with MCP discovery. Only selectors with deterministic, complete
-/// results belong here; paging and response caps are plan-level concerns.
-pub(super) fn keys(op: Op) -> &'static [&'static str] {
-    match op {
-        Op::Inspect => &["if_version", "if_version_ref"],
-        Op::Read => &[
-            "bytes",
-            "lines",
-            "rows",
-            "path",
-            "return",
-            "as",
-            "delimiter",
-            "no_header",
-            "encoding",
-            "if_version",
-            "if_version_ref",
-            "expect_count",
-        ],
-        Op::Search => &[
-            "contains",
-            "encoding",
-            "return",
-            "count",
-            "if_version",
-            "if_version_ref",
-            "expect_count",
-        ],
-        Op::Query => &[
-            "where",
-            "array",
-            "pointers",
-            "as",
-            "delimiter",
-            "no_header",
-            "encoding",
-            "return",
-            "count",
-            "if_version",
-            "if_version_ref",
-            "expect_count",
-        ],
-        Op::Diff => &[
-            "other",
-            "from_ref",
-            "include_header",
-            "expect_equal",
-            "if_version",
-            "if_version_ref",
-        ],
-        Op::Write => &[
-            "from_ref",
-            "include_header",
-            "expect_bytes",
-            "dry_run",
-            "if_plan",
-        ],
-        Op::Edit => &[
-            "replace",
-            "compact",
-            "edits",
-            "array",
-            "old",
-            "new",
-            "expect_matches",
-            "encoding",
-            "where",
-            "field",
-            "path",
-            "text",
-            "json",
-            "as",
-            "delimiter",
-            "no_header",
-            "pointers",
-            "backup",
-            "show_changes",
-            "dry_run",
-            "if_plan",
-            "expect_bytes",
-        ],
-        Op::Sample => &[],
+/// Only suggest keys that are part of the public contract. Do not repeat
+/// arbitrary request text in an error or suggest widening any tool grant.
+fn step_options(op: Op, id: &str, args: &Args) -> Result<()> {
+    let permitted = op.step_fields();
+    let allowed = |key: &str| permitted.iter().any(|(k, _)| *k == key);
+    for key in args.keys() {
+        if key == "resource" || allowed(key) {
+            continue;
+        }
+        if key.len() <= 64 {
+            let flag = key.strip_prefix("--").unwrap_or(key);
+            if let Some(field) = op
+                .fields(false)
+                .iter()
+                .find(|f| f.key == flag || f.long == flag)
+            {
+                if allowed(field.key) {
+                    return Err(Fault::arg(format!("Use {} in step {id}.", field.key)));
+                }
+                let name = op.name();
+                return Err(Fault::arg(format!(
+                    "Step {id}: {} is available on a standalone {name}, outside a plan.",
+                    field.key
+                )));
+            }
+        }
+        return Err(Fault::arg(format!("Unexpected option in step {id}.")));
     }
+    Ok(())
 }
 
 impl Plan {
@@ -241,6 +191,11 @@ impl Plan {
             MAX_SCAN,
         )?));
         let slots = limit(&mut args, "max_ranges", 262_144, MAX_RANGES)? as usize;
+        let compact = args
+            .remove("compact")
+            .map(boolean)
+            .transpose()?
+            .unwrap_or(false);
         let returned = args.remove("return");
         if !args.is_empty() {
             return Err(Fault::arg("Unknown pipeline option."));
@@ -279,7 +234,12 @@ impl Plan {
                 ));
             }
         }
-        Ok(Self { steps, scan, slots })
+        Ok(Self {
+            steps,
+            scan,
+            slots,
+            compact,
+        })
     }
 }
 
@@ -309,12 +269,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     {
         return Err(Fault::denied());
     }
-    if args
-        .keys()
-        .any(|key| key != "resource" && !keys(op).contains(&key.as_str()))
-    {
-        return Err(Fault::arg(format!("Unexpected option in step {id}.")));
-    }
+    step_options(op, &id, &args)?;
     let keep = match args.remove("return") {
         None => false,
         Some(v) if v == "ref" => true,
@@ -385,11 +340,15 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         .s("other")
         .filter(|_| from.is_none())
         .and_then(|name| output_step(steps, name));
-    if matches!(op, Op::Query | Op::Search) && keep == req.args.contains_key("count") {
+    if matches!(op, Op::Query | Op::Search) && keep == req.counting() {
         return Err(Fault::arg(
             "Use count:true or return:ref for each query or search.",
         ));
     }
+    let inherited = matches!(version, Some(Version::Step(i)) if steps[i].req.op == Op::Write
+        && steps[i].from.is_some_and(|source| steps[source].req.s("bytes").is_none()));
+    let logical = Logical::classify(&req, keep, &id, inherited)?;
+    let guard_member = Logical::guard_member(logical, &req, version.as_ref(), steps)?;
     if op == Op::Read && (!keep || req.selection()?.is_none()) {
         return Err(Fault::arg(
             "Read requires return:ref and one bytes, lines, rows or path selector.",
@@ -415,7 +374,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     }
     crate::query::validate_predicates(&req)?;
     if keep {
-        req.args.insert("count".into(), true.into());
+        req.retain_spans();
     }
     let dry = req.args.contains_key("dry_run");
     if dry && req.s("if_plan").is_some()
@@ -471,6 +430,8 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         id,
         req,
         size_hint,
+        logical,
+        guard_member,
         keep,
         for_copy: false,
         explicit_header,

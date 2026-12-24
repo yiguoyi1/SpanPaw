@@ -129,7 +129,7 @@ impl Fields {
 }
 
 pub(super) fn discover(
-    cache: &crate::extraction::Cache,
+    scope: &crate::scope::Scope,
     req: &Request,
     input: &mut Input,
     kind: &str,
@@ -144,10 +144,14 @@ pub(super) fn discover(
     let mut fields = Fields::default();
     match kind {
         "xlsx" => {
-            let schema = crate::office::fields(req, input, cache)?;
+            let schema = crate::office::fields(req, input, &scope.extraction)?;
             out["coverage"] = "sheet".into();
             out["header"] = true.into();
-            out["sheet"] = schema.name.into();
+            if let Value::Object(coverage) = schema.coverage {
+                out.as_object_mut()
+                    .expect("field response")
+                    .extend(coverage);
+            }
             out["rows"] = schema.rows.into();
             for (name, kinds) in schema.fields {
                 if kinds.is_empty() && fields.add(&name, "null") {
@@ -209,12 +213,15 @@ pub(super) fn discover(
                 return Err(query::document::unsupported_text(format));
             }
             return Err(Fault::unsupported(
-                "Field discovery requires CSV, TSV, JSON or JSONL.",
+                "Fields require CSV, TSV, JSON, JSONL or XLSX. Inspect with capabilities for other views.",
             ));
         }
     }
-    if let Some(encoding) = input.known_encoding() {
+    if let Some(encoding) = input.known_encoding().filter(|_| kind != "xlsx") {
         out["encoding"] = encoding.name().into();
+    }
+    if req.args.contains_key("capabilities") {
+        super::capabilities::file(req, scope, input, &mut out);
     }
     fields.fit(out, budget)
 }

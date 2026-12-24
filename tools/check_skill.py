@@ -40,7 +40,9 @@ def check(ws, skill):
         shutil.copyfile(ROOT / "examples" / name, ws.root / name)
     out = ws.root / "out"
     out.mkdir()
-    with structured_session(ws.binary, ws.root, "--write-root", "out", "--allow-edit") as session:
+    grants = "inspect,read,query,search,diff,write,edit,pipeline"
+    with structured_session(ws.binary, ws.root, "--write-root", "out", "--allow-edit",
+                            "--tools", grants) as session:
         return replay(ws, skill, session, fixtures, out)
 
 
@@ -48,18 +50,33 @@ def replay(ws, skill, session, fixtures, out):
     values, results = {}, []
 
     def call(tool, args):
-        if tool == "io_pipeline":
-            reply, = ws.mcp((tool, args), pipeline=True)
-        else:
-            reply = session(tool, args)
+        reply = session(tool, args)
         assert reply.get("state") in {"done", "more"}, (tool, args, reply)
         return reply
 
+    def resolve(obj):
+        if isinstance(obj, list):
+            return [resolve(x) for x in obj]
+        if isinstance(obj, dict):
+            return {k: resolve(v) for k, v in obj.items()}
+        return values[obj] if isinstance(obj, str) and obj.startswith("<") else obj
+
     for tool, spec in examples(skill):
-        args = {k: values[v] if isinstance(v, str) and v.startswith("<") else v
-                for k, v in spec.items()}
+        args = resolve(spec)
         reply = call(tool, args)
         results.append((tool, args, reply))
+        if tool == "io_pipeline" and args["steps"][0]["op"] == "edit":
+            change = reply["results"]["change"]
+            if args["steps"][0].get("dry_run"):
+                assert reply["committed"] == [] and change["change_count"] == 1
+                assert change["bytes_written"] == 0 and not (out / "watch.before").exists()
+                assert (out / "watch.log").read_bytes() == b"ready\nstep=43\n"
+                values["<change.plan>"] = change["plan"]
+            else:
+                check = reply["results"]["check"]
+                assert reply["committed"] == ["change"] and change["verified"]
+                assert check["count"] == 1 and check["exact"] and check["version"] == change["version"]
+                assert (out / "watch.before").read_bytes() == b"ready\nstep=43\n"
         if tool == "io_read" and args.get("since") == "end":
             assert reply["start"] == reply["end"] == 6 and reply["text"] == ""
             values["<log.version>"] = reply["version"]
@@ -113,7 +130,7 @@ def replay(ws, skill, session, fixtures, out):
         match, = [r for t, a, r in results if t == tool and criteria.items() <= a.items()]
         return match
 
-    assert (out / "watch.log").read_bytes() == b"ready\nstep=43\n"
+    assert (out / "watch.log").read_bytes() == b"ready\nstep=44\n"
     assert {t for t, _, _ in results} == ALL
     log = find("io_read", resource="build.log", packed=True)
     assert log["first_line"] == 2 and log["state"] == "done"
@@ -142,7 +159,21 @@ def replay(ws, skill, session, fixtures, out):
         row for row in (ws.root / "traffic.jsonl").read_bytes().splitlines(keepends=True)
         if json.loads(row)["http"]["status"] >= 500)
     assert find("io_read", resource=".")["items"][0]["kind"] == "file"
-    assert find("io_inspect", fields=True)["fields"]["status"] == ["string"]
+    assert find("io_inspect", resource="jobs.csv", fields=True)["fields"]["status"] == ["string"]
+    book = find("io_inspect", resource="traffic.xlsx", capabilities=True)
+    assert book["sheet"] == "Requests" and book["sheets_not_scanned"] == 1
+    assert book["fields"]["status"] == ["number"] and "query" in book["operations"]
+    assert book["packed_views"]["read"] == ["records"]
+    assert book["operations"]["pipeline"]["query"] == ["count", "sheet"]
+    packed_book = find("io_read", resource="traffic.xlsx", packed=True)
+    assert packed_book["columns"] == ["row", "value"]
+    assert packed_book["items"] == [[22, {"request": 20, "service": "web", "status": 503, "source_line": 21}]]
+    sheet_counts = find("io_pipeline", compact=True)
+    assert sheet_counts["committed"] == [] and sheet_counts["completed"] == 2
+    anchor = sheet_counts["results"]["failure"]
+    assert anchor["count"] == 6 and anchor["exact"] and anchor["version"]
+    assert anchor["sheet"] == "Requests" and anchor["sheets_not_scanned"] == 1
+    assert sheet_counts["results"]["webOnly"] == {"count": 1, "exact": True, "source_ref": "failure"}
     totals = find("io_search", count=True, contains="failed")["items"]
     assert [r["resource"] for r in totals] == ["traffic.jsonl", "jobs.csv"]
     assert all(r["state"] == "done" and r["exact"] and r["version"] for r in totals)

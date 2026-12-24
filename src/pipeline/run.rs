@@ -1,5 +1,6 @@
 //! A single forward pass. Only the requested receipts survive in the reply.
 //! Failed plans never execute the remaining steps or roll back earlier files.
+use super::logical::Logical;
 use super::plan::{Count, Plan, Step, Version};
 use crate::{
     budget::{Budget, Reply},
@@ -68,10 +69,13 @@ impl Outcome {
         }
     }
 
-    fn count(step: &Step, version: String, count: u64) -> Self {
+    fn count(step: &Step, version: String, count: u64, mut coverage: Value) -> Self {
         Self {
             summary: if step.selected {
-                json!({"count":count,"exact":true,"version":version})
+                coverage["count"] = count.into();
+                coverage["exact"] = true.into();
+                coverage["version"] = version.clone().into();
+                coverage
             } else {
                 Value::Null
             },
@@ -199,6 +203,98 @@ fn check_count(step: &Step, done: &[Completed], count: u64) -> Result<()> {
     Ok(())
 }
 
+fn logical_count(
+    step: &Step,
+    mode: Logical,
+    input: &mut Input,
+    plan: &PlanState<'_>,
+    scope: &Scope,
+    budget: Budget,
+) -> Result<Outcome> {
+    use crate::{contract::Span, document::DocumentReply};
+    let req = &step.req;
+    if input.len.ok_or_else(Fault::denied)? > plan.scan.remaining() {
+        return Err(Fault::scan());
+    }
+    let changed = input.file().and_then(crate::scope::change_time);
+    if step.member().is_some() {
+        crate::archive::select_metered(req, input, &plan.scan)?;
+        if step.guard_member {
+            let expected = step
+                .version
+                .as_ref()
+                .expect("member guard")
+                .resolve(&plan.done)?;
+            if version(input)? != expected {
+                return Err(Fault::conflict());
+            }
+        }
+    }
+    let (total, mut coverage) = match mode {
+        Logical::Worksheet => {
+            let counts = crate::office::sheet_counts(&[req], input)?;
+            (
+                counts.totals.into_iter().next().expect("one count")?,
+                counts.coverage,
+            )
+        }
+        Logical::Member => {
+            let set = SpanSet::select(req, input, None, None, None)?;
+            let view = if req.op == Op::Query {
+                "records"
+            } else {
+                "lines"
+            };
+            (set.count, json!({"view":view}))
+        }
+        Logical::Entries | Logical::Sections(_) => {
+            let reply = match mode {
+                Logical::Sections(view) => {
+                    let reader = if view == "slides" {
+                        crate::office::read
+                    } else {
+                        crate::document::read
+                    };
+                    reader(&scope.extraction, req, input, budget, view, Span::ALL)?
+                }
+                _ => crate::archive::list(req, input, budget)?,
+            };
+            let DocumentReply::Count {
+                page,
+                total,
+                exact: true,
+            } = reply
+            else {
+                // A known omission is not evidence for a successful zero-count assertion.
+                return Err(Fault::new("INCOMPLETE_EXTRACTION",
+                    "Extraction is incomplete. Check standalone search for omissions or inferred archive names.",5));
+            };
+            (
+                total,
+                if step.selected {
+                    page.into_coverage()
+                } else {
+                    Value::Null
+                },
+            )
+        }
+    };
+    input.verify(scope)?;
+    if step.member().is_none() && changed != input.file().and_then(crate::scope::change_time) {
+        return Err(Fault::conflict());
+    }
+    check_count(step, &plan.done, total)?;
+    if step.selected {
+        req.describe_member(&mut coverage);
+    }
+    Ok(Outcome::count(
+        step,
+        version(input)?.to_owned(),
+        total,
+        coverage,
+    ))
+}
+
 fn execute(
     rest: &[Step],
     plan: &mut PlanState<'_>,
@@ -251,11 +347,17 @@ fn execute(
         let (_, stamp) = scope.open_stamped(&scope.resolve(req.resource(), false)?)?;
         plan.scan.charge(edit.charge(stamp.len, step.publishes()))?;
         // Keep the request borrowed even for a 4,096-range edit.
-        return transfer::edit::run_checked(req, scope, budget, Some(stamp.len), accept)
-            .map(|receipt| Outcome::publication(receipt, None));
+        return transfer::edit::run_checked(
+            req,
+            scope,
+            budget,
+            Some((&plan.scan, stamp.len)),
+            accept,
+        )
+        .map(|receipt| Outcome::publication(receipt, None));
     }
     if let Some((stamp, count)) = plan.counts.independent(rest, scope, &plan.scan)? {
-        return Ok(Outcome::count(step, stamp, count));
+        return Ok(Outcome::count(step, stamp, count, Value::Null));
     }
     // Pipeline queries always run to EOF. Ranged reads and early-exit
     // comparisons keep the smaller block to avoid speculative I/O.
@@ -269,7 +371,7 @@ fn execute(
         req.encoding,
         capacity,
     )?;
-    if let Some(expected) = &step.version {
+    if let Some(expected) = step.version.as_ref().filter(|_| !step.guard_member) {
         let target = expected.resolve(&plan.done)?;
         if version(&input)? != target {
             return Err(Fault::conflict());
@@ -291,12 +393,23 @@ fn execute(
             .transpose()?;
         return compare(step, &mut input, source, expected, scope, plan.scan.clone());
     }
-    if let Some(count) = plan
-        .counts
-        .shared(plan.done.len(), rest, &mut input, scope, &plan.scan)?
+    if let Some(mode) = step.logical {
+        // Non-member worksheet requests can share one physical XML pass.
+        if mode != Logical::Worksheet || step.member().is_some() {
+            return logical_count(step, mode, &mut input, plan, scope, budget);
+        }
+    }
+    if let Some((count, coverage)) =
+        plan.counts
+            .shared(plan.done.len(), rest, &mut input, scope, &plan.scan)?
     {
         check_count(step, &plan.done, count)?;
-        return Ok(Outcome::count(step, version(&input)?.to_owned(), count));
+        return Ok(Outcome::count(
+            step,
+            version(&input)?.to_owned(),
+            count,
+            coverage,
+        ));
     }
 
     // Do not spool more data than the remaining scan allowance can pay
@@ -390,6 +503,50 @@ struct Report<'a> {
     v: u8,
 }
 impl<'a> Report<'a> {
+    /// Only shrink the reply. Dependency facts and assertion checks use
+    /// full values regardless of return order, grouping or worker scheduling.
+    fn compact_count(&self, prior: &[Step], step: &Step, summary: &mut Value) {
+        if !step.selected || step.keep || !matches!(step.req.op, Op::Query | Op::Search) {
+            return;
+        }
+        let metadata = summary.as_object().expect("selected count");
+        for origin in prior {
+            if !origin.selected
+                || origin.keep
+                || origin.req.op != step.req.op
+                || origin.logical != step.logical
+                || origin.req.encoding != step.req.encoding
+                || !super::plan::same_path(step.req.resource(), origin.req.resource())
+            {
+                continue;
+            }
+            let Some(source) = self
+                .results
+                .get(origin.id.as_str())
+                .and_then(|s| s.as_object())
+            else {
+                continue;
+            };
+            // A full source always has a version. Never chain references,
+            // merge distinct sheets or suppress a different extraction scope.
+            if source.len() != metadata.len()
+                || !source.contains_key("version")
+                || metadata
+                    .iter()
+                    .any(|(k, v)| k != "count" && source.get(k) != Some(v))
+            {
+                continue;
+            }
+            // For ordinary counts only the 22-byte version would disappear.
+            // "source_ref" costs three bytes more than "version".
+            if metadata.len() == 3 && origin.id.len() + 3 >= 22 {
+                continue;
+            }
+            *summary = json!({"count":summary["count"],"exact":true,"source_ref":origin.id});
+            break;
+        }
+    }
+
     fn record(&mut self, step: &'a Step, mut summary: Value) {
         if summary["committed"] == true {
             self.committed.push(&step.id);
@@ -467,6 +624,9 @@ impl<'a> Report<'a> {
                         _ => super::plan::MAX_SCAN,
                     };
                     let mut v = json!({"count":count,"version":ver,"exact":true});
+                    if let Some(mode) = next.logical {
+                        mode.project(&next.req, &mut v);
+                    }
                     if next.keep {
                         v["ranges"] = super::plan::MAX_RANGES.into();
                         v["bytes"] = u64::MAX.into();
@@ -493,6 +653,9 @@ impl<'a> Report<'a> {
                 summary["backup"] = name.into();
                 summary["backup_version"] = STAMP.into();
             }
+            if next.req.args.contains_key("verify") {
+                summary["verified"] = true.into();
+            }
             pending.record(next, summary);
         }
         pending
@@ -509,7 +672,13 @@ impl<'a> Report<'a> {
         if exit == 5 {
             v["state"] = "partial".into();
         }
+        // A failed readback is a known publication. Keep that step in the
+        // committed prefix even when the failure needs a minimal envelope.
+        let verified_failure = err.code == "VERIFY_FAILED";
         v["committed"] = json!(self.committed);
+        if verified_failure {
+            v["committed"].as_array_mut().unwrap().push(id.into());
+        }
         v["completed"] = self.completed.into();
         v["failed"] = id.into();
         if let Ok(payload) = budget.pack(v.clone()) {
@@ -519,6 +688,18 @@ impl<'a> Report<'a> {
         v.as_object_mut().expect("error").remove("next");
         if let Ok(payload) = budget.pack(v) {
             return (Some(payload), exit);
+        }
+        if verified_failure {
+            return (
+                budget
+                    .pack(verification_failure(
+                        &self.committed,
+                        id,
+                        err.backup.as_deref(),
+                    ))
+                    .ok(),
+                exit,
+            );
         }
         if !self.committed.is_empty() || exit == 6 || err.backup.is_some() {
             // Even an unusually long error code must not hide a previous
@@ -539,6 +720,15 @@ impl<'a> Report<'a> {
     }
 }
 
+fn verification_failure(committed: &[&str], failed: &str, backup: Option<&str>) -> Value {
+    let mut prefix = committed.to_vec();
+    prefix.push(failed);
+    let mut v = minimal(&prefix, failed, true, backup);
+    v["error"]["code"] = "VERIFY_FAILED".into();
+    v["verified"] = false.into();
+    v
+}
+
 fn minimal(committed: &[&str], failed: &str, unknown: bool, backup: Option<&str>) -> Value {
     let mut v = json!({"v":1,"op":"pipeline","state":if unknown{"unknown"}else{"partial"},
         "failed":failed,"committed":committed,"error":{"code":if unknown{"COMMIT_UNKNOWN"}else{"STEP_FAILED"}}});
@@ -553,6 +743,15 @@ fn minimal(committed: &[&str], failed: &str, unknown: bool, backup: Option<&str>
 /// immediately before each publication and again with the next id appended.
 fn reserve(budget: Budget, committed: &[&str], rest: &[Step]) -> Result<()> {
     for next in rest {
+        if next.req.args.contains_key("verify")
+            && !budget.fits(&verification_failure(
+                committed,
+                &next.id,
+                next.req.s("backup"),
+            ))
+        {
+            return Err(Fault::budget());
+        }
         for unknown in [false, true] {
             if unknown && !next.publishes() {
                 continue;
@@ -617,7 +816,10 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
             execute(&plan.steps[i..], &mut state, scope, budget, &accept)
         })();
         match attempt {
-            Ok(outcome) => {
+            Ok(mut outcome) => {
+                if plan.compact {
+                    report.compact_count(&plan.steps[..i], step, &mut outcome.summary);
+                }
                 let published = outcome.summary["committed"] == true;
                 report.record(step, outcome.summary);
                 let last = i + 1 == plan.steps.len();
@@ -656,6 +858,30 @@ mod tests {
     use crate::{contract::OPS, source::LOADED};
 
     #[test]
+    fn contract_post_commit_failure_always_includes_current_id_and_verification() {
+        let report = Report {
+            completed: 2,
+            committed: vec!["earlier"],
+            op: "pipeline",
+            results: BTreeMap::new(),
+            state: "done",
+            v: 1,
+        };
+        for cap in [8192, 210] {
+            let budget = Budget::new(json!({"max_bytes":cap}).as_object().unwrap());
+            let (reply, exit) =
+                report.failure("published", &Fault::verification(Some("safe.bak")), budget);
+            assert_eq!(exit, 6);
+            let v: Value = serde_json::from_str(reply.unwrap().as_json()).unwrap();
+            assert_eq!(v["error"]["code"], "VERIFY_FAILED");
+            assert_eq!(v["committed"], json!(["earlier", "published"]));
+            assert_eq!(v["verified"], false);
+            assert_eq!(v["backup"], "safe.bak");
+            assert_eq!(v["failed"], "published");
+        }
+    }
+
+    #[test]
     fn adjacent_counts_share_input_but_keep_each_logical_charge() {
         let dir = tempfile::tempdir_in(
             std::env::var_os("TEST_TMPDIR")
@@ -689,6 +915,34 @@ mod tests {
             }
             assert_eq!(scan.remaining(), 0, "{path} logical allowance");
             assert_eq!(LOADED.get(), len, "{path} bytes read");
+        }
+    }
+
+    #[test]
+    fn worksheet_counts_share_one_file_read_per_sheet_view_and_keep_each_charge() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let scope = Scope::open(root, false, None).unwrap();
+        let file = "examples/traffic.xlsx";
+        let len = std::fs::metadata(root.join(file)).unwrap().len();
+        let body = json!({"steps":[
+            {"id":"all","op":"query","resource":file,"count":true},
+            {"id":"bad","op":"query","resource":file,"where":["status >= 500"],"count":true,"if_version_ref":"all"},
+            {"id":"web","op":"query","resource":file,"where":["status >= 500","service = web"],"count":true},
+            {"id":"hits","op":"search","resource":file,"contains":"web","count":true},
+            {"id":"code","op":"search","resource":file,"contains":"503","count":true},
+            {"id":"header","op":"search","resource":file,"sheet":"Services","contains":"error_rate","count":true}
+        ],"return":["web","hits","code","header"],"max_scan_bytes":len*6});
+        let args = body.as_object().unwrap();
+        let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
+        let scan = plan.scan.clone();
+        LOADED.set(0);
+        let (out, exit) = run(plan, &scope, Budget::new(args));
+        assert_eq!(exit, 0);
+        assert_eq!(LOADED.get(), len * 3);
+        assert_eq!(scan.remaining(), 0);
+        let out: Value = serde_json::from_str(out.as_ref().unwrap().as_json()).unwrap();
+        for (id, n) in [("web", 1), ("hits", 4), ("code", 6), ("header", 1)] {
+            assert_eq!(out["results"][id]["count"], n);
         }
     }
 

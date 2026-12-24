@@ -1,3 +1,4 @@
+mod capabilities;
 mod fields;
 use crate::{
     budget::Budget,
@@ -81,7 +82,7 @@ pub fn directory(scope: &Scope, p: &Path, cap: Option<u64>) -> Result<(Vec<Entry
 
 pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     let hints = req.args.contains_key("edit_hints");
-    if hints && !scope.allow_edit {
+    if hints && (!scope.allow_edit || !scope.surface.has(crate::contract::Op::Edit)) {
         return Err(Fault::denied());
     }
     let name = req.resource();
@@ -115,6 +116,9 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
         out["capabilities"] = json!(caps);
         out["version"] = version.into();
         out["entries"] = entries.len().into();
+        if req.args.contains_key("capabilities") {
+            capabilities::directory(scope, &mut out);
+        }
         return Ok(out);
     }
     // Known image names usually need only the first header. Keep full-size
@@ -146,7 +150,7 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
             return Err(Fault::arg("Omit encoding and CSV options for XLSX."));
         }
         let out = fields::discover(
-            &scope.extraction,
+            scope,
             req,
             &mut input,
             if workbook { "xlsx" } else { kind },
@@ -219,8 +223,16 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     };
     out["version"] = json!(input.version);
     out["size_bytes"] = json!(input.len);
+    if req.args.contains_key("capabilities") {
+        capabilities::file(req, scope, &input, &mut out);
+    }
     if hints {
-        out["edit_hint"] = edit_hint(req, &out);
+        out["edit_hint"] = if input.in_write_root(scope) {
+            edit_hint(req, &out)
+        } else {
+            json!({"next":"Preview an edited copy with output under write_root. Leave the original unchanged.",
+            "write_root": scope.write_root()?})
+        };
     }
     input.verify(scope)?;
     Ok(out)

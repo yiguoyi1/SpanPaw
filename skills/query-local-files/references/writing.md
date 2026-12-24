@@ -11,7 +11,7 @@ These calls assume an isolated sample root, an existing `out/` write root and us
 | Update in place | Require edit permission, a reviewed version or plan, and a writable target. Use a fresh authorized `backup` for recovery. |
 | Extend or replace a file | `io_write` with `mode:"append"` or `mode:"replace"` and a guard. Replacement discards prior content. |
 
-For one source on a server with editing enabled, `io_inspect` with `edit_hints:true` can return `edit_hint.preview`. Replace placeholders with reviewed values. Use exactly one replacement type. An MCP `json` value is JSON source **inside a string**. An `edits` batch is an actual array.
+For one source on a server with editing enabled, `io_inspect` with `edit_hints:true` can return `edit_hint.preview`. If `operations.edit.target` is `output_only`, follow `edit_hint.next` and preview a new `output` inside `write_root`. Keep the source and member version guard. Replace placeholders with reviewed values. Use exactly one replacement type. An MCP `json` value is JSON source **inside a string**. An `edits` batch is an actual array.
 
 <a id="verified-export"></a>
 ## Verify an export in one call · 一次完成原文导出和核验
@@ -227,6 +227,27 @@ Only after approval, commit the same staged edit and request a full readback. Re
 ```json
 {"name":"io_edit","arguments":{"resource":"out/watch.log","bytes":"11:13","text":"43","if_version":"<append.version>","if_plan":"<preview.plan>","verify":true}}
 ```
+
+## Verify both bytes and meaning in a plan
+
+On v0.9.6-dev.1 with explicit `edit,search,pipeline` grants and `verify` listed for the edit step, continue the disposable log example. Confirm that the log still contains `step=43` once and the backup path is unused.
+
+```json
+{"name":"io_pipeline","arguments":{"steps":[
+  {"id":"change","op":"edit","resource":"out/watch.log","old":"step=43","new":"step=44","backup":"out/watch.before","dry_run":true,"show_changes":true}
+]}}
+```
+
+Review `results.change`. Stop here for preview-only requests. Once authorized, pass its `plan` in a new request. Keep paths and replacement unchanged. The result readback adds one full result length to the scan budget. The search then checks the postcondition on the published version.
+
+```json
+{"name":"io_pipeline","arguments":{"steps":[
+  {"id":"change","op":"edit","resource":"out/watch.log","old":"step=43","new":"step=44","backup":"out/watch.before","if_plan":"<change.plan>","verify":true},
+  {"id":"check","op":"search","resource":"out/watch.log","contains":"step=44","count":true,"expect_count":1}
+],"return":["change","check"]}}
+```
+
+Check `verified:true`, `committed:["change"]` and equal versions for both results. A `VERIFY_FAILED` after publication includes the edit ID in `committed`. Inspect the result and backup before taking further action. A later failed search leaves the edit committed.
 
 ## Handle uncertain outcomes
 

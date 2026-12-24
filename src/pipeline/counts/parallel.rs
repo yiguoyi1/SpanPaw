@@ -15,7 +15,7 @@ use std::{collections::VecDeque, thread};
 const WINDOW: u64 = 64 << 20;
 
 fn independent(step: &Step) -> bool {
-    if step.keep || step.expected.is_some() || step.version.is_some() {
+    if step.logical.is_some() || step.keep || step.expected.is_some() || step.version.is_some() {
         return false;
     }
     let Some(bytes) = step.size_hint else {

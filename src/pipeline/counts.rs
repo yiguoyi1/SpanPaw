@@ -10,12 +10,14 @@ use crate::{
     scope::{change_time, Scope},
     source::{Input, Scan},
 };
+use serde_json::Value;
 use std::collections::VecDeque;
 
 struct Ready {
     version: String,
     changed: Option<(i64, i64)>,
     count: Result<u64>,
+    coverage: Value,
 }
 
 #[derive(Default)]
@@ -67,7 +69,7 @@ impl Counts {
         input: &mut Input,
         scope: &Scope,
         scan: &Scan,
-    ) -> Result<Option<u64>> {
+    ) -> Result<Option<(u64, Value)>> {
         if let Some(ready) = self.shared.pop_front() {
             if input.version.as_ref() != Some(&ready.version)
                 || ready.changed != input.file().and_then(change_time)
@@ -77,19 +79,26 @@ impl Counts {
             scan.charge(input.len.ok_or_else(Fault::denied)?)?;
             input.verify(scope)?;
             // Errors such as a missing field are also facts about this version.
-            return ready.count.map(Some);
+            return ready.count.map(|n| Some((n, ready.coverage)));
         }
         let eligible = |s: &Step| plain(s, base, input.version.as_deref());
-        if rest.len() < 2 || !eligible(&rest[0]) || !eligible(&rest[1]) {
+        let worksheet = rest[0].logical == Some(super::logical::Logical::Worksheet);
+        if !worksheet && (rest.len() < 2 || !eligible(&rest[0]) || !eligible(&rest[1])) {
             return Ok(None);
         }
         let first = &rest[0].req;
         let size = input.len.ok_or_else(Fault::denied)?;
         let mut filters = 0;
         let mut requests = Vec::new();
+        if worksheet && size > scan.remaining() {
+            return Err(Fault::scan());
+        }
         for step in rest {
             let req = &step.req;
-            if !eligible(step)
+            if (!eligible(step) && !requests.is_empty())
+                || step.logical != rest[0].logical
+                || step.member().is_some()
+                || req.s("sheet") != first.s("sheet")
                 || req.op != first.op
                 || !same_path(first.resource(), req.resource())
                 || first.encoding != req.encoding
@@ -105,16 +114,21 @@ impl Counts {
                 .get("where")
                 .and_then(|v| v.as_array())
                 .map_or(0, Vec::len);
-            if filters > u64::BITS as usize {
+            if filters > u64::BITS as usize && !requests.is_empty() {
                 break;
             }
             requests.push(req);
         }
-        if requests.len() < 2 {
+        if !worksheet && requests.len() < 2 {
             return Ok(None);
         }
         let changed = input.file().and_then(change_time);
-        let counts = if first.op == Op::Search {
+        let mut coverage = Value::Null;
+        let counts = if worksheet {
+            let result = crate::office::sheet_counts(&requests, input)?;
+            coverage = result.coverage;
+            result.totals
+        } else if first.op == Op::Search {
             let terms: Vec<_> = requests
                 .iter()
                 .map(|r| r.s("contains").expect("validated search"))
@@ -137,12 +151,18 @@ impl Counts {
             return Err(Fault::conflict());
         }
         let version = input.version.as_ref().ok_or_else(Fault::denied)?;
-        self.shared.extend(counts.map(|count| Ready {
-            version: version.clone(),
-            changed,
-            count,
-        }));
-        Ok(Some(first_count))
+        self.shared
+            .extend(counts.zip(&rest[1..]).map(|(count, step)| Ready {
+                version: version.clone(),
+                changed,
+                count,
+                coverage: if step.selected {
+                    coverage.clone()
+                } else {
+                    Value::Null
+                },
+            }));
+        Ok(Some((first_count, coverage)))
     }
 }
 
@@ -174,7 +194,7 @@ mod tests {
                 let mut input = Input::open(&scope, "rows.jsonl", plan.scan.clone(), None)?;
                 counts.shared(i, &plan.steps[i..], &mut input, &scope, &plan.scan)
             };
-            assert_eq!(step(0).unwrap(), Some(1));
+            assert_eq!(step(0).unwrap(), Some((1, Value::Null)));
             if changed {
                 std::fs::write(&file, b"{\"a\":1,\"b\":1}\n").unwrap();
             }

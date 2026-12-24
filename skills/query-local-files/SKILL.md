@@ -12,9 +12,9 @@ Use a trusted SpanPaw server or binary. Check tool grants and keep the root narr
 
 ## Find and cite
 
-1. List with `io_read`, discover fields with `io_inspect`, locate with `io_search`, filter or count with `io_query`, compare with `io_diff`. Request just the needed columns or locations.
+1. List with `io_read`. Ask `io_inspect` for `fields` and, when listed, `capabilities`. Locate with `io_search`, filter with `io_query`, compare with `io_diff`.
 2. Batch up to 64 independent paths with the same options in `resource` for inspect, read or search. Check each result. Resume separately.
-3. Group one field with `count_by`. For overlapping conditions put `count:true` steps on one file together in `io_pipeline` when listed. Pin a shared version with `if_version_ref`. Budget one scan per step.
+3. Group one field with `count_by`. For overlapping conditions put `count:true` steps on one file together in `io_pipeline` when listed. Pin a shared version with `if_version_ref`. Budget one scan per step. Resolve `source_ref` in `results`.
 4. Keep explicit limits. For ordinary pages pass `next` as `cursor` on `more`. For `full` verify version and byte continuity. Cite the source position. Check `exact`, view and omissions before claiming absence. See [reading and evidence](references/reading.md).
 
 ## Save only when authorized

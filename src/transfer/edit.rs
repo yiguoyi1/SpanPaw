@@ -12,7 +12,7 @@ use crate::{
     contract::{edit_fields, Request, Span, Type},
     error::{Fault, Result},
     scope::Scope,
-    source::MAX_DOCUMENT,
+    source::{Scan, MAX_DOCUMENT},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Map, Value};
@@ -660,14 +660,14 @@ pub(crate) fn validate_pipeline(req: &Request, mcp: bool) -> Result<EditScan> {
 }
 
 pub(crate) fn run(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
-    run_checked(req, scope, budget, req.num("max_scan_bytes"), &|_| Ok(()))
+    run_checked(req, scope, budget, None, &|_| Ok(()))
 }
 
 pub(crate) fn run_checked(
     req: &Request,
     scope: &Scope,
     budget: Budget,
-    scan_limit: Option<u64>,
+    pipeline: Option<(&Scan, u64)>,
     accept: &dyn Fn(&Value) -> Result<()>,
 ) -> Result<Value> {
     let dry = req.args.contains_key("dry_run");
@@ -686,12 +686,23 @@ pub(crate) fn run_checked(
     }
     let mut dst = Destination::open(req, scope, true)?;
     let (file, len) = dst.original()?;
+    let scan_limit = pipeline
+        .map(|(_, limit)| limit)
+        .or_else(|| req.num("max_scan_bytes"));
     if scan_limit.is_some_and(|limit| len > limit) {
         return Err(Fault::limit("File exceeds max_scan_bytes."));
     }
     let (patches, size, receipt) = prepare(req, scope, file, len, |file, patches, receipt| {
         records::locate(req, scope, file, None, scan_limit, patches, receipt)
     })?;
+    // Source passes were reserved by the planner. Resolve insertions and
+    // deletions first, then reserve the exact readback before staging. Even
+    // an unchanged result must be reopened when verification was requested.
+    if let Some((scan, _)) = pipeline {
+        if req.args.contains_key("verify") {
+            scan.charge(size)?;
+        }
+    }
     let plan = dst.plan();
     // All selectors have been reduced to sorted, disjoint physical ranges.
     // When every replacement preserves its own width, unchanged intervals

@@ -4,11 +4,11 @@ use super::{
     xml::{walk, Node, Ns},
 };
 use crate::{
-    budget::Payload,
     contract::{Request, Span},
     document::{
         math::{Action, Math},
         sections::Details,
+        DocumentReply,
     },
     error::{Fault, Result},
     page::Page,
@@ -183,7 +183,7 @@ pub(super) fn read(
     req: &Request,
     page: Page,
     span: Span,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     crate::document::sections::read(cache, data, page, req, span, || {
         let mut pkg = Package::new(data)?;
         let paths = order(&mut pkg)?;

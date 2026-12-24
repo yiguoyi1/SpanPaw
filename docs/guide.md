@@ -263,6 +263,10 @@ If `truncated=true`, `truncation_reasons` can include `budget`, `array_limit`, `
 
 ## Discover fields and choose how much data to return
 
+**Discover available operations in v0.9.6-dev.1.** Try `.\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities`, or request `fields:true` and `capabilities:true` when listed for `io_inspect`. `coverage:"sheet"` covers only the selected worksheet. `operations` depends on the detected format, interface and tool grants. `limits` highlights cached formulas, unscanned sheets or member coordinates. Selecting a `member` describes that member. Default MCP omits `pipeline`. Enabling it also requires the relevant step tools. Path permissions, arguments and runtime checks still apply. Omit both options when only a version is needed.
+
+`packed_views` lists compatible views by operation. Excel defaults to cells. For packed workbook rows specify `--view records --packed`. Counts, groups, context and snippets cannot be packed. You can request `compact` independently and keep object rows.
+
 ```powershell
 .\spanpaw.exe inspect examples/traffic.jsonl --fields --sample-rows 12
 .\spanpaw.exe query examples/traffic.jsonl --pointers `
@@ -496,6 +500,8 @@ After approval, keep the same paths and replacements. Run this separately.
 
 `--verify` adds one full read of the result. Check `verified:true` for file identity and byte digest. Validate the meaning separately. An unchanged result can be verified with `committed:false`. A failed readback after publication returns `VERIFY_FAILED` with `committed:true`. Inspect the target before retrying.
 
+The preview also accepts `verify:true` on an approved edit step. Reserve the length of the output for readback. A plan returns `committed` as an array of IDs. A failed post-publication verification retains the current ID and `verified:false`. [Example with backup](pipeline.md#verified-change)
+
 On a private MCP connection, opt in with `reuse:true` on `io_edit` preview and approval. Resend only the exact paths (`resource`, `output`, `member` and `backup` as applicable), `reuse:true` and `if_plan`. You can add `verify`, `compact` and response caps. Each saved request is usable once, even a conflicting attempt consumes it. On `PLAN_EXPIRED` preview again. See the [two requests](../skills/query-local-files/references/writing.md) and [memory limits](../SECURITY.md).
 
 ### Choose a selector
@@ -546,6 +552,8 @@ All positions address one original. Byte ranges are zero-based and end-exclusive
 ### Documents, images and archives
 
 Read the relevant range first. Use `inspect PATH --edit-hints` or pass `edit_hints:true` to an authorized `io_inspect` to get a content-free preview template. Substitute the intended selector and values. Start with `--dry-run`. Add `--show-changes` only when snippets are safe to share. Review the plan, remove both preview switches and pass the returned `plan` via `--if-plan`. Keep all other selectors and paths identical. The template does not establish access, font support or file protection status.
+
+**When the original is outside the write root**, MCP in v0.9.6-dev.1 returns `edit_hint.next` and `edit_hint.write_root` without `preview`. For example, a server may allow edits only under `out` while the source is `incident.zip`. To edit its workbook, keep `resource` and `member`, use the returned member `version` for `if_version`, set `output` to `out/fixed.zip` and preview with `dry_run:true`. Approving this copy leaves the original intact.
 
 #### Create and append
 
@@ -641,6 +649,8 @@ Add `--exercise` to call all five read-only tools explicitly through Codex in an
 In the v0.9.5 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
 **Read-only counts and scan limits.** In the extracted v0.9.5 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
+
+The v0.9.6-dev.1 kit additionally checks `source_ref` and counts across JSONL, gzip, XLSX and a worksheet inside a ZIP through Codex. The separate `--exercise` profile follows the reported `packed_views` to retrieve workbook row 22.
 
 `--tools inspect,query` restricts both listing and dispatch. With an explicit list, pair `--write-root` with `write` or `edit`. The `edit` tool also requires `--allow-edit`. Enable `--structured-only` only for clients that consume `structuredContent` directly. This omits the text copy. An image block still travels in `content`. The default includes [compatibility text](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 
@@ -768,7 +778,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 
 | Task | CLI | MCP |
 | --- | --- | --- |
-| Identify the format, encoding, fields and available views | `inspect` | `io_inspect` |
+| Discover the format, encoding, fields and available operations | `inspect` | `io_inspect` |
 | Preview a few items to choose a reading strategy | `sample` | — |
 | Read by line, page, cell, path or byte, or page through a whole file | `read` | `io_read` |
 | Find literal text, positions, context, the first hit or a count | `search` | `io_search` |
@@ -777,7 +787,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
 | Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
-| Reuse source ranges and verify exports | `pipeline` | `io_pipeline` |
+| Reuse ranges, verify exports or compare counts across formats | `pipeline` | `io_pipeline` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
 
@@ -794,6 +804,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--sheet` | inspect, sample, read, search, query, write, edit | `sheet` | Choose a sheet by name. Reads default to the first visible worksheet |
 | `--fields` | inspect | `fields` | Discover column names, JSON paths and types. Check coverage |
 | `--sample-rows` | inspect | `sample_rows` | Sample 1–1000 JSONL rows to discover fields. Default 32 |
+| `--capabilities` | inspect | `capabilities` | List candidate operations and limits for this format and tool access |
 | `--edit-hints` | inspect | `edit_hints` | Get a preview template when editing is allowed |
 | `--view` | sample, read, search, query, diff | `view` | Pick a supported view such as entries, sheets or bytes |
 | `--since` | read | `since` | Poll an append-only file from start, end or a checkpoint. Reuse checkpoint as since |
@@ -832,7 +843,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--offsets` | sample, read, search, query | `offsets` | Include source spans where available. Lines and records include terminators |
 | `--locations` | search, query | `locations` | Return positions without values |
 | `--packed` | read, search, query, diff | `packed` | Forward lines start at first_line. Hits, records, reverse and offsets use arrays in columns order. Byte diffs group sparse changes by absolute offset |
-| `--compact` | sample, read, search, query, diff, edit | `compact` | Trim repeated metadata while retaining positions and continuation |
+| `--compact` | sample, read, search, query, diff, edit, pipeline | `compact` | Keep positions and continuation. Pipeline counts may share metadata via source_ref |
 | `--limit` | sample, read, search, query, diff, next | `limit` | Cap page items or displayed groups. Defaults depend on the operation |
 | `--max-bytes` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_bytes` | Cap UTF-8 bytes of one JSON reply, including the final newline |
 | `--max-tokens` | inspect, sample, read, search, query, diff, write, edit, next, pipeline | `max_tokens` | Limit one reply using o200k_base. Protocol framing costs extra |
@@ -912,7 +923,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 
 For independent reads specify 1–64 paths together. Eligible batches of eight or more paths prepare bounded pages on up to eight workers and assemble them in request order. Check each item's state within the shared budget. Dense UTF-8 JSONL counts and exports can use up to four workers for complete records in 4 MiB windows. Streams, early results and uncertain rows use the regular reader. MCP handles requests in order by default. See [overlapping read-only calls](#read-a-configuration-while-a-scan-is-running).
 
-For multiple changes on a file, group disjoint coordinates in `edits` or `--edits -`. A reviewed plan stages the full result. The commit can stream the backup during the final content check. With `if_version`, when each replacement preserves its own byte width, SpanPaw checks the changed intervals and skips staging if every replacement already matches. A real update still writes a complete sibling file, including for append.
+For multiple changes on a file, group disjoint coordinates in `edits` or `--edits -`. A reviewed plan stages the full result. The commit can stream the backup during the final content check. With `if_version`, when each replacement preserves its own byte width, SpanPaw checks the changed intervals and skips staging if every replacement already matches. The default `staged` strategy creates a complete sibling file, including for a nonempty append. Eligible range changes can clone unchanged blocks on supported filesystems. Reserve space for the full result. Only an explicit `--strategy direct` append writes directly to the end and can leave a partial append.
 
 <a id="v070-checks"></a>
 
