@@ -12,6 +12,11 @@ pub(super) fn directory(scope: &Scope, out: &mut Value) {
     if scope.surface.has(Op::Read) {
         ops["read"] = json!(["entries"]);
     }
+    if scope.surface.has(Op::Search) {
+        ops["search"] =
+            json!({"glob":true,"recursive":true,"view":"lines","context":true,"count":true});
+        out["packed_views"] = json!({"search":["lines"]});
+    }
     if scope.surface.has(Op::Write)
         && out["capabilities"]
             .as_array()
@@ -154,7 +159,7 @@ impl Format<'_> {
                 plan["diff"] = json!(["bytes"]);
             }
             if can_edit && (self.text() || self.kind == "binary") {
-                plan["edit"] = json!(["dry_run", "if_plan", "verify"]);
+                plan["edit"] = json!(["dry_run", "if_plan", "verify", "if_version"]);
             }
             if refs && has(Op::Write) {
                 plan["write"] = json!(["from_ref"]);
@@ -234,6 +239,9 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
         if f.text() {
             fields.push("offsets");
         }
+        if f.text() && f.raw() {
+            fields.extend(["context", "snippet"]);
+        }
         ops["search"] = json!(fields);
     }
     if has(Op::Query) && f.table() {
@@ -281,9 +289,16 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
         };
         ops["edit"] = json!({"selectors":f.edit(),"target":target,
             "guards":["dry_run","if_plan","verify"]});
+        if f.raw() && f.edit().contains(&"replace") {
+            ops["edit"]["literal_scope"] = json!(["lines", "expect_matches", "all_matches"]);
+        }
     }
     if !f.pipe && scope.surface.pipeline {
         let pipeline = f.pipeline(scope, editable && can_update);
+        if pipeline.get("edit").is_some() {
+            ops["edit"]["group_review"] =
+                json!({"max_files":crate::pipeline::MAX_REVIEW_FILES,"verify":true,"summary":true});
+        }
         if pipeline.as_object().is_some_and(|o| !o.is_empty()) {
             ops["pipeline"] = pipeline;
         }

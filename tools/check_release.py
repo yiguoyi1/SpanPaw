@@ -324,7 +324,61 @@ def check_sheet_tables(root):
             assert f'{values["total_tokens"]} token' in page, name
 
 
+def check_developer_tables(root):
+    """Both languages must reflect the same verified local measurement."""
+    ref = "examples/developer-workflows-v0.9.8.json"
+    data = json.loads((root / ref).read_bytes())
+    assert data["version"] == "0.9.8" and data["tokenizer"] == "o200k_base"
+    assert data["warmups"] == 2 and data["rounds"] == 31
+    assert re.fullmatch("[a-f0-9]{64}", data["exe_sha256"])
+    report = (root / "docs/benchmarks.md").read_text("utf8")
+    assert ref in report and 'id="developer-workflows"' in report
+    cases = {case["job"]: case for case in data["cases"]}
+    assert len(cases) == len(data["cases"]) == 7
+    selected = cases["selected_lines"]
+    assert (selected["candidates"], selected["files"], selected["changes"]) == (9, 8, 64)
+    assert selected["result_sha256"] != selected["source_sha256"]
+    for case in cases.values():
+        assert re.fullmatch("[a-f0-9]{64}", case["source_sha256"])
+        assert case["milliseconds"].keys() == case["reply_bytes"].keys() == case["reply_tokens"].keys()
+        for key, metrics in case["milliseconds"].items():
+            times = sorted(metrics["samples"])
+            assert len(times) == 31 and times[0] > 0
+            assert times[15] == metrics["median"] and times[29] == metrics["p95"]
+            row = f'| {times[15]:.2f} | {times[29]:.2f} | {case["reply_tokens"][key]:,} |'
+            assert row in report, (case["job"], key)
+    assert cases["locate_lines"]["source_sha256"] == cases["count_lines"]["source_sha256"]
+    assert cases["locate_lines"]["hits"] == 3 and cases["locate_512"]["hits"] == 16
+    for result in data["group_approval"].values():
+        preview, commit = result["tokens"]
+        row = f'| {preview:,} | {commit:,} | {preview+commit:,} | {result["bytes"][1]:,} |'
+        assert row in report
+        for name in ("README.md", "README.en.md"):
+            assert f'{preview+commit:,}' in (root / name).read_text("utf8")
+    for name in ("README.md", "README.en.md"):
+        page = (root / name).read_text("utf8")
+        assert ref in page and "docs/benchmarks.md#developer-workflows" in page
+        for job in ("locate_lines", "locate_512", "scoped_literals", "scoped_large", "eight_files"):
+            ms = cases[job]["milliseconds"]
+            if job.startswith("locate"):
+                keys = ("rg_lines", "spanpaw_packed", "mcp_packed")
+            elif job == "eight_files":
+                keys = ("python_cli", "spanpaw_cli_summary", "spanpaw_mcp_summary")
+            else:
+                keys = ("python_cli", "spanpaw_cli", "spanpaw_mcp")
+            expected = " | ".join(f'{ms[k]["median"]:.2f} ms' for k in keys) + " |"
+            assert expected in page, (name, job)
+        for key in ("spanpaw_cli_summary", "python_cli", "python_in_process"):
+            assert f'{selected["milliseconds"][key]["median"]:.2f} ms' in page, (name, key)
+        for job in ("scoped_literals", "scoped_large", "eight_files"):
+            assert f'{cases[job]["milliseconds"]["python_in_process"]["median"]:.2f}' in page, (name, job)
+        assert f'{cases["locate_512"]["reply_tokens"]["spanpaw_packed"]:,} token' in page, name
+        for key in ("spanpaw_cli_summary", "python_cli"):
+            assert f'{cases["eight_files"]["reply_tokens"][key]:,} token' in page, name
+
+
 def check_docs(root):
+    check_developer_tables(root)
     check_sheet_tables(root)
     check_example_tables(root)
     check_large_io_tables(root)
@@ -708,7 +762,9 @@ def check(portable, temp, rebuilt=None, check_paths=False):
     check_docs(app)
     brief = subprocess.check_output([exe, "help", "--agent"], cwd=app, timeout=15)
     assert brief == (ROOT / "src/agent_help.txt").read_bytes()
-    assert brief.count(b"\nspanpaw ") == 18
+    assert brief.count(b"\nspanpaw ") == 20
+    assert b'spanpaw search examples --glob "*.log" --contains ERROR --context 1' in brief
+    assert b"spanpaw pipeline examples/old.conf examples/new.conf --replace" in brief
     assert b"spanpaw pipeline --file examples/verified-export.json" in brief
     assert b"spanpaw pipeline --file examples/overlapping-counts.json" in brief
     assert all(item in brief for item in (b"--if-plan", b"--cursor", b"partial",
@@ -785,6 +841,9 @@ def check(portable, temp, rebuilt=None, check_paths=False):
             assert (folder / leaf).read_bytes() == (ROOT / skill / leaf).read_bytes(), leaf
     assert (app / "tools/check_codex.py").read_bytes() == (ROOT / "tools/check_codex.py").read_bytes()
     for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
+                 "tools/check_developer_workflows.py", "tools/compare_developer_workflows.py",
+                 "examples/canary/review.json", "examples/canary/routes.ini", "examples/canary/deploy.json",
+                 "examples/canary/workers.csv",
                  "tools/check_skill.py", "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
                  interface, f"examples/agent-cost-v{package['version']}.json",
                  "examples/cross-format-counts.json", "examples/sheet-counts-v0.9.6.json",
@@ -869,6 +928,21 @@ def check(portable, temp, rebuilt=None, check_paths=False):
          "--temp-dir", temp], cwd=app, timeout=120))
     assert skill_report["restored"] and skill_report["cells"] == [503, 200]
     assert skill_report["reconnected"] and "io_status" in skill_report["tools"]
+    developer = json.loads(subprocess.check_output(
+        [sys.executable, "-B", "tools/check_developer_workflows.py", exe,
+         "--temp-dir", temp], cwd=app, timeout=120))
+    assert developer["bulk"] == {"files": 16, "committed": 15, "verified": 16, "replayed": True}
+    approval = developer["group_approval"]
+    assert approval["reuse"]["bytes"][1] < approval["resend"]["bytes"][1]
+    assert developer["locate"]["verified"] == 2
+    assert developer["selected"] == {"selected": 2, "verified": 2, "untouched": 2,
+                                     "selection_guard": "PLAN_CONFLICT", "replayed": True}
+    assert developer["selection_recovery"] == {
+        "pages": [50, 14], "cli_mcp_equal": True, "rejected_pages": 2, "stale_commit": False,
+        "recovered": 64, "verified": 8, "stable_lines": 9, "concurrent_edit_kept": True,
+    }
+    assert developer["scoped"]["changed"] == 2
+    assert developer["canary"]["replayed"] and developer["canary"]["verified"] == 3
     multi = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_multiformat.py", exe], cwd=app, timeout=90))
     assert multi["verified"]["positions"] == {"paragraph": [14], "page": [1, 2], "slide": [2, 3],

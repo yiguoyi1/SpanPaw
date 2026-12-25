@@ -490,3 +490,362 @@ fn many_literals_cross_blocks_and_reject_duplicate_prefix_and_repeated_matches()
     assert_eq!(decode(&out, 0)["verified"], true);
     assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
 }
+
+#[test]
+fn line_scopes_count_only_complete_hits_in_original_lines() {
+    let dir = workspace();
+    let root = dir.path();
+    let path = root.join("conf");
+    let before = "\u{feff}port=80\r\nport=80 旧80\nport=80\r\nport=80";
+    fs::write(&path, before).unwrap();
+    let single = [
+        "edit",
+        "conf",
+        "--lines",
+        "2",
+        "--old",
+        "80",
+        "--new",
+        "81",
+        "--expect-matches",
+        "2",
+    ];
+    let p = run(
+        root,
+        &[&single[..], &["--dry-run", "--show-changes"]].concat(),
+    );
+    assert_eq!(p["change_count"], 2);
+    assert_eq!(fs::read(&path).unwrap(), before.as_bytes());
+    let batch = json!([
+        {"lines":"2","old":"80","new":"81","expect_matches":2},
+        {"lines":"3-4","old":"80\r\nport","new":"82\r\nport"},
+        {"lines":"4","old":"80","new":"83"},
+        {"lines":"1","old":"port","new":"端口"}
+    ])
+    .to_string();
+    let args = ["edit", "conf", "--edits", batch.as_str()];
+    let p = run(root, &[&args[..], &["--dry-run"]].concat());
+    assert_eq!(p["change_count"], 5);
+    let out = run(
+        root,
+        &[
+            &args[..],
+            &["--if-plan", p["plan"].as_str().unwrap(), "--verify"],
+        ]
+        .concat(),
+    );
+    assert_eq!(out["verified"], true);
+    assert_eq!(
+        fs::read(&path).unwrap(),
+        "\u{feff}端口=80\r\nport=81 旧81\nport=82\r\nport=83".as_bytes()
+    );
+}
+
+#[test]
+fn scoped_pair_shorthand_matches_the_explicit_batch_across_blocks() {
+    let dir = workspace();
+    let root = dir.path();
+    for wide in [true, false] {
+        let encode = |s: &str| {
+            if wide {
+                s.encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>()
+            } else {
+                s.as_bytes().to_vec()
+            }
+        };
+        let prefix = format!(
+            "\u{feff}abc xy\r\n{}",
+            "z".repeat((if wide { 131072 } else { 262144 }) - 9)
+        );
+        let before = format!("{prefix}abc xy\nabc xy");
+        fs::write(root.join("f"), encode(&before)).unwrap();
+        let args = [
+            "edit",
+            "f",
+            "--lines",
+            "2",
+            "--replace",
+            "abc",
+            "xy",
+            "--replace",
+            "xy",
+            "🙂",
+        ];
+        let p = run(root, &[&args[..], &["--dry-run"]].concat());
+        let long = run(
+            root,
+            &[
+                "edit",
+                "f",
+                "--dry-run",
+                "--edits",
+                r#"[{"lines":"2","old":"abc","new":"xy"},{"lines":"2","old":"xy","new":"🙂"}]"#,
+            ],
+        );
+        assert_eq!(p["plan"], long["plan"]);
+        run(
+            root,
+            &[
+                &args[..],
+                &["--if-plan", p["plan"].as_str().unwrap(), "--verify"],
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            fs::read(root.join("f")).unwrap(),
+            encode(&format!("{prefix}xy 🙂\nabc xy"))
+        );
+    }
+}
+
+#[test]
+fn scoped_edits_reject_missing_lines_cross_boundary_hits_and_overlap_without_writes() {
+    let dir = workspace();
+    let root = dir.path();
+    let before = "alpha\nalpha\nomega\n";
+    fs::write(root.join("a"), before).unwrap();
+    let v = run(root, &["inspect", "a"])["version"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (step, code, exit) in [
+        (
+            json!({"lines":"3-4","old":"omega","new":"x"}),
+            "INVALID_ARGUMENT",
+            2,
+        ),
+        (
+            json!({"lines":"2","old":"alpha\nomega","new":"x"}),
+            "MATCH_COUNT",
+            4,
+        ),
+        (json!({"lines":"2-3","old":"omega","new":"x"}), "OVERLAP", 4),
+        (
+            json!({"lines":"1-2","old":"alpha","new":"x"}),
+            "MATCH_COUNT",
+            4,
+        ),
+        (
+            json!({"lines":"0","old":"x","new":"y"}),
+            "INVALID_ARGUMENT",
+            2,
+        ),
+    ] {
+        let batch = json!([{"lines":"3","old":"omega","new":"y"},step]).to_string();
+        let result = fail(
+            root,
+            &[
+                "edit",
+                "a",
+                "--edits",
+                &batch,
+                "--if-version",
+                &v,
+                "--backup",
+                "saved",
+            ],
+            exit,
+        );
+        assert_eq!(result["error"]["code"], code, "{result}");
+        if code != "OVERLAP" {
+            assert_eq!(result["error"]["edit_index"], 2, "{result}");
+        }
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), before);
+        assert!(!root.join("saved").exists());
+    }
+}
+
+#[test]
+fn all_matches_counts_occurrences_inside_selected_lines_and_requires_review() {
+    let d = workspace();
+    let r = d.path();
+    let path = r.join("flags");
+    let original = "v1 v1\rv1\nv1 v1 v2\nv1 v2\r\nv1";
+    fs::write(&path, original).unwrap();
+    let args = &[
+        "edit",
+        "flags",
+        "--lines",
+        "2-3",
+        "--all-matches",
+        "--replace",
+        "v1",
+        "v2",
+        "--replace",
+        "v2",
+        "v3",
+    ][..];
+    let preview = run(r, &[args, &["--dry-run", "--show-changes"]].concat());
+    assert_eq!(preview["change_count"], 5);
+    let ver = preview["previous_version"].as_str().unwrap();
+    let opts = [args, &["--if-version", ver]].concat();
+    assert_eq!(fail(r, &opts, 2)["error"]["code"], "INVALID_ARGUMENT");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let result = run(
+        r,
+        &[
+            args,
+            &["--if-plan", preview["plan"].as_str().unwrap(), "--verify"],
+        ]
+        .concat(),
+    );
+    assert_eq!(result["change_count"], 5);
+    assert_eq!(result["verified"], true);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "v1 v1\rv1\nv2 v2 v3\nv2 v3\r\nv1"
+    );
+}
+
+#[test]
+fn all_literal_matches_keep_zero_overlap_guard_and_total_range_limit() {
+    let d = workspace();
+    let r = d.path();
+    for (body, term, exit, code) in [
+        ("xxx".to_string(), "xx", 4, "OVERLAP"),
+        ("xxx".to_string(), "none", 4, "MATCH_COUNT"),
+        ("z".repeat(4097), "z", 3, "INPUT_LIMIT"),
+    ] {
+        fs::write(r.join("a"), &body).unwrap();
+        let out = fail(
+            r,
+            &[
+                "edit",
+                "a",
+                "--old",
+                term,
+                "--new",
+                "y",
+                "--all-matches",
+                "--dry-run",
+            ],
+            exit,
+        );
+        assert_eq!(out["error"]["code"], code);
+        assert_eq!(fs::read_to_string(r.join("a")).unwrap(), body);
+    }
+    fs::write(r.join("a"), "xx").unwrap();
+    let old = &["edit", "a", "--old", "x", "--new", "z", "--dry-run"][..];
+    assert_eq!(fail(r, old, 4)["error"]["code"], "MATCH_COUNT");
+    let multi = run(r, &[old, &["--all-matches"]].concat());
+    assert_eq!(multi["change_count"], 2);
+    for opts in [
+        &["--old", "x", "--new", "z", "--expect-matches", "2"][..],
+        &["--lines", "1", "--delete"],
+        &["--bytes", "0:1", "--text", "f"],
+        &["--edits", r#"[{"old":"x","new":"y"}]"#],
+        &[
+            "--old",
+            "x",
+            "--new",
+            "z",
+            "--paragraphs",
+            "1",
+            "--as",
+            "docx",
+        ],
+    ] {
+        let bad = [&["edit", "a", "--all-matches", "--dry-run"][..], opts].concat();
+        assert!(!cmd(r, &bad).output().unwrap().status.success(), "{opts:?}");
+    }
+    let p = fail(
+        r,
+        &[
+            "edit",
+            "a",
+            "--replace",
+            "x",
+            "X",
+            "--replace",
+            "missing",
+            "M",
+            "--all-matches",
+            "--dry-run",
+        ],
+        4,
+    );
+    assert_eq!(p["error"]["edit_index"], 2);
+}
+
+#[test]
+fn ambiguous_literal_suggests_narrowing_the_original_lines_without_revealing_content() {
+    let d = workspace();
+    fs::write(
+        d.path().join("data"),
+        "private_test_match\nprivate_test_match\n",
+    )
+    .unwrap();
+    let fault = decode(
+        &cmd(
+            d.path(),
+            &[
+                "edit",
+                "data",
+                "--old",
+                "private_test_match",
+                "--new",
+                "x",
+                "--dry-run",
+            ],
+        )
+        .output()
+        .unwrap(),
+        4,
+    );
+    assert_eq!(fault["error"]["code"], "MATCH_COUNT");
+    assert!(fault["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("lines"));
+    assert!(!fault.to_string().contains("private_test_match"));
+}
+
+#[test]
+fn literal_preview_reports_original_lines_across_utf16_and_block_boundaries() {
+    let d = workspace();
+    let root = d.path();
+    let original = format!(
+        "start\r\n{}界xOLD\r\nOLD\nignored\rOLD",
+        "z".repeat(262_131)
+    );
+    for (name, bytes) in [
+        ("a.txt", original.as_bytes().to_vec()),
+        (
+            "b.txt",
+            [
+                vec![0xff, 0xfe],
+                original.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            ]
+            .concat(),
+        ),
+    ] {
+        fs::write(root.join(name), &bytes).unwrap();
+        let op = &[
+            "edit",
+            name,
+            "--replace",
+            "OLD",
+            "fresh",
+            "--all-matches",
+            "--dry-run",
+        ][..];
+        let seen = run(root, &[op, &["--show-changes"]].concat());
+        let changes = seen["changes"].as_array().unwrap();
+        assert_eq!(
+            changes
+                .iter()
+                .map(|c| c["line"].clone())
+                .collect::<Vec<_>>(),
+            vec![json!(2), json!(3), json!(4)]
+        );
+        let narrow = run(root, &[op, &["--lines", "2-3", "--show-changes"]].concat());
+        assert_eq!(narrow["changes"], json!(&changes[..2]));
+        let hidden = run(root, &[op, &["--compact"]].concat());
+        assert!(hidden.get("changes").is_none());
+        assert_eq!(hidden["spans"].as_array().unwrap().len(), 3);
+        assert_eq!(seen["plan"], hidden["plan"]);
+        assert_eq!(fs::read(root.join(name)).unwrap(), bytes);
+    }
+}

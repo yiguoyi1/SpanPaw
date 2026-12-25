@@ -31,6 +31,9 @@ pub fn run(op: Op, mut args: Map<String, Value>, scope: &Scope, budget: Budget) 
             "Use 1..64 local paths with read, inspect or search. Streams need a separate call.",
         ));
     }
+    if args.contains_key("glob") {
+        return Err(Fault::arg("Use glob with one directory."));
+    }
     if args.get("ocr") == Some(&Value::Bool(true))
         || args.contains_key("max_edge")
         || ["cursor", "save_next", "max_scan_bytes", "since"]

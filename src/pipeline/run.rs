@@ -344,14 +344,16 @@ fn execute(
         return Ok(Outcome::publication(summary, Some(set.reopen(step.header))));
     }
     if let Some(edit) = step.edit_scan {
-        let (_, stamp) = scope.open_stamped(&scope.resolve(req.resource(), false)?)?;
-        plan.scan.charge(edit.charge(stamp.len, step.publishes()))?;
-        // Keep the request borrowed even for a 4,096-range edit.
+        // Charge the same live handle used to locate or apply the edit.
         return transfer::edit::run_checked(
             req,
             scope,
             budget,
-            Some((&plan.scan, stamp.len)),
+            Some(transfer::edit::Pipeline {
+                scan: &plan.scan,
+                cost: edit,
+                group: plan.group.as_deref_mut(),
+            }),
             accept,
         )
         .map(|receipt| Outcome::publication(receipt, step.edited_layout()));
@@ -470,6 +472,7 @@ fn execute(
 }
 
 struct PlanState<'a> {
+    group: Option<Box<transfer::edit::Group>>,
     counts: super::counts::Counts,
     pending: VecDeque<transfer::SpanWrite<'a>>,
     scan: Scan,
@@ -565,6 +568,7 @@ impl<'a> Report<'a> {
             for key in ["v", "op", "state"] {
                 map.remove(key);
             }
+            step.review_detail.project(map);
             self.results.insert(&step.id, Cow::Owned(summary));
         }
         self.completed += 1;
@@ -790,6 +794,7 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
     let sheets = reservation::Sheets::default();
     let scan = plan.scan.clone();
     let mut state = PlanState {
+        group: plan.reviewed,
         counts: Default::default(),
         scan: plan.scan,
         slots: plan.slots,
@@ -797,6 +802,8 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
         pending: VecDeque::new(),
         done: Vec::with_capacity(plan.steps.len()),
     };
+    #[cfg(windows)]
+    let mut prepared = VecDeque::new();
     for (i, step) in plan.steps.iter().enumerate() {
         // Bound open staging files independently of the number of steps.
         // Any intervening operation ends this optimization.
@@ -829,6 +836,23 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
         let attempt = (|| {
             if step.publishes() {
                 reserve(budget, &report.committed, &plan.steps[i..=i])?;
+            }
+            // Only reviewed, independent edits enter this bounded window.
+            // Publication and failure reporting still follow caller order.
+            #[cfg(windows)]
+            if let Some(group) = state.group.as_mut() {
+                if prepared.is_empty() {
+                    let jobs = plan.steps[i..]
+                        .iter()
+                        .take_while(|s| s.edit_scan.is_some() && s.layout_from.is_none())
+                        .map(|s| &s.req);
+                    prepared = group.window(jobs, scope, &scan);
+                }
+                if let Some(item) = prepared.pop_front() {
+                    return item?
+                        .finish(&accept)
+                        .map(|receipt| Outcome::publication(receipt, step.edited_layout()));
+                }
             }
             execute(
                 &plan.steps[i..],

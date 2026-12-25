@@ -21,15 +21,66 @@ pub struct Scope {
     root_id: [u8; 16],
 }
 
-/// Validation only, never an execution capability. On Windows the directory
-/// handle denies delete sharing for the lifetime of a single preflight. On
-/// Unix an open directory can be renamed, so recheck its name for every path.
+/// On Windows hold the checked root without delete sharing for one batch.
+/// On Unix an open directory can be renamed, so recheck it for every path.
+/// Pipeline scheduling uses only check(), which never grants access.
 pub(crate) struct Preflight<'a> {
     pub(crate) scope: &'a Scope,
     #[cfg(windows)]
     _root: File,
+    #[cfg(windows)]
+    parents: Vec<(PathBuf, File)>,
 }
 impl Preflight<'_> {
+    /// Only enumerated paths. Every leaf still goes through the ordinary
+    /// checked data open, including type, reparse and containment checks.
+    pub(crate) fn open_input(&mut self, name: &str) -> Result<(PathBuf, File, Stamp)> {
+        #[cfg(windows)]
+        let path = self.pinned_path(name)?;
+        #[cfg(not(windows))]
+        let path = {
+            let (p, directory) = self.scope.resolve_input(name)?;
+            if directory {
+                return Err(Fault::denied());
+            }
+            p
+        };
+        let (file, stamp) = self.scope.open_stamped(&path)?;
+        Ok((path, file, stamp))
+    }
+
+    #[cfg(windows)]
+    fn pinned_path(&mut self, name: &str) -> Result<PathBuf> {
+        // Keep at most eight ancestors of the previous sibling. Each directory
+        // is opened without following reparse points or sharing delete access.
+        // Drop the old suffix immediately when descending a different branch.
+        const MAX_PINNED: usize = 8;
+        check_local(name)?;
+        let mut path = self.scope.root.clone();
+        let mut parts = Path::new(name).components().peekable();
+        let mut depth = 0;
+        while let Some(part) = parts.next() {
+            match part {
+                Component::CurDir => continue,
+                Component::Normal(n) => path.push(n),
+                _ => return Err(Fault::denied()),
+            }
+            if parts.peek().is_none() {
+                self.parents.truncate(depth);
+                return Ok(path);
+            }
+            if depth >= MAX_PINNED {
+                local_dir(&path)?;
+            } else if self.parents.get(depth).is_none_or(|(p, _)| *p != path) {
+                self.parents.truncate(depth);
+                let handle = self.scope.open_dir(&path)?;
+                self.parents.push((path.clone(), handle));
+            }
+            depth += 1;
+        }
+        Err(Fault::denied())
+    }
+
     /// A size hint from the existing metadata lookup can guide read scheduling.
     /// The executor always checks the opened file again.
     pub(crate) fn check(&self, name: &str, write: bool) -> Result<Option<u64>> {
@@ -144,8 +195,10 @@ fn checked_open(p: &Path, access: Access, root: &Path) -> Result<(File, Metadata
             FILE_FLAG_OPEN_REPARSE_POINT | if dir { FILE_FLAG_BACKUP_SEMANTICS } else { 0 },
         );
         if dir {
-            // Hold the parent in place during create and publish, including on Windows.
-            opts.access_mode(FILE_READ_ATTRIBUTES)
+            // Attribute-only handles do not reliably block renames even
+            // without FILE_SHARE_DELETE. Request traversal (no listing) so
+            // the checked directory participates in Windows share checks.
+            opts.access_mode(FILE_READ_ATTRIBUTES | FILE_TRAVERSE)
                 .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
         } else if access == Access::Publication {
             // This handle is only used for identity, time, size and containment.
@@ -450,6 +503,8 @@ impl Scope {
             scope: self,
             #[cfg(windows)]
             _root: self.anchor()?,
+            #[cfg(windows)]
+            parents: Vec::new(),
         })
     }
     /// Only a destination's final path component may be missing.
@@ -599,6 +654,33 @@ impl Scope {
 mod stamp_tests {
     use super::*;
     use std::io::Write;
+    #[cfg(windows)]
+    #[test]
+    fn preflight_and_publication_hold_their_directory_until_drop() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let scope = Scope::open(&root, false, None).unwrap();
+        let preflight = scope.preflight().unwrap();
+        let old = temp.path().join("old");
+        assert_eq!(
+            std::fs::rename(&root, &old).unwrap_err().raw_os_error(),
+            Some(32)
+        );
+        drop(preflight);
+
+        let (_, parent, _) = scope.destination("out/file").unwrap();
+        let src = root.join("out");
+        let dst = root.join("moved");
+        assert_eq!(
+            std::fs::rename(&src, &dst).unwrap_err().raw_os_error(),
+            Some(32)
+        );
+        drop(parent);
+        std::fs::rename(&src, &dst).unwrap();
+        std::fs::rename(&root, &old).unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn publication_metadata_never_needs_a_content_reader() {

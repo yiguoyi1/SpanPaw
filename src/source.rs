@@ -22,6 +22,7 @@ pub const MAX_DOCUMENT: usize = 32 * 1024 * 1024;
 #[cfg(test)]
 thread_local! {
     pub(crate) static LOADED: Cell<u64> = const { Cell::new(0) };
+    pub(crate) static TREE_OPENS: Cell<usize> = const { Cell::new(0) };
 }
 
 #[derive(Clone)]
@@ -98,6 +99,16 @@ pub struct Resource<'a> {
     is_directory: bool,
 }
 
+/// A checked handle without a scan budget or an allocated read buffer.
+/// Directory probes may open these in parallel, then attach the caller's
+/// single scan budget in the thread that consumes them in path order.
+pub(crate) struct Opened {
+    handle: Handle,
+    path: Option<PathBuf>,
+    stamp: Option<scope::Stamp>,
+    version: Option<String>,
+}
+
 impl<'a> Resource<'a> {
     pub fn resolve(scope: &'a Scope, name: &str) -> Result<Self> {
         let (path, is_directory) = if name == "-" {
@@ -124,15 +135,71 @@ impl<'a> Resource<'a> {
         self.buffered(scan, hint, BLOCK)
     }
     pub fn buffered(self, scan: Scan, hint: Option<Encoding>, capacity: usize) -> Result<Input> {
-        let (handle, path, stamp) = if let Some(p) = self.path {
-            let (f, stamp) = self.scope.open_stamped(&p)?;
-            (Handle::File(f), Some(p), Some(stamp))
+        Ok(self.checked()?.buffered(scan, hint, capacity))
+    }
+    pub(crate) fn checked(self) -> Result<Opened> {
+        if let Some(p) = self.path {
+            let (file, stamp) = self.scope.open_stamped(&p)?;
+            Ok(Opened::file(p, file, stamp))
         } else {
-            (Handle::Pipe(io::stdin()), None, None)
-        };
-        let version = stamp.as_ref().map(scope::Stamp::version);
+            Ok(Opened {
+                handle: Handle::Pipe(io::stdin()),
+                path: None,
+                stamp: None,
+                version: None,
+            })
+        }
+    }
+}
+
+/// Only the handle and its original stamp survive a completed tree scan.
+/// No read buffer or shared scan allowance crosses a worker boundary.
+pub(crate) struct FileCheck {
+    file: File,
+    path: PathBuf,
+    stamp: scope::Stamp,
+}
+impl FileCheck {
+    pub(crate) fn verify(&self, scope: &Scope) -> Result<()> {
+        verify_file(scope, &self.file, &self.path, &self.stamp)
+    }
+}
+
+fn verify_file(scope: &Scope, f: &File, p: &Path, stamp: &scope::Stamp) -> Result<()> {
+    if !stamp.matches(f)? || !scope.open_stamped(p).is_ok_and(|(_, now)| now == *stamp) {
+        return Err(Fault::conflict());
+    }
+    Ok(())
+}
+
+impl Opened {
+    fn file(path: PathBuf, file: File, stamp: scope::Stamp) -> Self {
+        Self {
+            handle: Handle::File(file),
+            path: Some(path),
+            version: Some(stamp.version()),
+            stamp: Some(stamp),
+        }
+    }
+    pub(crate) fn in_tree(root: &mut scope::Preflight<'_>, name: &str) -> Result<Self> {
+        #[cfg(test)]
+        TREE_OPENS.set(TREE_OPENS.get() + 1);
+        let (path, file, stamp) = root.open_input(name)?;
+        Ok(Self::file(path, file, stamp))
+    }
+
+    pub(crate) fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+    pub(crate) fn buffered(self, scan: Scan, hint: Option<Encoding>, capacity: usize) -> Input {
+        let Self {
+            handle,
+            path,
+            stamp,
+            version,
+        } = self;
         let len = stamp.as_ref().map(|s| s.len);
-        Ok(Input {
+        Input {
             handle,
             path,
             member: None,
@@ -150,7 +217,7 @@ impl<'a> Resource<'a> {
             eof: false,
             encoding: None,
             hint,
-        })
+        }
     }
 }
 impl Input {
@@ -224,11 +291,15 @@ impl Input {
     }
     pub fn verify(&self, scope: &Scope) -> Result<()> {
         if let (Handle::File(f), Some(p), Some(stamp)) = (&self.handle, &self.path, &self.stamp) {
-            if !stamp.matches(f)? || !scope.open_stamped(p).is_ok_and(|(_, now)| now == *stamp) {
-                return Err(Fault::conflict());
-            }
+            return verify_file(scope, f, p, stamp);
         }
         Ok(())
+    }
+    pub(crate) fn file_check(self) -> Result<FileCheck> {
+        match (self.handle, self.path, self.stamp) {
+            (Handle::File(file), Some(path), Some(stamp)) => Ok(FileCheck { file, path, stamp }),
+            _ => Err(Fault::denied()),
+        }
     }
     pub fn seek(&mut self, to: u64) -> Result<()> {
         if self.len.is_some_and(|n| to > n) {

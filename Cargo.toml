@@ -1,6 +1,6 @@
 [package]
 name = "spanpaw"
-version = "0.9.7"
+version = "0.9.8"
 license-file = "LICENSE"
 edition = "2021"
 rust-version = "1.85"
@@ -20,6 +20,7 @@ clap = "4.5"
 encoding_rs = "0.8"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 memchr = "2.7"
+ignore = "0.4.30"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 lopdf = { version = "0.42", default-features = false }
 quick-xml = "0.41"

@@ -2,9 +2,9 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-**[v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
+**[v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
-Use either `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
+For JSON plans use `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
 ## When to use it
 
@@ -22,6 +22,99 @@ To count lines containing `failed` in two files, run this batch in the checkout 
 ```console
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
+
+<a id="group-review"></a>
+## One review for a three-file canary change · v0.9.8
+
+The [complete plan](../examples/canary/review.json) limits an INI replacement to specific lines, targets a JSON Pointer and filters a CSV row by two fields. Start at the repository or kit root. Pick a **new** destination for the copy and keep the originals intact. The first call only previews.
+
+```powershell
+Copy-Item -LiteralPath examples/canary -Destination canary-demo -Recurse
+$preview = .\spanpaw.exe --root canary-demo pipeline --file review.json --dry-run --compact | ConvertFrom-Json
+$preview.results | ConvertTo-Json -Depth 8
+```
+
+Check `state:done`, an empty `committed` list and one change for each of the three steps. Verify the old and new values and their locations. `show_changes` can reveal sensitive text. For the same inputs, `apply_scan_bytes` budgets the renewed preview, commit reads and readback. Stop here for preview-only requests.
+
+**After approval**, use the same root, order, IDs, targets, edits, backups and guards with the single returned `plan`.
+
+```powershell
+.\spanpaw.exe --root canary-demo pipeline --file review.json --if-plan $preview.plan --compact
+```
+
+Expect `routes`, `deploy` and `worker` in that order in `committed`. Check each `verified:true`, output version and any backup version. Unchanged steps still get verified and skip publication. Keep the preview. A `--compact` group commit omits original versions and sizes already returned by the preview.
+
+To try a conflict on another fresh copy, change `web-01` to `web-03` in `workers.csv` after preview. The canary row is still the same but the original file changed. Approval with the old plan returns `PLAN_CONFLICT` and `committed:[]`, leaving the first two files intact.
+
+### Apply the same substitution to several files
+
+```powershell
+.\spanpaw.exe pipeline examples/old.conf examples/new.conf --lines 2 --replace format=json format=text --dry-run --show-changes
+```
+
+List 1–16 distinct files in the CLI for steps `file1`, `file2` and so on. Repeat `--replace OLD NEW` for multiple pairs. Each must match once per original by default. Use `--all-matches` only for an intentional replace-all. Check `change_count` for every file. After approval remove `--show-changes` and replace `--dry-run` with `--if-plan PLAN`. Use `--file` or `--stdin` for distinct selectors or backup names.
+
+<a id="search-to-edit"></a>
+### Preview just the matching lines
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+**Two CLI calls, no writes.** Search supplies paths, line numbers and per-file versions. Read that reply from stdin with `--from-search -` or from a UTF-8 file under the same root with `--from-search hits.json`. Use a trusted report and the same `--root`. A list of paths does not authorize writes. Use a UTF-8 preserving pipe or file for non-ASCII paths.
+
+1. Supply one ordinary or `--compact` directory search page with `state:done`, `next:null` and per-file versions. Prefer `--locations`. Omit `--first` and `--packed`. Counts, fragments, `partial` and `more` are rejected. **Only supplied rows are selected.** Resumed searches now carry `continued:true` and are rejected even with `state:done`. Earlier clients or hand-edited reports can omit this marker. Always use the original reply from a fresh search. To cover all matches, start a fresh search that fits one page. Adjust `--limit` and `--max-bytes` or narrow the scope.
+2. Paths in first-seen order become `file1`, `file2` and so on. Select at most 16 files and 64 distinct original lines per file. Input and expanded plan each have a 1 MiB cap. Each file’s `version` becomes its `if_version`. The command does not walk the directory again or include new files automatically.
+3. Supply one `--replace OLD NEW`. Each selected line must contain the single-line literal OLD exactly once. Omit `--lines` and `--all-matches`. This edits physical lines as text. Use explicit steps for field semantics, multiline selectors or backups.
+4. Review the paths, original line numbers, byte ranges, `change_count`, `changes_omitted` and `plan`. Each file shows at most eight samples. Stop here for previews. After approval keep the same report and pair, remove `--show-changes` and replace `--dry-run` with `--if-plan PLAN`. Preview again if the selection, file versions or replacement change. Check `committed` and each `verified` flag. Keep the report for idempotent retries.
+
+**More than the default 50 hits?** Add `--limit 1024 --max-bytes 1048576` to the search and check `state` and `next`. The selection limit is 64 lines per file across up to 16 files. Long paths, context or replacement strings may still exceed the byte limits. Use `--locations` to omit text. If necessary, split the task by file and run a fresh search for each independent review. For example, a search returning 50 hits followed by 14 more must be repeated without `--cursor`. Check for 64 hits before approving. Neither page alone can be used.
+
+Approval repeats the preview. During that call the engine allows an estimated 1 MiB for resolved text, JSON and table patches. Explicit byte ranges and patches over the allowance use the regular locator. Original contents are never reused across calls. Both paths verify the plan, original and result and read each committed file back. `apply_scan_bytes` budgets the approval scans. It cannot predict physical disk traffic or guarantee rollback across files.
+
+On Windows, approval may flush up to eight private staged files together for consecutive verified edits in one folder. Each original and result must fit 128 KiB. Jobs with a backup, separate output or operation journal follow the regular path, as do volumes without the required handle support. Every file is still checked, installed and verified in order. A conflict or an open handle can stop the group after earlier edits were committed. Inspect `committed` before retrying and review the remaining files again. There is no group rollback.
+
+### MCP or manual selection
+
+```powershell
+.\spanpaw.exe --root examples/canary search . -g "*.{ini,csv}" -e blue --offsets --compact
+```
+
+The ordinary response finds four lines in two files. Pick the canary hit in `routes.ini`. Copy its `at.path`, `at.line` (as a string) and `version` into the edit step’s `resource`, `lines` and `if_version`. The outer version covers the tree. Packed rows omit file versions. The optional `if_version` guard catches changes between search and preview with `VERSION_CONFLICT`. Edit steps do not take `if_version_ref`. Approval still requires the group `if_plan`. Removing a reviewed guard produces `PLAN_CONFLICT`.
+
+**When counts suffice**, add `--summary` on group preview and approval or use top-level `summary:true` on MCP. Each preview lists the path, change flag, count and planned backup. It omits positions and samples and cannot be combined with `show_changes`. Use an ordinary or `--compact` preview for locations. The summary changes only the reply. Approval still binds all originals and edits, and successful results include each `verified` flag, output version and any actual backup.
+
+### MCP and execution boundaries
+
+For an authorized copy run `spanpaw mcp --root canary-demo --write-root . --allow-edit --tools edit,pipeline`. Send `dry_run:true` at the top level, then replace it with `if_plan` after approval. A default read-only server cannot perform these edits.
+
+```json
+{"name":"io_pipeline","arguments":{"dry_run":true,"steps":[
+  {"id":"routes","op":"edit","resource":"routes.ini","lines":"4-5","replace":[["channel=blue","channel=green"]],"show_changes":true},
+  {"id":"deploy","op":"edit","resource":"deploy.json","path":"/canary/channel","json":"\"green\"","show_changes":true},
+  {"id":"worker","op":"edit","resource":"workers.csv","where":["pool=canary","channel=blue"],"field":"channel","text":"green","show_changes":true}
+]}}
+```
+
+- Group review accepts independent `edit` steps only. Target each original once, using `edits` for multiple changes. Every step is returned. Omit top-level `return` and per-step `dry_run`, `if_plan` and `verify`. For dependencies between reads and writes, use the regular pipelines below.
+- The engine recomputes all previews before publishing, checking paths, originals, results, budgets and backup intent. It then commits each step in order with automatic readback. Duplicate targets, existing backups, changed selectors or a stale plan can stop publication. For retry protection configure a separate receipt directory and use a top-level operation key on the approved commit.
+- **There is no cross-file rollback once commits start.** Other processes can still change files after checks. Inspect `failed`, `committed`, `verified` and any receipt before deciding what remains. Avoid blind retries. Reduce the group or adjust an insufficient budget explicitly.
+
+<a id="group-reuse"></a>
+### Approve an MCP group without repeating the edits
+
+Check for `reuse` on `io_pipeline`. In a private session add `"reuse":true` to the full preview’s `arguments` above. **After approval only**, substitute the returned plan for `PLAN` in this example. Preserve step order, `id`, `op`, `resource` and any original `backup`. Omit selectors and replacement values.
+
+```json
+{"name":"io_pipeline","arguments":{"reuse":true,"if_plan":"PLAN","steps":[
+  {"id":"routes","op":"edit","resource":"routes.ini"},
+  {"id":"deploy","op":"edit","resource":"deploy.json"},
+  {"id":"worker","op":"edit","resource":"workers.csv"}
+]}}
+```
+
+The same session shares four slots of up to 128 KiB each across single edits and groups, with a five-minute reuse window. Even a conflict consumes the submission attempt. Preview again after `PLAN_EXPIRED`. Omit `reuse` for sensitive inputs or start with `SPANPAW_NO_CACHE=1`. Check an operation receipt after a disconnect. Caching only reduces repeated input. [Cache and privacy](../SECURITY.md)
 
 <a id="proof"></a>
 ## Check a report against the original line

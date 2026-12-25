@@ -2,9 +2,9 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
-CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
+JSON 计划用 CLI 的 `pipeline --file PLAN.json` 或 `pipeline --stdin`。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
 ## 什么时候用
 
@@ -22,6 +22,99 @@ CLI 用 `pipeline --file PLAN.json` 或 `pipeline --stdin` 二选一。MCP 直�
 ```console
 spanpaw --root examples search traffic.jsonl jobs.csv --contains failed --count --compact
 ```
+
+<a id="group-review"></a>
+## 灰度切换，一次审批三份文件 · v0.9.8
+
+[完整计划](../examples/canary/review.json) 的目标是只改灰度环境。INI 限定行，JSON 指定指针，CSV 按两列筛选。在仓库或便携包根目录先选一个**不存在**的副本名，保留随包原件。第一次调用只做预览。
+
+```powershell
+Copy-Item -LiteralPath examples/canary -Destination canary-demo -Recurse
+$preview = .\spanpaw.exe --root canary-demo pipeline --file review.json --dry-run --compact | ConvertFrom-Json
+$preview.results | ConvertTo-Json -Depth 8
+```
+
+确认 `state` 为 `done`、`committed` 为空、三项 `change_count` 各为 1。核对旧值、新值和目标。`show_changes` 可能返回敏感文本。`apply_scan_bytes` 是同样输入下整组提交所需的扫描预算，包含重新预演、提交阶段读取和回读。只请求预览时停在这里。
+
+**获得批准后**，保持同一根目录、步骤顺序、ID、目标、修改内容、备份和保护条件，提交刚才那一个 `plan`。
+
+```powershell
+.\spanpaw.exe --root canary-demo pipeline --file review.json --if-plan $preview.plan --compact
+```
+
+成功时 `committed` 按顺序列出 `routes`、`deploy`、`worker`。逐个核对 `verified:true`、新版本和备份版本。未改变内容的步骤也会核验，跳过发布。`--compact` 的组提交回执略去预览已给的原件版本和长度等信息，请保留预览。
+
+想测试冲突，在全新副本预览后，将 `workers.csv` 的 `web-01` 改为 `web-03`。第三步选中的灰度记录仍然相同，但整份原件已经变化。再用旧 `plan` 提交时返回 `PLAN_CONFLICT` 和 `committed:[]`，前两份原件保持不变。
+
+### 多个文件使用相同的替换
+
+```powershell
+.\spanpaw.exe pipeline examples/old.conf examples/new.conf --lines 2 --replace format=json format=text --dry-run --show-changes
+```
+
+CLI 可以直接列出 1–16 个独立文件，依次生成 `file1`、`file2` 等步骤。可重复 `--replace OLD NEW`，每一对默认在每份原件上恰好匹配一次。只有确认要全部替换时才加 `--all-matches`，核对每份文件的 `change_count`。批准后去掉 `--show-changes`，将 `--dry-run` 换成 `--if-plan PLAN`。想按文件使用不同规则或保留备份时，用 `--file` 或 `--stdin`。
+
+<a id="search-to-edit"></a>
+### 把命中行直接交给预览
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+**两次 CLI 调用，零次写入。** 搜索给出文件、行号和各自的版本。`--from-search -` 从标准输入读这份结果，也能用 `--from-search hits.json` 读取授权根目录下的 UTF-8 文件。用同一份可信报告和同一个 `--root`，不要把外部提供的路径清单视为写入授权。非 ASCII 路径要使用保留 UTF-8 的管道或文件。
+
+1. 只接受普通或 `--compact` 的目录搜索页，需要 `state:done`、`next:null` 和逐文件版本。推荐 `--locations`。不要用 `--first`、`--packed`、计数、残缺分片或 `partial`、`more` 页。**只处理传入的行**。续页带有 `continued:true`，即使 `state:done` 也会被拒绝。旧版或经手工修改的报告可能缺少标记，请保留新搜索的原始回复。需要全部命中时，请从头一次搜全，必要时调整 `--limit`、`--max-bytes` 或缩小范围。
+2. 按路径首次出现的顺序生成 `file1`、`file2` 等步骤。每份文件最多 64 个不重复的原文行号，共最多 16 份文件。输入和展开后的计划各不超过 1 MiB。逐文件 `version` 传给 `if_version`。不会重新遍历目录，也不会自动加入后来出现的文件。
+3. 只用一对 `--replace OLD NEW`。旧值须是单行字面量，每个选定行恰好命中一次。不能加 `--lines` 或 `--all-matches`。这是按物理行编辑文本，适合本例里字段都在同一行的文件。需要解析字段、跨行修改或备份请显式编写步骤。
+4. 核查路径、原文行号、字节区间、`change_count`、`changes_omitted` 和 `plan`。每份最多显示 8 项样本。只做预览时停下。获批后保留原报告和替换对，移除 `--show-changes`，把 `--dry-run` 换成 `--if-plan PLAN`。改过选区、目标版本或替换内容时重新预览。提交后检查 `committed` 和各项 `verified`。使用幂等键重试时要保留原报告。
+
+**命中超过默认 50 行时**，在搜索命令上加 `--limit 1024 --max-bytes 1048576` 并检查 `state` 和 `next`。16 份文件各 64 行是可选行数上限。长路径、上下文或较长的替换值仍可能超过字节限制。用 `--locations` 省去原文。仍放不下时，按文件拆成独立审批组，每组在修改前重新搜索。例如，第一页有 50 行，第二页有 14 行。两页都不能单独交给批改。去掉 `--cursor` 重新搜索，预览前应能在同一页看到 64 行。
+
+审批时会重做预演。程序在本次调用内最多用 1 MiB 的估算配额保留已定位的文本、JSON 和表格补丁。显式字节范围或超出配额的修改沿用常规定位。不会跨调用复用原件内容。两条路径都核验计划、原件与结果并在写入后回读。`apply_scan_bytes` 是该次预览给出的审批扫描预算，不代表操作系统实际读盘量或跨文件事务保证。
+
+在 Windows 上，审批同目录连续多份小文件的修改时，程序可同时刷新最多 8 份私有暂存文件。原件和结果分别不超过 128 KiB。带备份、另存、操作日志的任务以及缺少相应句柄能力的卷沿用常规路径。程序仍依次检查原件、替换和回读。遇到冲突或文件被占用时，前面的修改可能已生效。重试前先看 `committed`，重新预览剩余文件。整组不提供自动回滚。
+
+### MCP 或手动选取部分命中
+
+```powershell
+.\spanpaw.exe --root examples/canary search . -g "*.{ini,csv}" -e blue --offsets --compact
+```
+
+普通输出在两份文件里共命中四行。只选 `routes.ini` 中灰度的那一行，把该条命中的 `at.path`、`at.line`（转为字符串）和 `version` 分别填入 `edit` 步骤的 `resource`、`lines` 和 `if_version`。顶层 `version` 属于整次目录搜索，`--packed` 不含单文件版本。这里的 `if_version` 是搜索到预览之间的保护条件，编辑步骤不支持 `if_version_ref`。原件已变会报 `VERSION_CONFLICT`。提交仍要使用整组 `if_plan`，删掉保护条件会报 `PLAN_CONFLICT`。
+
+**只核对数量时**，整组预览和提交都可加 `--summary`，对应 MCP 顶层 `summary:true`。预览列出每个目标、是否改变、修改数和计划备份。没有位置或原值，不能同时请求 `show_changes`。需要位置时用普通预览或 `--compact`。摘要只影响回复，审批仍绑定原件和修改，成功时逐个返回 `verified`、版本以及实际备份（如有）。
+
+### MCP 和执行边界
+
+在获准副本里用 `spanpaw mcp --root canary-demo --write-root . --allow-edit --tools edit,pipeline`。顶层传入 `dry_run:true`，批准后换成 `if_plan`。默认只读服务不具备该权限。
+
+```json
+{"name":"io_pipeline","arguments":{"dry_run":true,"steps":[
+  {"id":"routes","op":"edit","resource":"routes.ini","lines":"4-5","replace":[["channel=blue","channel=green"]],"show_changes":true},
+  {"id":"deploy","op":"edit","resource":"deploy.json","path":"/canary/channel","json":"\"green\"","show_changes":true},
+  {"id":"worker","op":"edit","resource":"workers.csv","where":["pool=canary","channel=blue"],"field":"channel","text":"green","show_changes":true}
+]}}
+```
+
+- 组审批只接受互相独立的 `edit`，同一文件只出现一次。单文件多个位置用 `edits`。全部步骤都要展示，省略顶层 `return` 和步骤里的 `dry_run`、`if_plan`、`verify`。读写互相依赖的任务继续使用下面的普通流水线。
+- 提交前整组重新计算预览，核对路径、原件、修改结果、预算和备份意图，再逐步提交并自动回读。重复目标、已存在的备份、失效的匹配条件和旧计划都可能阻止提交。需要幂等保护时，在实际提交的顶层配置操作键和独立回执目录。
+- **提交开始后没有跨文件回滚。** 外部进程仍可能在核验后改文件。先查 `failed`、`committed`、`verified` 和回执，再决定怎样处理剩余文件。不要直接重放整组。若预览或回读超预算，应缩小组或明确调整预算。
+
+<a id="group-reuse"></a>
+### MCP 批准时省去重复的修改内容
+
+先查看 `io_pipeline` 是否列出 `reuse`。在独立会话里，可给上方完整预览的 `arguments` 增加 `"reuse":true`。**仅在批准后**，把下一段中的 `PLAN` 换成预览返回的值。逐步保留原顺序、`id`、`op`、`resource` 和指定过的 `backup`。不要重发筛选条件或修改值。
+
+```json
+{"name":"io_pipeline","arguments":{"reuse":true,"if_plan":"PLAN","steps":[
+  {"id":"routes","op":"edit","resource":"routes.ini"},
+  {"id":"deploy","op":"edit","resource":"deploy.json"},
+  {"id":"worker","op":"edit","resource":"workers.csv"}
+]}}
+```
+
+有效期为 5 分钟，单文件和整组预览共用 4 个名额，每个名额最多 128 KiB。原件冲突也会消耗这次提交机会。`PLAN_EXPIRED` 时重新预览。敏感任务请省略 `reuse`，或用 `SPANPAW_NO_CACHE=1` 启动服务。断线后用操作回执核对状态，缓存只用于减少重复输入。[缓存与隐私](../SECURITY.md)
 
 <a id="proof"></a>
 ## 让报告里的行号经得起复查

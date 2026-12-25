@@ -12,6 +12,7 @@ Use the same selectors for local files, directories and standard streams. The CL
 | [v0.9.5](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [Poll a growing log or append directly](#log-polling), stage same-width edits with copy-on-write when supported and [share a scan across counts](pipeline.md#shared-counts). The agent brief has 18 templates |
 | [v0.9.6](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6) | Discover operations with `inspect --capabilities`, [check counts across formats](pipeline.md#document-counts), verify edits and preserve the layout of headerless copies |
 | [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [Check a citation before writing](pipeline.md#check-citation), [recover a lost response](recovery.md) and look up a previous operation with `status` or `io_status` |
+| [v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8) | Locate code with `search --glob`, scope substitutions to original lines and [review edits across files](pipeline.md#group-review) with automatic readback |
 
 ## First session with an agent
 
@@ -219,6 +220,33 @@ Only request the original image if authorized to send it. The image block keeps 
 
 `inspect`, `read` and `search` take 1–64 local paths. Pass a `resource` array over MCP. Items retain input order and share the reply cap, 32 KiB by default. Common options apply to each file. Check each item independently. The batch has no cross-file snapshot. Any incomplete item gives a top-level `partial`. Keep successful items, resume each path carrying `next` on its own with the same selection and handle errors individually. Invalid arguments or an insufficient shared budget may fail the entire request. Use single-file calls for cursors, bookmarks, scan caps, streams, images, previews and OCR.
 
+### Search a source tree and keep the location · v0.9.8
+
+```powershell
+.\spanpaw.exe search examples -g "*.conf" -e "format=json" -C 1 --compact
+.\spanpaw.exe search examples --glob "*.conf" --contains "format=json" --locations --packed --compact
+```
+
+The first call finds line 2 in two files, with neighboring lines. The second returns only positions. Decode each array using `columns`. The `-e` argument is literal, including punctuation such as `.[]()`. In a source checkout try `search src -g "*.rs" -e "validate_key("`.
+
+- Choose one local directory and one quoted glob. `*.rs` selects matching names at any depth. Use `sub/**/*.rs` for a subtree and `/` as separator. Dot entries, links and Windows reparse points are skipped. Local `.gitignore` and `.ignore` rules start at the granted root. Deeper rules take priority, with `.ignore` last in one directory. Parent rules outside the root and global Git settings are never loaded.
+- Search forward text lines only. Omit path lists, ranges, `--reverse`, archive members and document views. Choose a text glob. Invalid text encountered during the scan is an error. `--context N` gives each hit its own 1–50 lines per side. Nearby hits can have overlapping windows. `--first` lists the candidates and their versions before reading content in order until it can report the first hit.
+- Results are ordered by root-relative path, then original line number. `files` counts candidates. `--count` counts matching lines across the tree. `at.path` is relative to the granted root. Use the individual hit's `version` for that file's `--if-version`. The envelope `version` binds the candidate list and their versions. Use ordinary results if you need those individual versions later, as `--packed` omits them.
+- Resume with the same selection and `--cursor`. Restart after a change to the manifest or file versions. Ignore files and selected files share the scan cap. Neither `partial` nor `exact:false` proves absence. Limits per request are 4,096 selected files, 50,000 directory entries, 16 MiB of names, 64 levels, and 1 MiB or 4,096 lines of ignore rules. Narrow the directory or glob if necessary.
+
+### Replace a literal on the lines you found
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+The CLI accepts a trusted directory search reply from stdin (`-`) or a UTF-8 JSON file under the same root. It groups lines by path and keeps each file version. Both previews select line 3 and leave the stable settings on line 2 alone. For literal text previews, `--show-changes` gives the original starting line in `changes[].line` and the original half-open byte range in `start` and `end`. Samples may reveal sensitive data.
+
+Use one complete page from a fresh search. A page with `continued:true` omits earlier hits, even at `state:done`. Start again without `--cursor` and raise `--limit` or narrow the search. Only the supplied rows are selected. Use a [structured plan](pipeline.md#group-review) for JSON nodes or CSV conditions. [Limits and approval](pipeline.md#search-to-edit)
+
+**Check references when renaming code.** A Rust search for `unknown()` finds calls with parentheses but misses a function passed as `.ok_or_else(Fault::unknown)`. A `verified` receipt confirms that the written bytes match the preview. Use a language service for symbol renames, or check other references and run the compiler and tests.
+
 ### Excel, slides and archives
 
 ```powershell
@@ -329,7 +357,7 @@ With a trusted version and offsets, the selector `--bytes 1048576:1048586 --text
 
 `read --reverse` and `search --reverse` accept physical lines in seekable files. `at.from_end` starts at 1 for the last line. `at.start` and `at.end` are still byte positions from the beginning. `--snippet N` keeps the first match per line and up to N Unicode scalar values on either side. `hit` marks the literal, `at` the entire line. `truncated` says whether text was omitted. The initial encoding probe counts toward `--max-scan-bytes`.
 
-With `--first`, add `--context 1` to get a line before and after the match in source order. Choose 1–50 lines per side on a seekable file without a range. The window is limited to 8 MiB of decoded text. `context.start` and `context.end` cover all original lines, while `at` identifies the center line. `--snippet` shortens only the center. If a scan cap prevents completing the window, the result is partial.
+Use `--context 1` for a line before and after each hit in source order. Add `--first` to stop at one hit. Choose 1–50 lines per side on a seekable file without a range. The window is limited to 8 MiB of decoded text. `context.start` and `context.end` cover all original lines, while `at` identifies the center line. `--snippet` shortens only the center. If a scan cap prevents completing the window, the result is partial.
 
 ## Find only the first match
 
@@ -481,9 +509,22 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 
 Expect `True`. Restoration retains the backup and restores the original bytes. File identity and timestamps can change. To deliver an edited copy directly, use `edit --output candidate.json`. This requires an unused destination and excludes `--backup`.
 
+### The same value twice, but only one canary · v0.9.8
+
+```powershell
+.\spanpaw.exe edit examples/canary/routes.ini --lines 4-5 --old channel=blue --new channel=green --dry-run --show-changes
+.\spanpaw.exe edit examples/canary/routes.ini --replace channel=blue channel=green --all-matches --dry-run --compact
+```
+
+The first preview matches only `channel=blue` under `[canary]` and reports `change_count:1`. The second intentionally selects both stable and canary and reports 2. Neither writes a file. `--lines` is one-based and inclusive, including the selected terminators. The full match must fit inside existing lines. Missing lines or overlapping replacements fail. Only the literal is replaced.
+
+- Each old value must occur once by default. For a known total, combine `--old` and `--new` with `--expect-matches N`. A single line can contain several occurrences, so a `search --count` line total cannot establish an edit count.
+- When every occurrence is intended, add `--all-matches` to text `--old/--new` or `--replace`. Each old value must occur at least once, with up to 4,096 changes overall. Preview first. Check `change_count`, `changes_omitted` and scope. Apply the same approved request with `--if-plan`. A version alone is insufficient. Omit `--expect-matches`, `--edits`, document and member edits.
+- For different replacements on separate lines of one original, send `[{"lines":"2","old":"blue","new":"red"},{"lines":"5","old":"blue","new":"green"}]` through `--edits -`. Resolve every selector against the original. For different files use a [group review](pipeline.md#group-review).
+
 ### Preview two literal changes and verify a new copy · v0.9.0
 
-Pick an unused output name. Each of the 1–64 old strings must match exactly once in the original. Matches cannot overlap. A new string never becomes input to another pair. For repeated occurrences of one literal use `--old`, `--new` and `--expect-matches`. Use `--edits -` for mixed selectors or complex quoting.
+Pick an unused output name. By default each of the 1–64 old strings must match exactly once in the original. Matches cannot overlap. A new string never becomes input to another pair. For repeated occurrences of one literal use `--old`, `--new` and `--expect-matches`. Use `--edits -` for mixed selectors or complex quoting.
 
 ```powershell
 $review = .\spanpaw.exe edit examples/build.log --output reviewed.log `
@@ -652,9 +693,9 @@ From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `p
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
-In the v0.9.7 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
+In the v0.9.8 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
-**Read-only counts and scan limits.** In the extracted v0.9.7 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
+**Read-only counts and scan limits.** In the extracted v0.9.8 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
 
 The same check also verifies `source_ref` and counts across JSONL, gzip, XLSX and a worksheet inside a ZIP through Codex. The separate `--exercise` profile follows the reported `packed_views` to retrieve workbook row 22.
 
@@ -777,7 +818,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 - MCP has no separate sample or next tool. Use `io_read` with `limit` for a short read. Continue on the original tool with `cursor`. Some MCP views also accept a `range` object.
 - A dash means there is no matching MCP argument. Server startup switches belong in the client configuration. Creation, edits and plans have separate tool and grant checks.
 - v0.8.0 adds `pipeline` and `mcp --parallel-reads`. CLI plans use `--file` or `--stdin`. MCP `io_pipeline` accepts `steps` and optional `return` directly. [Steps and limits](pipeline.md)
-- v0.9.0 adds `packed` to line and record pages and `replace`, `compact` and `verify` to edits. `reuse` is only advertised by `io_edit` when enabled.
+- v0.9.0 adds `packed` to line and record pages and `replace`, `compact` and `verify` to edits. `io_edit` advertises `reuse` with caching enabled. On v0.9.8, `io_pipeline` with edit permission can also [reuse a group preview](pipeline.md#group-reuse).
 - `inspect` has no `--compact`. Check `truncated` on field discovery. To retrieve a value, use `read --path` or a position. Group disjoint changes in `edits` relative to the same original.
 
 <!-- spanpaw:options -->
@@ -787,13 +828,13 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | Discover the format, encoding, fields and available operations | `inspect` | `io_inspect` |
 | Preview a few items to choose a reading strategy | `sample` | — |
 | Read by line, page, cell, path or byte, or page through a whole file | `read` | `io_read` |
-| Find literal text, positions, context, the first hit or a count | `search` | `io_search` |
+| Find literal hits, locations, context or counts in a file or a filtered tree | `search` | `io_search` |
 | Filter rows, project fields, count and rank groups | `query` | `io_query` |
 | Compare lines or bytes with positions and values from both sides | `diff` | `io_diff` |
 | Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
-| Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
+| Preview, restrict matches to lines, edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
-| Reuse ranges, verify exports or compare counts across formats | `pipeline` | `io_pipeline` |
+| Reuse ranges, verify exports, combine counts or review edits across files | `pipeline` | `io_pipeline` |
 | Look up a receipt by key and optionally check a target or backup (v0.9.7) | `status` | `io_status` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
@@ -824,7 +865,7 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | CLI option | Commands | MCP field | Usage |
 | --- | --- | --- | --- |
 | `--bytes` | sample, read, diff, write, edit | `bytes` | Zero-based START:END bytes, end excluded |
-| `--lines` | sample, read, search, diff, write, edit | `lines` | One-based inclusive line range |
+| `--lines` | sample, read, search, diff, write, edit, pipeline | `lines` | One-based inclusive lines. With old/new or replace, limit matches to those lines |
 | `--rows` | sample, read, search, query, write | `rows` | Select records. Check headers, embedded line breaks and worksheet coordinates |
 | `--pages` | read, edit | `pages` | PDF pages starting at 1 |
 | `--paragraphs` | read, edit | `paragraphs` | Word body paragraphs starting at 1 |
@@ -833,15 +874,16 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--path` | sample, read, write, edit | `path` | Select a value by JSON Pointer. Escape a slash inside a key as ~1 |
 | `--array` | query, write, edit | `array` | Pointer to an array of objects. Defaults to the root array |
 | `--pointers` | query, write, edit | `pointers` | Interpret JSON field selectors as pointers. Dots stay literal |
-| `--contains` | search, write | `contains` | Match literal text |
+| `--contains` | search, write | `contains` | Match literal text. In search, -e is the short form |
+| `--glob` | search | `glob` | Use -g to search text files under one directory. Use / in patterns. Skip dot entries, links and local ignores |
 | `--where` | query, write, edit | `where` | Combine conditions with AND. JSON === includes the value type |
 | `--select` | query | `select` | Return selected fields. Use commas in CLI and an array in MCP |
-| `--count` | search, query | `count` | Count matches. Check exact before reporting a total |
+| `--count` | search, query | `count` | Count matching lines or records once each. Check exact before reporting a total |
 | `--count-by` | query | `count_by` | Rank values by frequency. Check missing and other |
 | `--first` | search, query | `first` | Stop at the first match. This does not prove uniqueness |
 | `--reverse` | read, search | `reverse` | Read physical lines from the end, starting at 1 |
 | `--snippet` | search | `snippet` | Keep the requested number of characters around the first hit |
-| `--context` | search | `context` | With first, include 1–50 surrounding lines on each side |
+| `--context` | search | `context` | Use -C to include 1–50 lines on each side of each hit in file order. Add first for a single hit |
 
 ### Responses, pagination and budgets
 
@@ -868,13 +910,13 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 | `--from` | write | `from` | Source path for a copy of raw ranges or complete matching records |
 | `--include-header` | write | `include_header` | Include the original CSV or TSV header with selected records |
 | `--report-fields` | write | `report_fields` | Project one match into the receipt. The saved record keeps all fields |
-| `--all-matches` | write | `all_matches` | Explicitly copy every match. Requires at least one |
+| `--all-matches` | write, edit, pipeline | `all_matches` | Copy all matches or preview every literal replacement. Each old value must match. Edits require an approved plan |
 | `--text` | write, edit | `text` | Supply text, including a literal string cell |
 | `--json` | write, edit | `json` | JSON source for typed values, matrices or image operations. Send a string in MCP |
 | `--base64` | write, edit | `base64` | Provide raw bytes as standard padded Base64 |
 | `--bom` | write | `bom` | Add a byte order mark when creating or replacing text |
 | `--field` | edit | `field` | Change one named CSV or TSV column with where |
-| `--replace` | edit | `replace` | Repeat OLD NEW for 1–64 unique, disjoint literals on one original. MCP accepts a list of pairs |
+| `--replace` | edit, pipeline | `replace` | Pass 1–64 OLD NEW pairs. Each matches once per original by default. No overlap. Use a list of pairs over MCP |
 | `--old` | edit | `old` | Require a nonempty literal, unique by default |
 | `--new` | edit | `new` | Replace old. An empty string removes the match |
 | `--insert` | edit | `insert` | Insert before or after a line range or a Word paragraph |
@@ -887,10 +929,12 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 
 | CLI option | Commands | MCP field | Usage |
 | --- | --- | --- | --- |
-| `--dry-run` | write, edit | `dry_run` | Preview without committing. Keep the plan for review |
-| `--show-changes` | edit | `show_changes` | Include before and after snippets in a preview. Values may be sensitive |
-| `--if-plan` | write, edit | `if_plan` | Apply a reviewed plan with identical paths, selectors and guards |
+| `--dry-run` | write, edit, pipeline | `dry_run` | Preview without committing. Keep plan for review. On a pipeline, preview independent edits together |
+| `--summary` | pipeline | `summary` | Group review only. Preview paths, counts, change flags and intended backups without samples or positions. Check versions and readback on commit |
+| `--show-changes` | edit, pipeline | `show_changes` | Include before and after snippets in a preview. Values may be sensitive |
+| `--if-plan` | write, edit, pipeline | `if_plan` | Apply the reviewed plan with identical paths, selectors and guards. Group approval rechecks all inputs first |
 | — | io_edit | `reuse` | MCP only. Opt in on preview to keep arguments in memory for 5 minutes. After approval repeat the paths with reuse and if_plan once |
+| — | io_pipeline | `reuse` | MCP group review only. Opt in twice. On approval repeat each id, op, resource and any backup in order without the edit text |
 | `--verify` | edit | `verify` | With if-plan, reopen the full result and verify its bytes. Check both committed and verified |
 | `--if-version` | write, edit | `if_version` | Require the expected version of the file being changed |
 | `--if-source-version` | write | `if_source_version` | Guard a copy against stale source positions |
@@ -911,8 +955,9 @@ The binary supplies the command list. MCP discovery supplies the field names. Ac
 
 | CLI option | Commands | MCP field | Usage |
 | --- | --- | --- | --- |
-| `--file` | pipeline | — | Read a reviewed plan from a file under the root |
-| `--stdin` | pipeline | — | Read a plan from stdin. Choose either stdin or file |
+| `--file` | pipeline | — | Read a pipeline plan inside the root. For common replacements you can list the target paths instead |
+| `--stdin` | pipeline | — | Read a plan from stdin. Excludes file, from-search and path lists |
+| `--from-search` | pipeline | — | Use one complete directory search page from a JSON file or - with per-file versions. No cursor pages. Preview one replacement pair, exactly once per selected line |
 | `--max-ranges` | pipeline | `max_ranges` | Plan-wide disjoint ranges. Default 262144, maximum 1048576 |
 | `--write-root` | mcp | — | Enable creation under an existing granted subdirectory |
 | `--allow-edit` | mcp | — | Enable guarded changes under write-root |
@@ -960,7 +1005,7 @@ Check `state` and `exact` first. Omission fields point to positions in the selec
 | [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP names**　For unmarked entries, `name_encoding_inferred: true` signals a guess. For known GBK names, verify with `search pack.zip --view entries --encoding gbk --contains 报告 --count`. With `--member`, `--encoding` applies to the member contents. |
 | [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **UTF-16 without a BOM**　Default text search flags NUL bytes. Specify `--encoding utf-16le` or `utf-16be` for a known byte order. Use explicit `--encoding utf-8` for intentional NULs in UTF-8. |
 | [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK tables**　CSV and TSV field decoding errors suggest checking the encoding. Confirm it before adding `--encoding gbk`. The `--as csv` option selects a format only. |
-| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **Leading hyphens**　Pass `--contains "--- FAIL"` or `--text "-5"` directly. For text identical to a switch use `--text=--dry-run`. Add a separate `--dry-run` for a preview. |
+| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **Leading hyphens**　Pass `--contains "--- FAIL"` or `--text "-5"` directly. For text identical to a switch use `--text=--dry-run`. Add a separate `--dry-run` for a preview. Use `-e -1.5` for a negative number, or `--replace -1.5 -20` for a pair. For other values that look like flags, use `--old=… --new=…` or explicit JSON steps. |
 | [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **Standard output**　`write - --from input.txt --lines 1 --encoding gbk --receipt` checks the receipt budget before writing any payload bytes. For other errors, check the receiver before retrying. A pipe cannot recall delivered bytes. |
 | [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　Word geometry helps join adjacent Han characters while retaining spaces between English words and wider column gaps. In `实验报告编号 73122` the Chinese phrase stays together. Results depend on image quality and installed languages. |
 

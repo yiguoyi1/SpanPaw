@@ -68,7 +68,7 @@ The server operator configures the store. The default configuration remains read
 {"name":"io_status","arguments":{"idempotency_key":"summary-42","check":"summary.txt"}}
 ```
 
-An explicit `--tools` list must include `status` to expose lookups. With `io_edit` and `reuse:true` the first approved commit needs a live saved preview in the original session. Put the operation key on the commit only. An identical retry can recover its receipt from a new session without restoring the preview cache.
+An explicit `--tools` list must include `status` to expose lookups. For `reuse:true` on `io_edit` or an enabled `io_pipeline` edit group (v0.9.8), the first approved commit needs a live saved preview in the original session. Put the operation key on the commit only. An identical retry can recover its receipt from a new session without restoring the preview cache.
 
 ## Catch stale citations before writing
 

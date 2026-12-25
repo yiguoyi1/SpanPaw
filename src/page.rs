@@ -272,11 +272,13 @@ impl Page {
         data[size..size + 16].copy_from_slice(&checksum[..16]);
         URL_SAFE_NO_PAD.encode(&data[..size + 16])
     }
-    fn parse(&self, cursor: &str) -> Result<Pos> {
-        if self.stream
-            || !(27..=64).contains(&cursor.len())
-            || (!self.compact && cursor.len() != 64)
-        {
+    /// Untrusted scheduling hint for which already-checked handles to keep
+    /// open. Never use it to seek, skip a version check or resume a page.
+    pub(crate) fn retention_hint(cursor: &str) -> Option<u64> {
+        Self::fields(cursor).ok().map(|pos| pos.other)
+    }
+    fn fields(cursor: &str) -> Result<Pos> {
+        if !(27..=64).contains(&cursor.len()) {
             return Err(Fault::stale());
         }
         let data = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| Fault::stale())?;
@@ -289,12 +291,18 @@ impl Page {
             buf[..width].copy_from_slice(&data[i * width..(i + 1) * width]);
             u64::from_le_bytes(buf)
         };
-        let pos = Pos {
+        Ok(Pos {
             index: at(0),
             offset: at(1),
             other: at(2),
             fragment: at(3),
-        };
+        })
+    }
+    fn parse(&self, cursor: &str) -> Result<Pos> {
+        if self.stream || (!self.compact && cursor.len() != 64) {
+            return Err(Fault::stale());
+        }
+        let pos = Self::fields(cursor)?;
         if self.token(pos) != cursor {
             return Err(Fault::stale());
         }

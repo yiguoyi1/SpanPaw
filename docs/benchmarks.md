@@ -1,25 +1,25 @@
 # SpanPaw · 性能复验 / Reproduce the benchmarks
 
-[中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Excel counts](#sheet-counts) · [Growing logs](#large-io) · [v0.9.5-dev.1](#v095) · [Pipeline](#pipeline) · [Paging & batches](#pages) · [Parallel reads](#overlap) · [Editing](#edits) · [Routes](#routes) · [Scaling](#scaling) · [Previews](#preview-cost)
+[中文首页](../README.md#实测对照) · [English results](../README.en.md#benchmarks) · [Developer workflows](#developer-workflows) · [Excel counts](#sheet-counts) · [Growing logs](#large-io) · [v0.9.5-dev.1](#v095) · [Pipeline](#pipeline) · [Paging & batches](#pages) · [Parallel reads](#overlap) · [Editing](#edits) · [Routes](#routes) · [Scaling](#scaling) · [Previews](#preview-cost)
 
 ## 当前接入开销 / Current interface costs
 
-[v0.9.7 快照](../examples/agent-interface-v0.9.7.json)记录帮助、Skill 和运行中的 MCP 清单。历史快照见 [v0.9.6](../examples/agent-interface-v0.9.6.json)、[v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
+[v0.9.8 快照](../examples/agent-interface-v0.9.8.json)记录帮助、Skill 和运行中的 MCP 清单。历史快照见 [v0.9.7](../examples/agent-interface-v0.9.7.json)、[v0.9.6](../examples/agent-interface-v0.9.6.json)、[v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
 
-The [v0.9.7 snapshot](../examples/agent-interface-v0.9.7.json) covers the brief, skill and live MCP schemas. See [v0.9.6](../examples/agent-interface-v0.9.6.json), [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for previous snapshots. Historical reports retain their build identifiers.
+The [v0.9.8 snapshot](../examples/agent-interface-v0.9.8.json) covers the brief, skill and live MCP schemas. See [v0.9.7](../examples/agent-interface-v0.9.7.json), [v0.9.6](../examples/agent-interface-v0.9.6.json), [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for previous snapshots. Historical reports retain their build identifiers.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
-| `help --agent` | 477 | — |
+| `help --agent` | 498 | — |
 | `skills/query-local-files/SKILL.md` | 689 | — |
-| `llms.txt` | 911 | — |
+| `llms.txt` | 1106 | — |
 | `--tools read` | 630 | 97 |
 | `--tools query` | 564 | 73 |
-| `--tools read,search --structured-only` | 1147 | 97 |
-| 默认只读 / Default read-only | 2303 | 97 |
-| `--write-root out` | 2944 | 107 |
-| `--write-root out --allow-edit --tools edit --structured-only` | 976 | 58 |
-| `--write-root out --allow-edit` | 4008 | 137 |
+| `--tools read,search --structured-only` | 1163 | 97 |
+| 默认只读 / Default read-only | 2319 | 97 |
+| `--write-root out` | 2960 | 107 |
+| `--write-root out --allow-edit --tools edit --structured-only` | 996 | 58 |
+| `--write-root out --allow-edit` | 4041 | 137 |
 | `--write-root out --tools query,diff,write,pipeline` | 2176 | 95 |
 | `--write-root out --tools write,status --receipt-dir receipts` | 864 | 63 |
 
@@ -46,9 +46,9 @@ By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to
 
 <a id="agent-cost"></a>
 
-## v0.9.7 · 任务用量复测 / Task payloads
+## v0.9.8 · 任务用量复测 / Task payloads
 
-[原始结果 / Measurements](../examples/agent-cost-v0.9.7.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.13.14
+[v0.9.8](../examples/agent-cost-v0.9.8.json) · [v0.9.7](../examples/agent-cost-v0.9.7.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.13.14
 
 本组按下方 v0.9.6 的同一方法核对输出值，再统计完整调用与回复。仅对比相同任务。编辑为 9 轮中位数。版本标记和续读游标会影响用量。工具发现、模型推理和断线重试另计。
 
@@ -56,14 +56,14 @@ This run checks the underlying values using the method documented below for v0.9
 
 | 样本 / Input | 条目 / Items | 对象 / Objects | 打包 / Packed | 标准工具 / Baseline |
 | --- | ---: | ---: | ---: | ---: |
-| `tools/check_examples.py` | 50 | 1041 | 624 | `rg` 616 |
-| `src/read.rs` | 50 | 956 | 556 | `rg` 551 |
+| `tools/check_examples.py` | 50 | 1037 | 620 | `rg` 616 |
+| `src/read.rs` | 50 | 960 | 560 | `rg` 558 |
 | `examples/traffic.jsonl` | 24 | 632 | 294 | `jq` 262 |
 
 | 350 token 每页 / per page | 对象 / Calls and tokens | 打包 / Calls and tokens |
 | --- | ---: | ---: |
-| `tools/check_examples.py` | 4 / 1343 | 2 / 736 |
-| `src/read.rs` | 4 / 1242 | 2 / 664 |
+| `tools/check_examples.py` | 4 / 1329 | 2 / 730 |
+| `src/read.rs` | 4 / 1248 | 2 / 668 |
 
 | MCP | 输入 / Input | 结构化结果 / Structured | 完整回复字节 / Reply bytes | 完整回复 token / Reply tokens |
 | --- | ---: | ---: | ---: | ---: |
@@ -74,14 +74,98 @@ This run checks the underlying values using the method documented below for v0.9
 
 | 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 277 | 328 | 317 | 301 | 277 | 40 |
-| 8 | 552 | 886 | 831 | 600 | 529 | 39 |
-| 24 | 1028 | 1943 | 1791 | 1092 | 1019 | 41 |
-| 64 | 2227 | 4581 | 4194 | 2285 | 2215 | 40 |
+| 1 | 277 | 329 | 315 | 300 | 280 | 41 |
+| 8 | 570 | 922 | 868 | 618 | 552 | 40 |
+| 24 | 1049 | 1982 | 1836 | 1109 | 1039 | 39 |
+| 64 | 2371 | 4867 | 4476 | 2432 | 2362 | 40 |
 
 ```sh
 python -B tools/check_agent_cost.py ./target/release/spanpaw --rg rg --jq jq --rounds 9
 ```
+
+<a id="developer-workflows"></a>
+## v0.9.8 · 源码定位和批量修改 / Developer workflows
+
+[逐轮记录 / Raw timings](../examples/developer-workflows-v0.9.8.json) · [对照脚本 / Runner](../tools/compare_developer_workflows.py) · [结果核验 / Checks](../tools/check_developer_workflows.py)
+
+Windows AMD64 · ripgrep 15.2.0 · Python 3.13.14 · 2 次预热，每项 31 轮。每轮以固定种子打乱工具次序。下表列出墙钟时间中位数、第 30 个有序样本与回复 token 中位数。小样本的 P95 只描述本次运行。准备文件与独立判题在计时外。CLI 包含进程启动，MCP 使用已连接的标准流服务。`o200k_base` 统计 CLI 标准输出或重新紧凑序列化的 MCP 结构化结果，两阶段分别计数后相加。未计算请求、会话说明、模型决策、人工审核或完整协议流量。未调用模型。
+
+Two warmups, then 31 rounds per variant in seeded random order. The table shows median wall time, the 30th sorted observation and median reply tokens. P95 describes this run only. Fixture setup and independent checks are outside the timer. CLI includes process startup. MCP uses a connected stdio server. `o200k_base` counts CLI stdout or compact re-encoded MCP structured content, summed across both edit phases. Requests, session setup, model decisions, human review and transport framing are excluded. No model was used.
+
+| 任务 / Task | 方式 / Method | Median ms | P95 ms | Reply tokens |
+| --- | --- | ---: | ---: | ---: |
+| 源码 / Rust search | `rg -n` | 15.06 | 16.89 | 43 |
+| 源码 / Rust search | `rg --json` | 14.87 | 16.85 | 376 |
+| 源码 / Rust search | CLI · hits + file versions | 21.13 | 25.04 | 167 |
+| 源码 / Rust search | CLI · packed | 21.51 | 26.85 | 97 |
+| 源码 / Rust search | MCP · packed | 10.63 | 13.99 | 97 |
+| 计数 / Count | `rg -I -c` + sum in caller | 15.68 | 18.75 | 1 |
+| 计数 / Count | `rg -c` by file | 15.78 | 17.85 | 418 |
+| 计数 / Count | CLI · count | 20.58 | 23.85 | 45 |
+| 计数 / Count | MCP · count | 9.18 | 11.74 | 45 |
+| 512 files | `rg -n` | 19.46 | 22.13 | 240 |
+| 512 files | `rg --json` | 19.87 | 21.35 | 2,889 |
+| 512 files | CLI · hits + file versions | 37.96 | 42.33 | 733 |
+| 512 files | CLI · packed | 38.73 | 42.89 | 321 |
+| 512 files | MCP · packed | 26.66 | 32.11 | 321 |
+| 1,347 B · 32 edits | CLI · compact | 27.89 | 39.13 | 240 |
+| 1,347 B · 32 edits | Python · fresh process per phase | 146.71 | 163.82 | 92 |
+| 1,347 B · 32 edits | MCP · compact | 6.48 | 7.96 | 238 |
+| 1,347 B · 32 edits | Python · in process | 5.27 | 7.16 | 92 |
+| ~2 MiB · 32 edits | CLI · compact | 56.32 | 67.72 | 258 |
+| ~2 MiB · 32 edits | Python · fresh process per phase | 185.19 | 198.85 | 104 |
+| ~2 MiB · 32 edits | MCP · compact | 22.81 | 26.53 | 258 |
+| ~2 MiB · 32 edits | Python · in process | 32.13 | 72.56 | 104 |
+| 8 files · 44 edits | CLI · compact | 71.82 | 83.42 | 1,224 |
+| 8 files · 44 edits | Python · fresh process per phase | 218.34 | 238.03 | 122 |
+| 8 files · 44 edits | MCP · compact | 46.19 | 57.03 | 1,224 |
+| 8 files · 44 edits | Python · in process | 73.17 | 88.73 | 122 |
+| 8 files · 44 edits | CLI · summary | 72.85 | 83.76 | 582 |
+| 8 files · 44 edits | MCP · summary | 45.14 | 53.70 | 580 |
+| 9 files · 64 selected lines | CLI · search + summary | 83.67 | 92.25 | 581 |
+| 9 files · 64 selected lines | Python · fresh process per phase | 215.75 | 273.68 | 126 |
+| 9 files · 64 selected lines | Python · in process | 69.17 | 83.02 | 126 |
+
+- **源码。** 复制检出目录中 122 份 `src/**/*.rs`，共 1,374,352 字节。固定字符串 `validate_key(` 命中 3 行，`Fault::arg` 命中 287 行。另生成 16 个子目录、512 份文件，合计 8,388,848 字节，`fn marker(` 命中 16 行。比较全部路径、行号、行文本或精确计数。`rg -n` 的纯文本开销最低。`rg --json` 还有子匹配与统计事件。SpanPaw 普通命中携带文件版本，打包结果仅有整组版本。`rg -c` 分文件输出，调用端合计可进一步缩短回复。
+- **编辑。** 小文件和带注释的大文件均含 UTF-8 BOM、CRLF 与 64 个相同值，只改指定 32 行。八文件在混合行尾、不同 BOM 的配置中分别替换 2–9 次。两次调用分别预览和批准，提交前复核、逐文件暂存替换并回读。每轮独立检查最终字节、文件集合、计数和核验结果。Python 的两种运行方式使用同一段任务专用函数，逐份执行内容摘要、`fsync`、`os.replace` 与完整回读。进程内调用省去脚本启动和 RPC。Python 回传的字段较少，也未实现 SpanPaw 的目录授权、备份和恢复接口。组审批不保证跨文件回滚。
+- **先选行，再修改。** 9 份 INI 配置中 8 份含灰度行，1 份只含稳定行。每份都含 `blue`，只把 64 个 `canary_` 行中的 `blue` 换为 `green`。CLI 顺序启动一次搜索、一次预览和一次批准。搜索输出以原始字节送入后两次 `--from-search -`，计入时间，只统计调用方看到的两次 `--summary` 回复。Python 每个阶段都按文件名列出同一平面目录，筛选并处理原文行。全部 9 份文件的最终字节和目录内容都要符合独立预期。
+- **Source.** Copy 122 Rust files from `src`, locate `validate_key(` (3 matching lines) and count `Fault::arg` (287). A generated 16-directory tree has 512 files and 16 matching lines. Check every path, line number and value, or the exact total. Plain `rg -n` is lean. Its JSON stream adds submatches and events. Ordinary SpanPaw hits include file versions. Packed rows carry a tree version only. A resident caller can reduce per-file `rg -c` results to one number.
+- **Edits.** Change 32 of 64 identical values in BOM/CRLF files, with or without padding. The group replaces 2–9 occurrences per file across eight files with different BOMs and line endings. Both phases include guard checks. Approval stages and verifies each file. Check final bytes, file sets, counts and verification after each timed round. The same task-specific Python function runs fresh or in process, with digests, `fsync`, `os.replace` and full readback. In-process Python avoids launch and RPC. Its replies contain fewer fields and it omits directory grants, backup and recovery interfaces. Group review has no cross-file rollback.
+- **Search and replace selected lines.** All nine INI files contain `blue`. Eight also have canary settings. Change only the 64 lines containing `canary_` to `green`. The CLI runs search, preview and approval sequentially. Its raw search reply feeds both `--from-search -` calls. Timing includes search, while reply tokens count only the two visible `--summary` results. Each Python phase lists the same flat directory and selects lines. Verify the entire file set and all nine final byte strings.
+
+**怎么选工具。** 一次性源码定位时，两组 `rg -n` 都比启动 CLI 快。常驻 MCP 在 122 份源码上占优，在 512 份文件上仍慢于 `rg`。已有 Python 脚本时应单独看进程内结果。八文件审批中，普通顺序 Python 的中位数为 73.17 ms，CLI 摘要为 72.85 ms，常驻 MCP 摘要为 45.14 ms。Windows 上符合条件的多份文件可同时刷新各自的暂存数据，仍按顺序替换、回读。所有 31 轮均纳入统计。文件系统和机器负载会影响耗时。
+
+**Choosing a tool.** Fresh `rg -n` beat a fresh CLI on both source trees. Connected MCP was faster on 122 files and slower than `rg` on 512. For an existing Python script, see the in-process timings. For the eight-file group the medians were 73.17 ms for sequential in-process Python, 72.85 ms for CLI summary and 45.14 ms for connected MCP summary. On Windows, eligible edits can flush separate staged files concurrently. Installation and readback stay ordered. All 31 rounds are included. Filesystem and machine load affect timings.
+
+**验证搜索选区。** 另有一组不计时的回归。9 份配置中先取得 50 行再续读 14 行，CLI 和 MCP 的回复必须一致。给 `--from-search` 单独传其中任何一页都应被拒绝。一次取全 64 行后，模拟有人在预览后修改最后一份目标。旧计划必须在写入前停止。重新搜索和审批后逐字节核对 8 份改动、9 条稳定配置和他人新增的内容。
+
+**Selection check.** An untimed regression reads two pages of 50 and 14 hits from nine configs. CLI and MCP replies must match. Neither page can be used alone with `--from-search`. After fetching all 64 lines together, modify the last target after preview. The old plan must stop before writing. Repeat the search and review, then check all bytes in the eight edited files, the nine stable settings and the intervening change.
+
+从源码根目录运行。请准备 Python 3.11+、ripgrep 和 `tiktoken`。Windows 可替换末尾程序名为 `spanpaw.exe`。`--matrix` 的固定样本另外检查连续翻页、混合编码、位置保护、过期计划和重复提交。耗时对照使用临时副本，不会改工作树。
+
+Run at the checkout root with Python 3.11+, ripgrep and `tiktoken`. Use `spanpaw.exe` on Windows. The separate deterministic checks exercise pagination, mixed encodings, version guards, stale plans and retries. Benchmarks work on disposable copies.
+
+```console
+python -B tools/compare_developer_workflows.py ./target/release/spanpaw --rg rg --rounds 31 --warm 2 --tokens --stress
+python -B tools/check_developer_workflows.py ./target/release/spanpaw --matrix --limits
+```
+
+`--limits` 在临时目录中用 4,096 份源码检查分页、过期游标和扫描预算，再加一份确认超限会停止。另一组在 16 份配置里每份改 64 行，同时核对未选择的 1,024 行。把 `apply_scan_bytes` 减 1 再批准时，必须返回 `SCAN_LIMIT`，所有原件不变。按原预算批准后，核对每份输出的全部字节。
+
+`--limits` creates 4,096 temporary source files to check pagination, stale cursors and scan budgets, then adds one file to verify refusal. A second fixture changes 64 lines in each of 16 files and checks all 1,024 unselected lines. Approval one byte below `apply_scan_bytes` must return `SCAN_LIMIT` without changing any file. With the stated budget, the check compares every output byte.
+
+### 只传一次替换内容 / Send the edit text once
+
+另做一次独立的 MCP 输入核对。两份 UTF-8 BOM、CRLF 配置各有 64 行，分别选择偶数和奇数位置，各改 32 行。两种提交方式都检查 64 处修改、未选中行和最终字节。只统计两次 `tools/call` 的 `params` 对象，包括工具名和参数。下表不包含结果、JSON-RPC 外层和工具定义。计划值随原件版本变化，分词数也可能变化。
+
+A separate, untimed MCP input check uses two 64-line BOM/CRLF files and changes 32 alternating lines per file. Both runs verify all 64 changes and every other byte. Count the compact `tools/call` params (name and arguments) only. Results, JSON-RPC framing and tool definitions are excluded. File versions affect plan values and tokenization.
+
+| 批准方式 / Approval | 预览 / Preview | 批准 / Commit | 合计 / Total | 批准请求 / Commit bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 重发修改 / Repeat edits | 963 | 977 | 1,940 | 2,841 |
+| 同会话 `reuse:true` / Reuse | 967 | 76 | 1,043 | 219 |
+
+[复用条件](pipeline.zh-CN.md#group-reuse) · [Reuse conditions](pipeline.md#group-reuse)
 
 ## v0.9.6 · 完成一次任务要传多少文字？ / Tokens per task
 

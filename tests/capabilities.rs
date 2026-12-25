@@ -448,3 +448,60 @@ fn contract_packed_views_match_executable_views_and_tool_access() {
     );
     assert!(run(r, &["inspect", x]).get("packed_views").is_none());
 }
+
+#[test]
+fn local_discovery_explains_scope_and_group_review_for_supported_targets_only() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let caps = run(
+        root,
+        &[
+            "inspect",
+            "examples/canary/routes.ini",
+            "--capabilities",
+            "--edit-hints",
+        ],
+    );
+    let ops = &caps["operations"];
+    assert!(ops["search"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("context")));
+    assert_eq!(
+        ops["edit"]["literal_scope"],
+        json!(["lines", "expect_matches", "all_matches"])
+    );
+    assert_eq!(ops["edit"]["group_review"]["max_files"], 16);
+    assert_eq!(ops["edit"]["group_review"]["summary"], true);
+    assert_eq!(ops["edit"]["group_review"]["verify"], true);
+    assert!(ops["pipeline"]["edit"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("if_version")));
+    assert!(caps["edit_hint"]["note"]
+        .as_str()
+        .unwrap()
+        .contains("lines"));
+    let book = run(
+        root,
+        &["inspect", "examples/traffic.xlsx", "--capabilities"],
+    );
+    assert!(book["operations"]["edit"].get("literal_scope").is_none());
+    assert!(book["operations"]["edit"].get("group_review").is_none());
+    let dir = run(root, &["inspect", "examples/canary", "--capabilities"]);
+    assert_eq!(dir["operations"]["search"]["context"], true);
+    assert_eq!(dir["operations"]["search"]["count"], true);
+    let rows = run(
+        root,
+        &[
+            "search",
+            "examples/canary",
+            "-g",
+            "*.{ini,csv}",
+            "-e",
+            "blue",
+            "--count",
+        ],
+    );
+    assert_eq!(rows["count"], 4);
+    assert_eq!(rows["files"], 2);
+}

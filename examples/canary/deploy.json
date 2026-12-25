@@ -1,0 +1,4 @@
+{
+  "stable": {"channel": "blue"},
+  "canary": {"channel": "blue"}
+}

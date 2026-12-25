@@ -68,7 +68,7 @@ $append = @('write','events.log','--mode','append','--if-version',$before.versio
 {"name":"io_status","arguments":{"idempotency_key":"summary-42","check":"summary.txt"}}
 ```
 
-显式指定 `--tools` 时要包含 `status` 才能查询。`io_edit` 的 `reuse:true` 可用于已预览、已审批的提交。首次提交需要原会话中的有效预览，操作键只加在提交上。成功后的相同请求可在新会话中读取历史，无需恢复预览缓存。
+显式指定 `--tools` 时要包含 `status` 才能查询。`io_edit` 的 `reuse:true` 可用于已预览、已审批的提交。v0.9.8 中，已开放此字段的 `io_pipeline` 整组审批也适用。首次提交需要原会话中的有效预览，操作键只加在提交上。成功后的相同请求可在新会话中读取历史，无需恢复预览缓存。
 
 ## 在写入前拦住错误的引用
 

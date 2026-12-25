@@ -1,6 +1,6 @@
 # Working on SpanPaw
 
-Use the built binary for a source location, a bounded reply, a ranked count or an exact copy. For a simple code lookup use ordinary search. Run `cargo build --release --locked` in a checkout and use the active Cargo target directory. In a trusted Windows kit run `.\spanpaw.exe help --agent`. Keep bundled examples intact. Use disposable roots for all mutation tests. Keep private logs, machine paths and local credentials out of commits.
+Use the built binary for a source location, a bounded reply, a ranked count or an exact copy. For a simple code lookup use ordinary search. For citable tree results try `search src -g "*.rs" -e "validate_key(" -C 1` when the build lists `glob`. Keep the individual file version for an edit. Run `cargo build --release --locked` in a checkout and use the active Cargo target directory. In a trusted Windows kit run `.\spanpaw.exe help --agent`. Keep bundled examples intact. Use disposable roots for all mutation tests. Keep private logs, machine paths and local credentials out of commits.
 
 ## File tasks
 
@@ -15,6 +15,10 @@ Use the built binary for a source location, a bounded reply, a ranked count or a
 - When listed, use `--packed --compact` for many lines or selected records. Decode `first_line` or `columns` and `value_fields`. For multiple unique literals, `--replace OLD NEW` targets the original. Use `--verify` with an approved `--if-plan` for a full readback. Saved MCP previews require opt-in `reuse` in one session. Never repeat an uncertain commit blindly.
 - In builds with receipts, keep the private store separate from file access. Use an operation key only for an authorized commit. After a lost reply check status with the original key and grants. Never use a new key to bypass an unresolved outcome. Check `expect_same_ranges` before publishing citations that depend on two positions.
 
+When `pipeline --from-search` is available, use a trusted, complete directory search page for one literal replacement per selected line. Reject `continued:true` even at `done`. Preserve the original report for review and approval. Only the supplied lines are selected.
+
+For repeated literals, limit `old`/`new` or `replace` to existing `lines`. Check occurrence counts, including multiple hits on one line. Only use `all_matches` with explicit scope and a reviewed plan. In builds with group review, `--root examples/canary pipeline --file review.json --dry-run` previews three independent edits. Use copies for tests. Approval rechecks all inputs, then commits with verified readback in order. No automatic rollback.
+
 ## Regression checks
 
 When preparing portable binaries, remap local paths in the checkout, Cargo, Rust and target directories with `--remap-path-prefix`. Run `tools/check_release.py <zip> --check-build-paths` on the build machine. It compares the executable with known local directory names. Review logs and other package files separately.
@@ -26,6 +30,7 @@ Run Rust tests and exercise affected operations via CLI and MCP. In a checkout t
 | Help, schemas, onboarding | `check_reference.py`, `check_entrypoints.py`, `check_skill.py`, `check_agent_cost.py --rg rg --jq jq` with tiktoken, `check_examples.py`, `check_agent_workflows.py` and the two SDKs with `check_interop.py` and `check_mcp2.py` |
 | Encoding, selection, transfers, whole files | `check_record_io.py --dialects`, `check_full_read.py --tracked` |
 | Worksheet plans | `check_contract.py` for five execution paths and byte-verified changes. `compare_sheet_counts.py --tokens` with openpyxl and tiktoken. Verify exact counts against independent readers before interpreting timings. |
+| Developer workflows | `check_developer_workflows.py --matrix` and `compare_developer_workflows.py --rg rg --tokens` on a source checkout. Add `--limits` to the checker for a temporary 4,096-file tree and a 1,024-line approval. Compare launch costs and resident sessions separately. |
 | Growing files | `check_large_io.py` for appends, checkpoints and staged ranges. Run `compare_large_io.py` on disposable logs for timings. |
 | Receipts and interruptions | `check_recovery.py`. Uses disposable roots and terminates only its own test processes. |
 | Edit guards and publication | `check_edits.py --stress`, `check_document_edits.py` with `--independent` when Office, PDF and Pillow dependencies are available |

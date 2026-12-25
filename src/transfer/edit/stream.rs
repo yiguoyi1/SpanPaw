@@ -53,31 +53,72 @@ fn candidate_starts(buf: &[u8], filter: Option<&Searcher>, ranges: &mut Vec<Rang
     }
 }
 
+/// Physical line boundaries in the *decoded* sliding window. Keep only
+/// offsets for the current block and its overlap, never a whole-file index.
+/// Like a raw line copy the range includes the selected terminators.
+#[derive(Default)]
+struct LineWindow {
+    first: u64,
+    ends: Vec<usize>,
+}
+impl LineWindow {
+    fn index(&mut self, text: &str) {
+        self.ends.clear();
+        self.ends
+            .extend(memchr::memchr_iter(b'\n', text.as_bytes()).map(|p| p + 1));
+    }
+    fn offset(&self, line: u64, len: usize) -> usize {
+        if line <= self.first {
+            return 0;
+        }
+        usize::try_from(line - self.first - 1)
+            .ok()
+            .and_then(|n| self.ends.get(n))
+            .copied()
+            .unwrap_or(len)
+    }
+    fn advance(&mut self, bytes: usize) {
+        self.first += self.ends.partition_point(|&p| p <= bytes) as u64;
+    }
+    fn total(&self, len: usize) -> u64 {
+        self.first
+            + self.ends.len() as u64
+            + u64::from(len != self.ends.last().copied().unwrap_or(0))
+    }
+}
+
+struct LiteralWindow<'a> {
+    text: &'a str,
+    base: u64,
+    shared: usize,
+    lines: Option<&'a LineWindow>,
+}
+
 struct Literal<'a> {
     index: Option<usize>,
+    lines: Option<Span>,
     pattern: Finder<'a>,
     old: &'a str,
     new: &'a str,
     bytes: Rc<[u8]>,
-    expect: usize,
+    expect: Option<usize>,
     found: usize,
     last_end: u64,
 }
 impl Literal<'_> {
     fn mismatch(&self) -> Fault {
-        let actual = if self.found > self.expect {
-            format!("more than {}", self.expect)
+        let message = if let Some(expected) = self.expect {
+            let actual = if self.found > expected {
+                format!("more than {expected}")
+            } else {
+                self.found.to_string()
+            };
+            let unit = if expected == 1 { "match" } else { "matches" };
+            format!("Expected {expected} {unit}, found {actual}. Check the literal and lines. Use old/new with expect_matches for a known count.")
         } else {
-            self.found.to_string()
+            "Expected at least one match for every literal. No changes made.".to_owned()
         };
-        let e = Fault::new(
-            "MATCH_COUNT",
-            format!(
-                "Expected {} matches, found {actual}. Narrow the literal or use old/new with expect_matches.",
-                self.expect
-            ),
-            4,
-        );
+        let e = Fault::new("MATCH_COUNT", message, 4);
         match self.index {
             Some(i) => e.at_edit(i),
             None => e,
@@ -85,29 +126,40 @@ impl Literal<'_> {
     }
     fn scan(
         &mut self,
-        window: &str,
+        block: &LiteralWindow<'_>,
         starts: &[Range<usize>],
-        overlap: usize,
-        base: u64,
         enc: Encoding,
         patches: &mut Patches,
     ) -> Result<()> {
         // Count only matches ending in the new block. Advance one byte at a
         // time after a hit so overlapping starts cannot masquerade as unique.
-        let first = (overlap + 1).saturating_sub(self.old.len());
+        let window = block.text;
+        let mut bounds = 0..window.len();
+        if let (Some(span), Some(index)) = (self.lines, block.lines) {
+            bounds = index.offset(span.start, window.len())..index.offset(span.end, window.len());
+        }
+        bounds.start = bounds
+            .start
+            .max((block.shared + 1).saturating_sub(self.old.len()));
+        if bounds.len() < self.old.len() {
+            return Ok(());
+        }
         let mut last = 0;
-        let mut byte = base;
+        let mut byte = block.base;
         for span in starts {
-            let mut cursor = first.max(span.start);
+            if span.start >= bounds.end {
+                break;
+            }
+            let mut cursor = bounds.start.max(span.start);
             // A candidate in the last byte must see the rest of its needle.
-            let end = (span.end + self.old.len() - 1).min(window.len());
-            while cursor < span.end {
+            let end = (span.end + self.old.len() - 1).min(bounds.end);
+            while cursor < span.end && cursor < end {
                 let Some(index) = self.pattern.find(&window.as_bytes()[cursor..end]) else {
                     break;
                 };
                 let at = cursor + index;
                 self.found += 1;
-                if self.found > self.expect {
+                if self.expect.is_some_and(|n| self.found > n) {
                     return Err(self.mismatch());
                 }
                 byte += enc.source_len(&window[last..at]) as u64;
@@ -121,7 +173,16 @@ impl Literal<'_> {
                         end: self.last_end,
                     },
                     self.bytes.clone(),
-                    patches.show.then(|| preview(self.old, self.new)),
+                    patches.show.then(|| {
+                        let mut info = preview(self.old, self.new);
+                        // Count LF ends at or before the first byte of the match.
+                        // Edits later in this plan never shift original positions.
+                        let index = block.lines.expect("preview line index");
+                        let line =
+                            index.first + index.ends.partition_point(|&p| p <= at) as u64 + 1;
+                        info["line"] = line.into();
+                        info
+                    }),
                 )?;
                 last = at;
                 cursor = at + 1;
@@ -301,10 +362,16 @@ pub(super) fn locate(
     for (i, action) in actions.iter().enumerate() {
         match action {
             Action::Lines(span, body) => lines.selections.push((*span, *body)),
-            Action::Literal { old, new, count } => {
+            Action::Literal {
+                old,
+                new,
+                count,
+                lines,
+            } => {
                 overlap = overlap.max(old.len() - 1);
                 literals.push(Literal {
                     index: (actions.len() > 1).then_some(i + 1),
+                    lines: *lines,
                     pattern: Finder::new(old.as_bytes()),
                     old,
                     new,
@@ -340,6 +407,9 @@ pub(super) fn locate(
     } else {
         None
     };
+    let mut scopes =
+        (patches.show || literals.iter().any(|lit| lit.lines.is_some())).then(LineWindow::default);
+    let mut total_lines = 0;
     let mut starts = Vec::new();
     let window = (4 * source::BLOCK).max(2 * overlap);
     let mut buf = Vec::new();
@@ -387,20 +457,35 @@ pub(super) fn locate(
                 tail.push_str(text);
                 &tail
             };
+            if let Some(index) = &mut scopes {
+                index.index(slice);
+                if end {
+                    total_lines = index.total(slice.len());
+                }
+            }
             candidate_starts(slice.as_bytes(), filter.as_ref(), &mut starts);
             if filter.is_some() && starts.len() == 1 && starts[0] == (0..slice.len()) {
                 // Stop paying for a filter that admits the entire block.
                 filter = None;
             }
             if !starts.is_empty() {
+                let block = LiteralWindow {
+                    text: slice,
+                    base,
+                    shared,
+                    lines: scopes.as_ref(),
+                };
                 for lit in &mut literals {
-                    lit.scan(slice, &starts, shared, base, enc, patches)?;
+                    lit.scan(&block, &starts, enc, patches)?;
                 }
             }
             if !end {
                 let mut i = slice.len().saturating_sub(overlap);
                 while !slice.is_char_boundary(i) {
                     i -= 1;
+                }
+                if let Some(index) = &mut scopes {
+                    index.advance(i);
                 }
                 if shared == 0 {
                     tail.push_str(&text[i..]);
@@ -417,7 +502,14 @@ pub(super) fn locate(
         ));
     }
     for lit in &literals {
-        if lit.expect != lit.found {
+        if lit.lines.is_some_and(|span| span.end > total_lines) {
+            let e = Fault::arg("The complete line range must exist in the original file.");
+            return Err(match lit.index {
+                Some(i) => e.at_edit(i),
+                None => e,
+            });
+        }
+        if lit.expect.map_or(lit.found == 0, |n| n != lit.found) {
             return Err(lit.mismatch());
         }
     }

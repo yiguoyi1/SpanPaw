@@ -57,7 +57,7 @@ fn validate(op: &str, args: &Args) -> Result<()> {
                         !mutation || v.as_object().is_some_and(eligible)
                     })
                 });
-            ok && writes
+            ok && writes && !args.contains_key("dry_run")
         }
         _ => false,
     };

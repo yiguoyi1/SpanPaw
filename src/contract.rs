@@ -170,7 +170,8 @@ impl Op {
                 field!("no_header","no-header",Switch,"CSV/TSV without a header. Address fields as col1, col2, ...").in_steps(),
                 field!("delimiter","delimiter",String,"Custom CSV/TSV field separator, or tab").in_steps(),
                 field!("output","output",String,"Create the edited result at an unused path. The source remains unchanged"),
-                field!("replace","replace",Pairs,"Replace OLD exactly once. Repeat up to 64 times on the original text. For flags or complex values use --edits -").in_steps(),
+                field!("replace","replace",Pairs,"Match OLD once by default. Repeat up to 64 pairs on original text. Limit matches with --lines").in_steps(),
+                field!("all_matches","all-matches",Switch,"Preview every literal occurrence, at least one per pair. Commit only with --if-plan").in_steps(),
                 field!("compact","compact",Switch,"Trim repeated metadata. Bare preview spans are [start,end,insert_bytes]. Keep detailed changes with --show-changes").in_steps(),
                 field!("verify","verify",Switch,"With --if-plan, reopen and hash the entire result before reporting success").in_steps(),
                 field!("edits","edits",Edits,"1..64 changes or up to 4096 byte ranges on one original. CLI accepts JSON or - for stdin").in_steps(),
@@ -420,7 +421,8 @@ impl Op {
             ));
         }
         if self == Search {
-            v.push(field!("context","context",Number,"With --first, include 1..50 lines on either side in file order. context.start:end spans the block"));
+            v.push(field!("glob","glob",String,"Search one directory recursively for matching text files, e.g. *.rs. Skip dot paths, links and locally ignored entries"));
+            v.push(field!("context","context",Number,"Include 1..50 lines around each hit in file order. context.start:end spans the block"));
             v.push(field!("snippet","snippet",Number,"For lines, keep N characters on each side of the first hit. hit is its byte range, at spans the line"));
         }
         if matches!(self, Search | Write) {
@@ -546,7 +548,7 @@ pub fn edit_fields() -> [Field; 11] {
             "old",
             "old",
             String,
-            "Exact nonempty literal. Must occur once unless expect_matches is set"
+            "Exact nonempty literal. Must occur once by default"
         ).in_steps(),
         field!(
             "new",
@@ -564,8 +566,8 @@ pub fn edit_fields() -> [Field; 11] {
             "lines",
             "lines",
             String,
-            "One-based inclusive line range. Keep the BOM and the last selected line ending"
-        ),
+            "One-based inclusive lines. Limit old/new or replace to this range, or edit whole lines"
+        ).in_steps(),
         field!(
             "insert",
             "insert",
@@ -894,9 +896,9 @@ mod contract_tests {
             (Query, "where sheet member array pointers as delimiter no_header encoding return count if_version if_version_ref expect_count expect_same_ranges"),
             (Diff, "other from_ref include_header expect_equal if_version if_version_ref"),
             (Write, "from_ref include_header expect_bytes dry_run if_plan"),
-            (Edit, "replace compact edits array old new expect_matches encoding where field path text json as delimiter no_header pointers backup show_changes dry_run if_plan expect_bytes verify"),
+            (Edit, "replace compact edits array old new lines expect_matches all_matches encoding where field path text json as delimiter no_header pointers backup show_changes dry_run if_plan if_version expect_bytes verify"),
         ] {
-            let schema=crate::pipeline::describe(&[op]);
+            let schema=crate::pipeline::describe(&[op], true);
             let props=schema["inputSchema"]["properties"]["steps"]["items"]["properties"].as_object().unwrap();
             let mut got=props.keys().map(String::as_str).collect::<Vec<_>>();
             let mut expected="id op resource".split_ascii_whitespace().chain(keys.split_ascii_whitespace()).collect::<Vec<_>>();

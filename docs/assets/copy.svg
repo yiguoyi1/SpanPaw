@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="920" height="265" viewBox="0 0 920 265" role="img" aria-labelledby="title desc">
   <title id="title">examples/brand/spanpaw-cover.png → cover-copy.png</title>
-  <desc id="desc">The first directory entry is the cover image. SpanPaw copies all 1987922 bytes and returns a receipt with committed set to true.</desc>
+  <desc id="desc">The first directory entry is the cover image. SpanPaw copies all 2401601 bytes and returns a receipt with committed set to true.</desc>
   <style>
     svg {
       --paper:#fffaf0; --dot:#ecdcc7; --ink:#51382e; --edge:#8a5948;
@@ -82,6 +82,6 @@
     <text x="25" y="108" class="mono" fill="var(--ink)">committed</text>
     <text x="322" y="108" class="name" fill="var(--lake)" text-anchor="end">true</text>
     <text x="25" y="146" class="mono" fill="var(--ink)">bytes_written</text>
-    <text x="322" y="146" class="name" fill="var(--lake)" text-anchor="end">1987922</text>
+    <text x="322" y="146" class="name" fill="var(--lake)" text-anchor="end">2401601</text>
   </g>
 </svg>

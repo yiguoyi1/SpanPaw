@@ -1,17 +1,16 @@
 <p align="center">
-  <img src="examples/brand/spanpaw-cover.png" width="100%" alt="SpanPaw · Local file tools for AI agents">
+  <img src="examples/brand/spanpaw-cover.png" width="100%" alt="SpanPaw · A red panda uses a magnifying glass to find one highlighted line in a file">
 </p>
-<p align="center"><sub>Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders.</sub></p>
 
 <p align="center">
-  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7">v0.9.7</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-source.zip">Source</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8">v0.9.8</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-source.zip">Source</a>
 </p>
 
 # SpanPaw user guide
 
 Read, search, compare and edit local files from the command line or an AI assistant.
 
-**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SHA256SUMS)
+**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SHA256SUMS)
 
 The binary has no publisher signature. Verify the download source and hash, then extract the ZIP to a new directory. Open PowerShell in the `SpanPaw` folder. The CLI runs offline.
 
@@ -73,10 +72,10 @@ Try these on the bundled files. The `write` and `edit` examples use `--dry-run` 
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.7/SpanPaw-v0.9.7-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.9.7-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.8-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -98,7 +97,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` and check for `spanpaw 0.9.7`.
+On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` to check the version. This kit reports `spanpaw 0.9.8`.
 
 </details>
 
@@ -269,6 +268,61 @@ Word paragraph 14 mentions the service. PDF page 2 and slide 3 identify the requ
 
 </details>
 
+## Can I review both config changes together?
+
+**v0.9.8** · Run these commands from the kit root. They search and preview changes without writing to the files.
+
+Both files set `format=json` on line 2. Check the surrounding lines to distinguish the two-worker config from the four-worker one. Then preview a switch to `text` on line 2 of those two files only.
+
+```powershell
+.\spanpaw.exe search examples --glob "*.conf" --contains "format=json" --context 1 --compact
+.\spanpaw.exe pipeline examples/old.conf examples/new.conf --lines 2 --replace format=json format=text --dry-run --show-changes --compact
+```
+
+| What needs checking? | What the example returns |
+| --- | --- |
+| Which files matched? | One line in `new.conf` and one in `old.conf`. Each ordinary hit carries `at.path`, `at.line` and a file `version` for follow-up. |
+| Which bytes would change? | Only `[10,21)` in each original. The worker counts, retry setting and line endings stay intact. `committed` is empty and the group has one `plan`. |
+| What if the second file changed during review? | Approval rechecks every input before writing. A change detected in the second file leaves the first untouched. Once writes begin, commits and readbacks run in order. A failure stops the rest and `committed` lists earlier changes. |
+
+### Can I change just the lines I found?
+
+**Find `canary`, then change `blue` on those lines.** Both files also use `blue` for stable traffic. Pass the matching lines and file versions straight into a preview. No need to copy line numbers or write a plan.
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+| File | Selected in the preview | Left alone |
+| --- | --- | --- |
+| `deploy.json` | Line 3, `"blue"` → `"green"` | Line 2, `stable` |
+| `workers.csv` | Line 3, `web-02,blue` → `web-02,green` | Line 2, `web-01,blue` |
+
+Both steps report `change_count:1` and `committed` is empty. `--from-search` treats only the supplied lines as text. The old value must occur exactly once per line. A file version mismatch stops the review. For paged results, restart without `--cursor` using `--locations --limit 1024 --max-bytes 1048576`. A continued page is rejected even when it says `done`. Stop here for preview-only requests. [Approval, paging and limits](docs/pipeline.md#search-to-edit)
+
+### What if the field matters?
+
+**Now try three different edits.** Switch the canary from `blue` to `green` while keeping stable on `blue`. Both environments share an INI file, a JSON document and a CSV table. This preview leaves all three untouched.
+
+```powershell
+.\spanpaw.exe --root examples/canary pipeline --file review.json --dry-run --compact
+```
+
+| File | Select the canary only | Actual preview |
+| --- | --- | --- |
+| `routes.ini` | `channel=blue` in lines 4–5 | `channel=green` |
+| `deploy.json` | JSON Pointer `/canary/channel` | `"green"` |
+| `workers.csv` | Rows satisfying `pool=canary` and `channel=blue` | The second data row's `channel` becomes `green` |
+
+**Skip repeated edit text on MCP approval.** In a supported private session, opt into `reuse:true` on both calls. After approval, send the plan and repeat each step’s ID, operation, file and any backup path in order. In a two-file test with 64 edits, the two requests together used 1,043 input tokens with reuse and 1,940 with repeated edits. [Requests and limits](docs/pipeline.md#group-reuse)
+
+For a known bulk replacement, use `--summary` on group preview and approval to check each path and change count. The preview keeps change flags and planned backups but omits positions and samples. Use the usual preview or `--show-changes` to examine individual edits.
+
+[See the three steps](examples/canary/review.json) · [Apply on a copy, verify and handle conflicts](docs/pipeline.md#group-review)
+
+**Choose by task.** Use `rg -n` for a quick name lookup. Use `search --glob` to carry paths, original positions and versions into the next step. For one file, scope `edit --old … --new …` with `--lines`. Each old value must occur once per file by default. Add `--all-matches` to preview every occurrence. Different edits can [share a single review](docs/pipeline.md#group-review). Python works well for computed values and conditional logic.
+
 ## Put the location to work
 
 <p align="center">
@@ -287,13 +341,13 @@ Word paragraph 14 mentions the service. PDF page 2 and slide 3 identify the requ
 | Discover the format, encoding, fields and available operations | `inspect` | `io_inspect` |
 | Preview a few items to choose a reading strategy | `sample` | — |
 | Read by line, page, cell, path or byte, or page through a whole file | `read` | `io_read` |
-| Find literal text, positions, context, the first hit or a count | `search` | `io_search` |
+| Find literal hits, locations, context or counts in a file or a filtered tree | `search` | `io_search` |
 | Filter rows, project fields, count and rank groups | `query` | `io_query` |
 | Compare lines or bytes with positions and values from both sides | `diff` | `io_diff` |
 | Create files or directories, export original bytes, append or replace with guards | `write` | `io_write` |
-| Preview a targeted edit, save a copy or keep a backup | `edit` | `io_edit` |
+| Preview, restrict matches to lines, edit, save a copy or keep a backup | `edit` | `io_edit` |
 | Resume a bookmark. In MCP pass cursor to the original tool | `next` | — |
-| Reuse ranges, verify exports or compare counts across formats | `pipeline` | `io_pipeline` |
+| Reuse ranges, verify exports, combine counts or review edits across files | `pipeline` | `io_pipeline` |
 | Look up a receipt by key and optionally check a target or backup (v0.9.7) | `status` | `io_status` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
 | Inspect one command or use help --agent for the short reference | `help` | — |
@@ -304,7 +358,7 @@ From the kit root run `.\spanpaw.exe help --agent` for short examples. The [opti
 
 ### The append succeeded, but the reply got lost. What happens on retry?
 
-**v0.9.7** · Put a copy of `spanpaw.exe` in an empty directory. This PowerShell example discards the append reply, looks up the key and repeats the request. Both folders are new for this example.
+**v0.9.8** · Put a copy of `spanpaw.exe` in an empty directory. This PowerShell example discards the append reply, looks up the key and repeats the request. Both folders are new for this example.
 
 ```powershell
 New-Item -ItemType Directory -Path work,receipts -ErrorAction Stop | Out-Null
@@ -614,7 +668,7 @@ Use `query --count-by` for groups on one field. For overlapping conditions, plac
 
 <a id="inspect-capabilities"></a>
 
-**v0.9.7** · From the kit root, check whether Excel stores `status` as a number or text. Then compare four sources in one read-only call.
+**v0.9.8** · From the kit root, check whether Excel stores `status` as a number or text. Then compare four sources in one read-only call.
 
 ```powershell
 .\spanpaw.exe inspect examples/traffic.xlsx --fields --capabilities
@@ -630,16 +684,16 @@ Use `query --count-by` for groups on one field. For overlapping conditions, plac
 
 ### We use SpanPaw on this repository
 
-Use SpanPaw on its own repository. Locate the first mention of a cell in both languages, then read the token count straight from the benchmark JSON. Run from the root of the v0.9.7 kit or checkout.
+Run from the root of the v0.9.8 kit or its source checkout. Find the first mention of `Requests!C22` in each README, then read the agent brief’s token count from the report.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.7.json `
+.\spanpaw.exe read examples/agent-interface-v0.9.8.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The v0.9.7 brief includes 18 templates and measures 477 tokens.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The v0.9.8 brief includes 20 templates and measures 498 tokens.
 
 ### Let the agent send the text once
 
@@ -655,11 +709,11 @@ The first command locates the first mention of the cell in both files and report
 - **Three lines, one starting number.** With `first_line=2` the compiler error in `items[2]` is on line 4. At 350 tokens per reply, the first 50 lines of `src/read.rs` took four calls as objects and two packed. Line numbers and blank lines survive.
 - **Keep search positions and project columns.** Read search results in `columns` order. `[4,74,140,…]` locates line 4 at source bytes `[74,140)`. The first query item `[1,[0,503,"api"]]` gives row 1 and its values in `value_fields` order. A missing field keeps the object keyed so it remains distinct from `null`. Keep `--packed --compact` on later pages.
 - **Two changes, one preview.** The spans are `[[34,43,7],[74,79,4]]`. Bytes 34 through 42 would become seven bytes. The other five bytes would become four. The preview writes zero bytes. Each old string must occur once and matches must be disjoint. Check `changes_omitted` beyond eight preview entries. An error’s `edit_index` counts from 1 in input order.
-- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.7.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
+- **Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](examples/agent-cost-v0.9.8.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
 
 **Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
 
-**Verify the bytes and the intended result.** In v0.9.7 add `verify:true` to an approved `edit` step, then have `search` assert that the new value occurs on exactly one line. The first check reads back the full result and compares its digest. The second tests the requested outcome. Check the IDs in `committed` before retrying. [Preview and verify in two calls](docs/pipeline.md#verified-change)
+**Verify the bytes and the intended result.** In v0.9.8 add `verify:true` to an approved `edit` step, then have `search` assert that the new value occurs on exactly one line. The first check reads back the full result and compares its digest. The second tests the requested outcome. Check the IDs in `committed` before retrying. [Preview and verify in two calls](docs/pipeline.md#verified-change)
 
 [Two real requests](skills/query-local-files/references/writing.md) · [Measurements with rg, jq and Python](docs/benchmarks.md#agent-cost)
 
@@ -708,7 +762,7 @@ MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structu
 .\spanpaw.exe inspect examples/incident.zip --member reports/traffic.xlsx --edit-hints
 ```
 
-`edit_hint.preview` includes the member name, current version and `dry_run=true`. Replace the placeholders `A1` and `<text>` after reading the target. Save a copy with `--output` or keep the original with `--backup` when editing in place. If MCP in v0.9.7 reports `output_only`, follow `edit_hint.next` and preview a copy under the write root. The original stays unchanged.
+`edit_hint.preview` includes the member name, current version and `dry_run=true`. Replace the placeholders `A1` and `<text>` after reading the target. Save a copy with `--output` or keep the original with `--backup` when editing in place. If MCP in v0.9.8 reports `output_only`, follow `edit_hint.next` and preview a copy under the write root. The original stays unchanged.
 
 <details>
 <summary><strong>Edit Word, slides, PDF text, CSV, images or gzip</strong></summary>
@@ -791,7 +845,7 @@ The 24-row fixture gives six errors. `api` has three, `worker` two and `other` o
 
 For each page, supply `next` as `--cursor` on the same selection and version. Decode binary `data_b64` separately for each page. A long record can span replies. Reassemble it by `fragment.offset`.
 
-**Whole-file check.** In a clean Git copy of v0.8.0, we reconstructed all **358 files** across 516 pairs of CLI and MCP replies. Each page matched its source bytes. The 1,987,922-byte cover alone took 82 pages at the default 32 KiB reply limit. To repeat the check from a built checkout, run `python -B tools/check_full_read.py .\target\release\spanpaw.exe --tracked`. Counts vary by checkout. The report lists paths and hashes. Review it before sharing.
+**Whole-file check.** In a clean Git copy of v0.8.0, we reconstructed all **358 files** across 516 pairs of CLI and MCP replies. Each page matched its source bytes. The 1,987,922-byte cover in that release took 82 pages at the default 32 KiB reply limit. To repeat the check from a built checkout, run `python -B tools/check_full_read.py .\target\release\spanpaw.exe --tracked`. Counts vary by checkout. The report lists paths and hashes. Review it before sharing.
 
 <details>
 <summary><strong>Rebuild and verify a complete file in 512-byte replies</strong></summary>
@@ -985,7 +1039,7 @@ The second object has `features` equal to `["mcp"]`. Rows start at 1, while JSON
 
 ## 🖼️ Preview an image or recognize a scan
 
-With `examples` as the authorized root, send `{"resource":"brand/spanpaw-cover.png","max_edge":480}` to MCP `io_read`. A vision client receives a **480 × 160** image. The **2172 × 724** source went from **1,987,922** to **116,455** bytes here, about **94%** smaller. These are binary image sizes before transport. Vision tokens and billing depend on the client and model.
+With `examples` as the authorized root, send `{"resource":"brand/spanpaw-cover.png","max_edge":480}` to MCP `io_read`. A vision client receives a **480 × 160** image. The **2172 × 724** source went from **2,401,601** to **129,335** bytes here, about **94.6%** smaller. These are binary image sizes before transport. Vision tokens and billing depend on the client and model.
 
 `--max-edge` accepts 1–8192 pixels. Previews apply orientation, strip metadata and may shrink further to fit. Check the actual dimensions. `--view image` keeps the original including potentially sensitive metadata. CLI image replies carry Base64. Avoid pasting that string into a language model.
 
@@ -1009,7 +1063,7 @@ Try `spanpaw read examples/scanned-tickets.pdf --ocr --pages 1-2` for scanned PD
 <p align="center">
 <picture>
   <source media="(max-width: 620px)" srcset="docs/assets/copy.mobile.svg">
-  <img src="docs/assets/copy.svg" width="100%" alt="The first directory page shows spanpaw-cover.png, spanpaw-kit.svg and spanpaw-match.svg. The copy receipt confirms 1,987,922 bytes written to cover-copy.png.">
+  <img src="docs/assets/copy.svg" width="100%" alt="The first directory page shows spanpaw-cover.png, spanpaw-kit.svg and spanpaw-match.svg. The copy receipt confirms 2,401,601 bytes written to cover-copy.png.">
 </picture>
 </p>
 
@@ -1032,7 +1086,7 @@ $v = $i.version
   --expect-bytes $i.size_bytes
 ```
 
-**The receipt** includes `committed: true` and `bytes_written: 1987922`. For an independent check, compare the two SHA-256 hashes in the same session. You should see `True`.
+**The receipt** includes `committed: true` and `bytes_written: 2401601`. For an independent check, compare the two SHA-256 hashes in the same session. You should see `True`.
 
 ```powershell
 $a = Get-FileHash $pic
@@ -1217,11 +1271,29 @@ These commands assume an existing `out` subdirectory inside `workspace`. They on
 2. Preview with `dry_run:true`. Include `show_changes:true` only when values can be shared. Check the location, count and output path. Stop for preview-only requests.
 3. After approval keep the arguments, remove `dry_run` and `show_changes`, and pass `plan` as `if_plan`. Verify `committed`, the output version and the saved contents. Inspect files after a conflict or interruption.
 
-CLI `--root` scopes paths. MCP defaults to read-only. The [57 tested skill examples](tools/check_skill.py) in v0.9.7 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.5 kit has 50.
+CLI `--root` scopes paths. MCP defaults to read-only. The [59 tested skill examples](tools/check_skill.py) in v0.9.8 cover [reading](skills/query-local-files/references/reading.md), [writing and recovery](skills/query-local-files/references/writing.md) and optional pipelines. The v0.9.5 kit has 50.
 
 </details>
 
 ## Benchmarks
+
+### When to choose SpanPaw over a search command or script
+
+**v0.9.8 · Windows, median of 31 rounds.** On both source trees, a fresh `rg` process beat a fresh SpanPaw CLI process. Choose tree search for bounded replies, continuation or a file version to guard the next edit. The table times packed rows. Omit `--packed` to retain individual file versions.
+
+| Task | Reference tool | SpanPaw CLI | Resident SpanPaw MCP |
+| --- | ---: | ---: | ---: |
+| Find 3 lines in 122 Rust files | `rg -n` 15.06 ms | 21.51 ms | 10.63 ms |
+| Find 16 lines in 512 files | `rg -n` 19.46 ms | 38.73 ms | 26.66 ms |
+| 32 scoped edits in a small config | Python 146.71 ms | 27.89 ms | 6.48 ms |
+| 32 scoped edits in ~2 MiB | Python 185.19 ms | 56.32 ms | 22.81 ms |
+| 44 edits across 8 files | Python 218.34 ms | 72.85 ms | 45.14 ms |
+
+Editing includes preview, approval and readback, excluding human review. The Python column starts an interpreter per phase and runs digest checks, staging, `fsync`, replacement and readback sequentially. In an existing Python process the same edits took **5.27, 32.13 and 73.17 ms** respectively. Python is a good fit for existing scripts and computed values.
+
+**Search, then edit only selected lines.** Change 64 canary settings across eight of nine files and preserve every other line. The CLI used `--from-search` to link search, preview and approval in **83.67 ms** including three launches. Python took **215.75 ms** with a fresh interpreter per phase and **69.17 ms** in process. Every round checked the final bytes of all nine files.
+
+**Replies have a cost.** On 512 files `rg -n`, `rg --json` and SpanPaw packed rows returned 240, 2,889 and 321 tokens respectively. The eight-file group took one preview and one approval. Both CLI `--summary` replies together used 582 tokens, including paths, counts and verified versions. The Python reference returns just a digest, counts and a verification flag in 122 tokens. These are reply tokens only. [Method, P95 and comparisons](docs/benchmarks.md#developer-workflows) · [Raw timings](examples/developer-workflows-v0.9.8.json)
 
 ### Do three counts need three passes through Excel?
 
@@ -1333,19 +1405,19 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.9.7 entry point | Measured | When to use it |
+| v0.9.8 entry point | Measured | When to use it |
 | --- | ---: | --- |
-| `help --agent` | **477 tokens** | 18 CLI templates |
+| `help --agent` | **498 tokens** | 20 CLI templates |
 | `SKILL.md` | **689 tokens** | Tool choice, completion, approval and recovery |
 | `--tools read` | **630 tokens** | Read by position |
-| `--tools read,search` | **1147 tokens** | Find a match and read its source |
-| Default MCP | **2303 tokens** | Five read-only tools |
-| Add `--write-root out` | **2944 tokens** | Create under an existing directory |
-| Also add `--allow-edit` | **4008 tokens** | All seven regular tools |
-| With edit grants select only `--tools edit` | **976 tokens** | Preview, commit and verify through `io_edit` |
+| `--tools read,search` | **1163 tokens** | Find a match and read its source |
+| Default MCP | **2319 tokens** | Five read-only tools |
+| Add `--write-root out` | **2960 tokens** | Create under an existing directory |
+| Also add `--allow-edit` | **4041 tokens** | All seven regular tools |
+| With edit grants select only `--tools edit` | **996 tokens** | Preview, commit and verify through `io_edit` |
 | `--tools write,status` with write and receipt grants | **864 tokens** | Create and recover a lost receipt |
 
-Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 500 tokens with search or 702 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.7 snapshot](examples/agent-interface-v0.9.7.json) · [v0.9.6 snapshot](examples/agent-interface-v0.9.6.json) · [v0.9.5 snapshot](examples/agent-interface-v0.9.5.json) · [Agent reference](llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 500 tokens with search or 702 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.8 snapshot](examples/agent-interface-v0.9.8.json) · [v0.9.7 snapshot](examples/agent-interface-v0.9.7.json) · [v0.9.6 snapshot](examples/agent-interface-v0.9.6.json) · [v0.9.5 snapshot](examples/agent-interface-v0.9.5.json) · [Agent reference](llms.txt)
 
 </details>
 
@@ -1425,7 +1497,7 @@ DuckDB uses one SQL statement and jq one `reduce`. The ripgrep comparison uses f
 <details>
 <summary><strong>How do we check our own numbers using SpanPaw?</strong></summary>
 
-From the v0.9.7 kit or checkout, query two archived v0.9.5-dev.1 benchmark reports.
+From the v0.9.8 kit or checkout, query two archived v0.9.5-dev.1 benchmark reports.
 
 ```powershell
 $r = 'examples/edits-v0.9.5-dev.1.json'

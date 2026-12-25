@@ -786,3 +786,40 @@ fn tiny_retry_does_not_hide_a_prior_partial_or_uncertain_exit() {
     assert!(!root.join("files/pub.txt").exists());
     assert_eq!(fs::read(file).unwrap(), &bytes[..bytes.len() - 1]);
 }
+
+#[test]
+fn group_commit_has_one_replayable_receipt_and_review_cannot_consume_a_key() {
+    let d = workspace();
+    let root = d.path();
+    setup(root);
+    for f in ["a", "b"] {
+        fs::write(root.join("files").join(f), "1").unwrap();
+    }
+    let steps = json!({"steps":[{"id":"a","op":"edit","resource":"a","old":"1","new":"2"},{"id":"b","op":"edit","resource":"b","old":"1","new":"2"}]});
+    fs::write(root.join("files/fix.json"), steps.to_string()).unwrap();
+    let preview = ["pipeline", "--file", "fix.json", "--dry-run"];
+    let p = run(root, &[&preview[..], &["--root", "files"]].concat());
+    let key = "both-approved";
+    assert_eq!(
+        keyed(root, &preview, key, 2)["error"]["code"],
+        "INVALID_ARGUMENT"
+    );
+    assert_eq!(fs::read_dir(root.join("receipts")).unwrap().count(), 0);
+    let apply = [
+        "pipeline",
+        "--file",
+        "fix.json",
+        "--if-plan",
+        p["plan"].as_str().unwrap(),
+    ];
+    let c = keyed(root, &apply, key, 0);
+    assert_eq!(c["committed"], json!(["a", "b"]));
+    fs::write(root.join("files/b"), "external").unwrap();
+    let replay = keyed(root, &apply, key, 0);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["committed"], json!(["a", "b"]));
+    assert_eq!(
+        fs::read_to_string(root.join("files/b")).unwrap(),
+        "external"
+    );
+}

@@ -2,13 +2,13 @@
 inspect	识别格式、编码、字段与可用操作	Discover the format, encoding, fields and available operations
 sample	抽看前几条，判断后续怎么读	Preview a few items to choose a reading strategy
 read	按行、页、单元格、路径或字节读取，也能分页读完	Read by line, page, cell, path or byte, or page through a whole file
-search	搜索原文，取位置、上下文、首个命中或总数	Find literal text, positions, context, the first hit or a count
+search	搜索文件或按文件名模式搜索目录，返回命中行、位置、上下文或计数	Find literal hits, locations, context or counts in a file or a filtered tree
 query	按条件筛行、选列、统计和排名	Filter rows, project fields, count and rank groups
 diff	按行或字节比较，保留变化位置和两侧值	Compare lines or bytes with positions and values from both sides
 write	新建文件或目录，原样导出，受保护地追加或替换	Create files or directories, export original bytes, append or replace with guards
-edit	预览、局部修改、另存和备份	Preview a targeted edit, save a copy or keep a backup
+edit	预览、按行限定替换范围、局部修改、另存和备份	Preview, restrict matches to lines, edit, save a copy or keep a backup
 next	从书签继续。MCP 用原调用的 cursor	Resume a bookmark. In MCP pass cursor to the original tool
-pipeline	复用原始片段、核验导出或对照多种格式的计数	Reuse ranges, verify exports or compare counts across formats
+pipeline	复用片段、核验导出、合并计数或一起审批多文件修改	Reuse ranges, verify exports, combine counts or review edits across files
 status	查询操作键的历史回执，按需核对目标或备份（v0.9.7）	Look up a receipt by key and optionally check a target or backup (v0.9.7)
 mcp	以指定权限启动本地服务或打印客户端配置	Serve local tools under explicit grants or print client settings
 help	查看具体命令。用 help --agent 获取速查	Inspect one command or use help --agent for the short reference
@@ -31,7 +31,7 @@ max-edge	预览图长边上限 1–8192 像素，移除元数据	Limit the previ
 ocr	显式启用本地图片或 PDF 识别。每次最多 8 页	Opt into local image or PDF OCR, up to eight pages per call
 @	位置与筛选	Positions and filters
 bytes	字节区间从 0 起，START:END 不含终点	Zero-based START:END bytes, end excluded
-lines	行号从 1 起，区间两端都包含	One-based inclusive line range
+lines	行号从 1 起，包含两端。搭配 old/new 或 replace 时只在所选行内匹配	One-based inclusive lines. With old/new or replace, limit matches to those lines
 rows	按记录号选择。表头、嵌入换行和工作表行号会影响位置	Select records. Check headers, embedded line breaks and worksheet coordinates
 pages	按 PDF 页选择，页码从 1 起	PDF pages starting at 1
 paragraphs	按 Word 正文段落选择，段号从 1 起	Word body paragraphs starting at 1
@@ -40,15 +40,16 @@ cells	Excel 单元格或矩形区域，例如 C22 或 A22:D22	Excel cell or rect
 path	用 JSON Pointer 定位值。键名里的斜杠写成 ~1	Select a value by JSON Pointer. Escape a slash inside a key as ~1
 array	指向要筛选的对象数组，默认根数组	Pointer to an array of objects. Defaults to the root array
 pointers	将 JSON 字段名按指针解释，点号仍是字面字符	Interpret JSON field selectors as pointers. Dots stay literal
-contains	查找字面文本	Match literal text
+contains	查找字面文本。search 可简写为 -e	Match literal text. In search, -e is the short form
+glob	用 -g 递归搜索一个目录内的文本文件。模式用 / 分隔，跳过点开头的条目、链接和本地忽略项	Use -g to search text files under one directory. Use / in patterns. Skip dot entries, links and local ignores
 where	筛选条件同时成立。JSON 的 === 区分值类型	Combine conditions with AND. JSON === includes the value type
 select	仅返回指定字段。CLI 用逗号分隔，MCP 传数组	Return selected fields. Use commas in CLI and an array in MCP
-count	只统计匹配项。先核对 exact	Count matches. Check exact before reporting a total
+count	只统计命中行或记录。同一行多次出现只计一次。先核对 exact	Count matching lines or records once each. Check exact before reporting a total
 count-by	按出现次数排名。核对 missing 和 other	Rank values by frequency. Check missing and other
 first	首个匹配即返回，不能证明唯一	Stop at the first match. This does not prove uniqueness
 reverse	按物理行倒序，从末尾第 1 行开始	Read physical lines from the end, starting at 1
 snippet	保留首个命中附近的指定字符数	Keep the requested number of characters around the first hit
-context	搭配 first，返回前后各 1–50 行	With first, include 1–50 surrounding lines on each side
+context	用 -C 取每个命中前后各 1–50 行，按原文顺序返回。可加 first 只看一处	Use -C to include 1–50 lines on each side of each hit in file order. Add first for a single hit
 @	回应、分页与预算	Responses, pagination and budgets
 offsets	可用时附原文区间，行和记录包含结束符	Include source spans where available. Lines and records include terminators
 locations	只要位置，省略值	Return positions without values
@@ -67,13 +68,13 @@ mode	默认 create。append 和 replace 需要修改授权及保护条件	Defaul
 from	指定复制来源。可选择原文范围或完整匹配记录	Source path for a copy of raw ranges or complete matching records
 include-header	导出 CSV 或 TSV 记录时带原表头	Include the original CSV or TSV header with selected records
 report-fields	唯一命中时限制回执字段，副本仍含全部字段	Project one match into the receipt. The saved record keeps all fields
-all-matches	明确复制全部匹配项，至少要有一条	Explicitly copy every match. Requires at least one
+all-matches	复制所有匹配项或预览全部字面量替换。每个旧值至少命中一次，修改须凭计划提交	Copy all matches or preview every literal replacement. Each old value must match. Edits require an approved plan
 text	按字面值提供文本，包括字符串单元格	Supply text, including a literal string cell
 json	JSON 源文本，可表示数字、矩阵或图片操作。MCP 传字符串	JSON source for typed values, matrices or image operations. Send a string in MCP
 base64	提供标准带填充 Base64 编码的原始字节	Provide raw bytes as standard padded Base64
 bom	新建或替换文本文件时添加 Unicode 字节序标记	Add a byte order mark when creating or replacing text
 field	配合 where 修改 CSV 或 TSV 中的指定列	Change one named CSV or TSV column with where
-replace	重复传入 OLD NEW，一次替换原文中 1–64 处唯一、不重叠的字面量。MCP 传二元数组列表	Repeat OLD NEW for 1–64 unique, disjoint literals on one original. MCP accepts a list of pairs
+replace	重复传入 1–64 对 OLD NEW，默认每对在每份原文中恰好命中一处，不能重叠。MCP 传二元数组列表	Pass 1–64 OLD NEW pairs. Each matches once per original by default. No overlap. Use a list of pairs over MCP
 old	指定非空原文，默认只允许一处	Require a nonempty literal, unique by default
 new	替换 old 的内容。空字符串移除匹配文本	Replace old. An empty string removes the match
 insert	在行区间或 Word 段落之前或之后插入	Insert before or after a line range or a Word paragraph
@@ -82,9 +83,10 @@ edits	同一原件的多处变更。通常最多 64 项，纯字节区间最多 
 output	另存到未占用的新路径，保留原件	Save to an unused path and preserve the source
 receipt	原始字节写向标准输出时，成功回执发到标准错误	With raw stdout, send the success receipt to stderr
 @	写入保护	Write guards
-dry-run	只预览，保留返回的 plan 供审批	Preview without committing. Keep the plan for review
+dry-run	预览并保留 plan。用于流水线顶层时预览一组独立修改	Preview without committing. Keep plan for review. On a pipeline, preview independent edits together
+summary	仅整组审批。预览保留文件、次数、是否变化和备份意图，省略位置和样本。提交返回核验与版本	Group review only. Preview paths, counts, change flags and intended backups without samples or positions. Check versions and readback on commit
 show-changes	仅预览时返回前后值片段，可能含敏感信息	Include before and after snippets in a preview. Values may be sensitive
-if-plan	按已审批的 plan 提交，保持路径、选择和保护条件不变	Apply a reviewed plan with identical paths, selectors and guards
+if-plan	按已审批的 plan 提交，保持路径、选择和保护条件不变。整组提交前先复核所有原件	Apply the reviewed plan with identical paths, selectors and guards. Group approval rechecks all inputs first
 verify	与 if-plan 一起使用，重新打开完整结果并核对字节。另查 committed 与 verified	With if-plan, reopen the full result and verify its bytes. Check both committed and verified
 if-version	要求被改文件仍符合已知版本	Require the expected version of the file being changed
 if-source-version	复制前核对来源版本，防止复用过期位置	Guard a copy against stale source positions
@@ -97,8 +99,9 @@ receipt-dir	已有的私有回执目录，必须和 root 分开。MCP 仅在启�
 idempotency-key	一次文件写入使用一个唯一键。原请求重发返回历史摘要。status 把键作为位置参数	Use a unique key per mutation. Repeats return history. Pass the key positionally to status
 check	按写入时的路径核对目标或备份。观察结果和历史回执分开报告	Check a target or backup with its original path spelling. Current evidence is separate from history
 @	流水线与 MCP 服务	Pipelines and the MCP server
-file	从授权根内的文件读取已检查的计划	Read a reviewed plan from a file under the root
-stdin	从标准输入读取计划。与 file 二选一	Read a plan from stdin. Choose either stdin or file
+file	从授权根内的文件读取流水线计划，也可以直接列出待替换的文件路径	Read a pipeline plan inside the root. For common replacements you can list the target paths instead
+stdin	从标准输入读取计划。与 file、from-search 和路径列表互斥	Read a plan from stdin. Excludes file, from-search and path lists
+from-search	从文件或 - 读取一张完整的目录搜索页，须有逐文件版本，不接受续页。先预览一对替换值，每行须命中一次	Use one complete directory search page from a JSON file or - with per-file versions. No cursor pages. Preview one replacement pair, exactly once per selected line
 max-ranges	计划内不连续区间总数，默认 262144，上限 1048576	Plan-wide disjoint ranges. Default 262144, maximum 1048576
 write-root	允许在已存在的授权子目录中创建文件	Enable creation under an existing granted subdirectory
 allow-edit	配合 write-root 启用受保护的修改	Enable guarded changes under write-root

@@ -106,7 +106,7 @@ The examples use a disposable copy of `examples/` as the root and an existing wr
 
 ## Edit several literals once · 一次提交多组替换
 
-Check the advertised `io_edit` fields first. v0.9.0 accepts 1–64 `replace` pairs. Each old string must occur once in the original, with disjoint matches. For one repeated literal use `old`, `new` and the reviewed `expect_matches` count. For other selectors use `edits`. An `error.edit_index`, when present, starts at one in the input list.
+Check the advertised `io_edit` fields first. v0.9.0 accepts 1–64 `replace` pairs. By default each old string must occur once in the original, with disjoint matches. For one repeated literal use `old`, `new` and the reviewed `expect_matches` count. For other selectors use `edits`. An `error.edit_index`, when present, starts at one in the input list.
 
 ```json
 {"name":"io_edit","arguments":{"resource":"build.log","output":"out/build.log","replace":[["ERROR","WARN"],["telemetry","metrics"]],"dry_run":true,"reuse":true,"compact":true}}
@@ -123,6 +123,35 @@ Only after approval, in the same MCP session, repeat `resource` and any `output`
 `reuse` opts into retaining edit arguments, including literals, in this server's memory for one attempt. Up to four previews, 128 KiB each, five minutes, same protocol. Omit it on both calls for sensitive edits, a disabled cache, CLI or pipeline. Repeat the original edits and guards on commit in that case. A `PLAN_EXPIRED` response requires a fresh preview.
 
 `verify` with `if_plan` reopens the destination and checks all bytes against the planned result. Expect `committed:true` and `verified:true` here. An unchanged in-place result may be verified without a commit. For `VERIFY_FAILED` publication already occurred. Inspect the target and any backup before retrying. Reopen the relevant cells or text when the task requires a semantic check.
+
+## Turn directory hits into a line preview · 只改搜索命中的行
+
+If `spanpaw help pipeline` lists `--from-search`, keep a trusted directory reply in the same root. Use a fresh, done page with per-file versions. Only the supplied rows are selected. A last cursor page cannot establish full coverage.
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+Expect line 3 in each file. Keep `stable` on line 2 unchanged. This is CLI-only literal text editing, up to 16 files and 64 unique lines each. Use exactly one OLD per supplied line. Drop `--packed`, `--first`, `--lines` and `--all-matches`. Stop at preview unless authorized. Keep the same input report for approval or retries. For JSON paths, CSV predicates, backups or MCP use explicit edit steps. Keep `if_version` on each file.
+
+## Review independent files together · 多文件一起预览
+
+When `io_pipeline` lists top-level `dry_run` and `if_plan`, use one edit per original. For this example use a disposable copy of `examples/canary` at `out/canary` inside an authorized test root. The server needs both `edit` and `pipeline`, a write grant for `out` and edit permission.
+
+```json
+{"name":"io_pipeline","arguments":{"dry_run":true,"steps":[
+  {"id":"routes","op":"edit","resource":"out/canary/routes.ini","lines":"4-5","replace":[["channel=blue","channel=green"]],"show_changes":true},
+  {"id":"deploy","op":"edit","resource":"out/canary/deploy.json","path":"/canary/channel","json":"\"green\"","show_changes":true},
+  {"id":"worker","op":"edit","resource":"out/canary/workers.csv","where":["pool=canary","channel=blue"],"field":"channel","text":"green","show_changes":true}
+]}}
+```
+
+Expect one change per file and no commits. For a counts-only review on a known replacement, omit `show_changes` and use top-level `summary:true` if listed. Drop `summary` to see positions. Put an ordinary tree hit’s file `version` into the step’s `if_version` to reject intervening changes. Check values, paths, planned backups, `changes_omitted` and `apply_scan_bytes`. Stop here for previews. After approval replace the top-level `dry_run` with `if_plan` from the group. Leave `return` and step-level `dry_run`, `if_plan` and `verify` out. All originals are rechecked before publication. Check `committed` and each `verified` result. Earlier commits survive later failures.
+
+If `io_pipeline` lists `reuse`, opt in with `reuse:true` on both requests in one private session. After approval send `if_plan` and ordered `steps` containing only the original `id`, `op`, `resource` and any `backup`. The group occupies one saved slot for up to five minutes. Never cache sensitive edits. Recheck `committed` after any failure.
+
+For plain text combine `lines` with `old`/`new` or `replace`. Different line scopes within one file can use `edits`. Only use `all_matches` for explicitly requested replace-all on plain literals, with a preview and approval. Each pair must occur at least once. A line count is insufficient to predict the number of replacements.
 
 ## Target the smallest change
 

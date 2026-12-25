@@ -1,6 +1,8 @@
 //! Resolve all selectors against one version, then splice disjoint ranges of
 //! the original bytes. Text and JSON are decoded for locating ranges only.
+mod group;
 mod records;
+pub(crate) use group::Group;
 mod stream;
 mod text;
 use super::{
@@ -82,15 +84,16 @@ enum Action<'a> {
     Literal {
         old: &'a str,
         new: &'a str,
-        count: usize,
+        count: Option<usize>,
+        lines: Option<Span>,
     },
     Lines(Span, LineChange<'a>),
     Bytes(Span, Vec<u8>),
     Json(&'a str, String),
 }
-fn parse(step: &Map<String, Value>, fields: usize) -> Result<Action<'_>> {
+fn parse(step: &Map<String, Value>, fields: usize, all: bool) -> Result<Action<'_>> {
     let bad = || {
-        Fault::arg("Choose old and new, lines with text or delete, bytes with base64/text/delete, or path with json/text.")
+        Fault::arg("Choose old and new (optionally within lines), lines with text or delete, bytes with base64/text/delete, or path with json/text.")
     };
     let get = |k: &str| step.get(k).and_then(Value::as_str);
     let has = |k: &str| step.contains_key(k);
@@ -99,7 +102,12 @@ fn parse(step: &Map<String, Value>, fields: usize) -> Result<Action<'_>> {
     let text = get("text");
     if let Some(old) = get("old") {
         let new = get("new").ok_or_else(bad)?;
-        if old.is_empty() || n != 2 + usize::from(has("expect_matches")) {
+        let lines = get("lines")
+            .map(|s| Span::one_based(s, "lines"))
+            .transpose()?;
+        if old.is_empty()
+            || n != 2 + usize::from(has("expect_matches")) + usize::from(lines.is_some())
+        {
             return Err(bad());
         }
         let count = step
@@ -111,7 +119,8 @@ fn parse(step: &Map<String, Value>, fields: usize) -> Result<Action<'_>> {
         return Ok(Action::Literal {
             old,
             new,
-            count: count as usize,
+            count: (!all).then_some(count as usize),
+            lines,
         });
     }
     if let Some(lines) = get("lines") {
@@ -164,9 +173,17 @@ fn parse(step: &Map<String, Value>, fields: usize) -> Result<Action<'_>> {
 
 /// Expand the short spelling once so every transport uses the normal
 /// selector checks, encoding limits, overlap detection and plan binding.
-pub(crate) fn pairs(mut pairs: Vec<Value>) -> Result<Value> {
+pub(crate) fn pairs(mut pairs: Vec<Value>, lines: Option<Value>) -> Result<Value> {
     if !(1..=MAX_STEPS).contains(&pairs.len()) {
         return Err(Fault::arg("Use 1..64 replace pairs."));
+    }
+    // Validate before expanding. Never multiply an unbounded string of leading zeroes.
+    if let Some(value) = &lines {
+        let raw = value
+            .as_str()
+            .filter(|s| s.len() <= 41)
+            .ok_or_else(|| Fault::arg("Use lines 1 or 1-3."))?;
+        Span::one_based(raw, "lines")?;
     }
     for (i, pair) in pairs.iter_mut().enumerate() {
         let bad = || Fault::arg("Use [old, new] strings with a nonempty old.").at_edit(i + 1);
@@ -178,6 +195,9 @@ pub(crate) fn pairs(mut pairs: Vec<Value>) -> Result<Value> {
         let mut step = Map::new();
         step.insert("old".into(), parts[0].take());
         step.insert("new".into(), parts[1].take());
+        if let Some(scope) = &lines {
+            step.insert("lines".into(), scope.clone());
+        }
         *pair = Value::Object(step);
     }
     Ok(Value::Array(pairs))
@@ -237,7 +257,14 @@ fn actions(req: &Request, mcp: bool) -> Result<Vec<Action<'_>>> {
         if mcp && size > INLINE_MAX {
             return Err(Fault::limit("Inline edits exceed 64 KiB."));
         }
-        result.push(parse(step, if batch { step.len() } else { single }).map_err(indexed)?);
+        result.push(
+            parse(
+                step,
+                if batch { step.len() } else { single },
+                req.args.contains_key("all_matches"),
+            )
+            .map_err(indexed)?,
+        );
     }
     Ok(result)
 }
@@ -569,6 +596,15 @@ pub(crate) enum EditScan {
     Structured,
 }
 impl EditScan {
+    fn commit_charge(self, len: u64, reuse: bool) -> u64 {
+        if reuse {
+            // Still hash the complete source during staging and recheck it
+            // under the publication lock. Readback is charged separately.
+            len.saturating_mul(2)
+        } else {
+            self.charge(len, true)
+        }
+    }
     pub(crate) fn charge(self, len: u64, commit: bool) -> u64 {
         let selector = match self {
             Self::ByteRanges { samples } => samples,
@@ -663,17 +699,32 @@ pub(crate) fn run(req: &Request, scope: &Scope, budget: Budget) -> Result<Value>
     run_checked(req, scope, budget, None, &|_| Ok(()))
 }
 
+pub(crate) struct Pipeline<'a> {
+    pub scan: &'a Scan,
+    pub cost: EditScan,
+    pub group: Option<&'a mut Group>,
+}
+
 pub(crate) fn run_checked(
     req: &Request,
     scope: &Scope,
     budget: Budget,
-    pipeline: Option<(&Scan, u64)>,
+    pipeline: Option<Pipeline<'_>>,
     accept: &dyn Fn(&Value) -> Result<()>,
 ) -> Result<Value> {
     let dry = req.args.contains_key("dry_run");
     let show = req.args.contains_key("show_changes");
     if show && !dry {
         return Err(Fault::arg("show_changes requires dry_run."));
+    }
+    if req.args.contains_key("all_matches")
+        && (super::container::selected(req)?.is_some()
+            || super::structured::is_picture(req)
+            || super::structured::edit_format(req)?.is_some())
+    {
+        return Err(Fault::arg(
+            "Use all_matches only with literal edits on a text file.",
+        ));
     }
     if let Some(name) = super::container::selected(req)? {
         return super::container::edit(req, scope, budget, name);
@@ -685,47 +736,91 @@ pub(crate) fn run_checked(
         return super::structured::edit(req, scope, budget, format);
     }
     let mut dst = Destination::open(req, scope, true)?;
-    let (file, len) = dst.original()?;
-    let scan_limit = pipeline
-        .map(|(_, limit)| limit)
-        .or_else(|| req.num("max_scan_bytes"));
-    if scan_limit.is_some_and(|limit| len > limit) {
-        return Err(Fault::limit("File exceeds max_scan_bytes."));
-    }
-    let (patches, size, receipt) = prepare(req, scope, file, len, |file, patches, receipt| {
-        records::locate(req, scope, file, None, scan_limit, patches, receipt)
-    })?;
-    // Source passes were reserved by the planner. Resolve insertions and
-    // deletions first, then reserve the exact readback before staging. Even
-    // an unchanged result must be reopened when verification was requested.
-    if let Some((scan, _)) = pipeline {
-        if req.args.contains_key("verify") {
-            scan.charge(size)?;
-        }
-    }
-    let plan = dst.plan();
-    // All selectors have been reduced to sorted, disjoint physical ranges.
-    // When every replacement preserves its own width, unchanged intervals
-    // are identical by construction, regardless of the original selector.
-    let change = if !plan && req.s("output").is_none() && patches.preserves_widths() {
-        Some(patches.differs(dst.original()?.0)?)
-    } else {
-        None
-    };
-    let mut out = match change {
-        Some(changed) => dst.compared(size, changed)?,
-        None => dst.result(Some(size))?,
-    };
-    if change != Some(false) {
-        let (file, len) = dst.original()?;
-        if let Some(clone) = out.clone_for_patch(file, len)? {
-            patches.patch_clone(clone)?;
+    let stamp = dst.original_stamp()?;
+    let len = stamp.len;
+    let (ready, limit, meter) = if let Some(pipeline) = pipeline {
+        let saved = match pipeline.group {
+            Some(group) => group.take(req, stamp)?,
+            None => None,
+        };
+        let charge = if dry {
+            pipeline.cost.charge(len, false)
         } else {
-            out.source_digest =
-                patches.apply(file, len, &mut out, plan.then_some(Stage::plan_digest))?;
+            pipeline.cost.commit_charge(len, saved.is_some())
+        };
+        pipeline.scan.charge(charge)?;
+        (saved, Some(len), Some(pipeline.scan))
+    } else {
+        (None, req.num("max_scan_bytes"), None)
+    };
+    let (resolved, receipt) = match ready {
+        Some(changes) => changes,
+        None => Resolved::locate(req, scope, &mut dst, limit)?,
+    };
+    if let Some(scan) = meter {
+        if req.args.contains_key("verify") {
+            scan.charge(resolved.size)?;
         }
     }
-    dst.finish_checked(out, receipt, budget, || Ok(()), accept)
+    resolved.apply(req, dst, receipt, budget, accept)
+}
+
+struct Resolved {
+    patches: Patches,
+    size: u64,
+}
+
+impl Resolved {
+    fn locate(
+        req: &Request,
+        scope: &Scope,
+        dst: &mut Destination<'_>,
+        scan_limit: Option<u64>,
+    ) -> Result<(Self, Value)> {
+        let (file, len) = dst.original()?;
+        if scan_limit.is_some_and(|limit| len > limit) {
+            return Err(Fault::limit("File exceeds max_scan_bytes."));
+        }
+        let (patches, size, receipt) = prepare(req, scope, file, len, |file, patches, receipt| {
+            records::locate(req, scope, file, None, scan_limit, patches, receipt)
+        })?;
+        Ok((Self { patches, size }, receipt))
+    }
+
+    fn apply(
+        &self,
+        req: &Request,
+        mut dst: Destination<'_>,
+        receipt: Value,
+        budget: Budget,
+        accept: &dyn Fn(&Value) -> Result<()>,
+    ) -> Result<Value> {
+        let patches = &self.patches;
+        let size = self.size;
+        let plan = dst.plan();
+        // All selectors have been reduced to sorted, disjoint physical ranges.
+        // When every replacement preserves its own width, unchanged intervals
+        // are identical by construction, regardless of the original selector.
+        let change = if !plan && req.s("output").is_none() && patches.preserves_widths() {
+            Some(patches.differs(dst.original()?.0)?)
+        } else {
+            None
+        };
+        let mut out = match change {
+            Some(changed) => dst.compared(size, changed)?,
+            None => dst.result(Some(size))?,
+        };
+        if change != Some(false) {
+            let (file, len) = dst.original()?;
+            if let Some(clone) = out.clone_for_patch(file, len)? {
+                patches.patch_clone(clone)?;
+            } else {
+                out.source_digest =
+                    patches.apply(file, len, &mut out, plan.then_some(Stage::plan_digest))?;
+            }
+        }
+        dst.finish_checked(out, receipt, budget, || Ok(()), accept)
+    }
 }
 
 fn prepare<T: Read + Seek>(

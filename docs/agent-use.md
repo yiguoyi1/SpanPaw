@@ -8,9 +8,9 @@
 >
 > Identify the failed web request in the sample PDF, spreadsheet and log. Return the ID, status and locations. Do not write files.
 
-在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1、v0.8.0、v0.9.0、v0.9.6 和 v0.9.7 都支持下列只读调用。
+在便携包根目录运行以下命令。使用受信任的程序，按任务选择最小授权目录。v0.7.1、v0.8.0、v0.9.0、v0.9.6、v0.9.7 和 v0.9.8 都支持下列只读调用。
 
-Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with v0.7.1, v0.8.0, v0.9.0, v0.9.6 and v0.9.7.
+Run these commands at the kit root with a trusted executable. Use the smallest authorized directory. These read-only examples work with v0.7.1, v0.8.0, v0.9.0, v0.9.6, v0.9.7 and v0.9.8.
 
 ```powershell
 .\spanpaw.exe --version
@@ -54,11 +54,36 @@ This prints local settings. Merge the entry into your configuration and restart 
 | 一次导出 / One export | 只需 `io_write`。A filtered copy keeps every source field. `report_fields` affects the receipt only. |
 | 修改 / Edit | 授权后预览。只要求预览就停止。Review a dry run. For an approved commit remove `dry_run` and `show_changes`, send the approved `plan` as `if_plan`, then re-read. |
 
+## 找到代码后，下一步做什么？ · From search to an approved edit
+
+v0.9.8 中，先查工具是否列出 `glob` 和顶层审批参数。要复查来源，用普通搜索结果里的单文件版本。要改重复文本，先限定原件行号。下列命令都不会修改随包文件。
+
+In v0.9.8 check for `glob` and group review fields first. Keep the individual file version for a follow-up. Limit repeated literals to original lines. These commands leave all fixtures intact.
+
+```powershell
+.\spanpaw.exe search examples -g "*.conf" -e "format=json" -C 1 --compact
+.\spanpaw.exe edit examples/canary/routes.ini --lines 4-5 --replace channel=blue channel=green --dry-run
+.\spanpaw.exe --root examples/canary pipeline --file review.json --dry-run --compact
+```
+
+如果要改的是命中行中另一个值，CLI 可以直接把行号和版本交给批改预览。下面两份文件都只选第 3 行。只处理传入的行。遇到 `more` 或 `continued:true` 时，去掉 `--cursor`，加 `--locations --limit 1024 --max-bytes 1048576` 从头搜，必要时按文件分组。[选择限制](pipeline.zh-CN.md#search-to-edit)
+
+If the replacement targets a different word on the matched lines, pass the reported locations to a CLI preview. Both files select line 3. Only the supplied rows count. On `more` or `continued:true`, restart without `--cursor` using `--locations --limit 1024 --max-bytes 1048576`. Split by file if necessary. [Selection limits](pipeline.md#search-to-edit)
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+只有在审批后才交回 `if_plan`。同一文件优先合并 `edits`，不同文件可以[整组审批](pipeline.zh-CN.md#group-review)。某一步提交后失败时，先查 `committed` 和回执。已发布的变更会保留。
+
+Submit `if_plan` only after approval. Use `edits` on one original and a [group review](pipeline.md#group-review) across independent files. After a failure inspect `committed` and the receipt before any retry. Previous commits remain in place.
+
 ## 先减少重复输入 · Avoid repeating arguments
 
-**v0.9.7 正式版**。先检查程序版本与工具字段。用 v0.8.0 时可保留原来的按项读取和 `edits`。按任务启用需要的 MCP 工具。
+**v0.9.8 正式版**。先检查程序版本与工具字段。用 v0.8.0 时可保留原来的按项读取和 `edits`。按任务启用需要的 MCP 工具。
 
-**v0.9.7**. Check the version and listed fields. On v0.8.0 use per-item results and `edits`. Enable only the MCP tools needed for the task.
+**v0.9.8**. Check the version and listed fields. On v0.8.0 use per-item results and `edits`. Enable only the MCP tools needed for the task.
 
 | 需求 / Goal | 调用 / Call | 如何检查 / Check |
 | --- | --- | --- |
@@ -73,9 +98,9 @@ Stop after preview if that is all the user requested. `reuse` retains arguments 
 
 ## 先确认文件支持的操作 · Check supported operations
 
-**v0.9.7** · 如果 `io_inspect` 列出了 `capabilities`，可与 `fields` 一起设为 `true`。例如 Excel 的 `operations.pipeline.query` 列出 `count` 和 `sheet` 时，能在计划里数指定表的记录。读具体行请单用 `io_query`。MCP 需显式启用 `pipeline` 及步骤所需的工具。可从项目根目录试跑[四种输入的计数核对](../examples/cross-format-counts.json)。`compact:true` 返回 `source_ref` 时，到 `results` 中按该 ID 取版本和覆盖范围，数量和 `exact` 取当前项。
+**v0.9.8** · 如果 `io_inspect` 列出了 `capabilities`，可与 `fields` 一起设为 `true`。例如 Excel 的 `operations.pipeline.query` 列出 `count` 和 `sheet` 时，能在计划里数指定表的记录。读具体行请单用 `io_query`。MCP 需显式启用 `pipeline` 及步骤所需的工具。可从项目根目录试跑[四种输入的计数核对](../examples/cross-format-counts.json)。`compact:true` 返回 `source_ref` 时，到 `results` 中按该 ID 取版本和覆盖范围，数量和 `exact` 取当前项。
 
-**v0.9.7** · When `io_inspect` lists `capabilities`, request it together with `fields`. An XLSX `operations.pipeline.query` entry with `count` and `sheet` supports counting one worksheet. Use a direct `io_query` for rows. Enable both `pipeline` and the required tools in MCP. See the [four-source check](../examples/cross-format-counts.json), relative to the project root. With `compact:true`, resolve `source_ref` by ID in `results` for shared version and coverage. Keep the current result’s `count` and `exact`.
+**v0.9.8** · When `io_inspect` lists `capabilities`, request it together with `fields`. An XLSX `operations.pipeline.query` entry with `count` and `sheet` supports counting one worksheet. Use a direct `io_query` for rows. Enable both `pipeline` and the required tools in MCP. See the [four-source check](../examples/cross-format-counts.json), relative to the project root. With `compact:true`, resolve `source_ref` by ID in `results` for shared version and coverage. Keep the current result’s `count` and `exact`.
 
 `packed_views` 会按操作列出可以打包的视图。例如 Excel 可以用 `view:"records", packed:true` 读取整行。批准编辑时，若步骤支持 `verify:true`，为回读预留结果长度的预算。`VERIFY_FAILED` 表示文件已发布，流水线用 `committed` 列出已发布的步骤 ID。先核对文件，避免盲目重试。
 
@@ -91,21 +116,21 @@ In v0.9.5 send `{"resource":"run.log","since":"end"}` to `io_read` to start at t
 
 ## 在本项目里查证 · Verify this project’s own claims
 
-在当前源码或 v0.9.7 便携包中，第一条命令在两份 README 中定位同一个单元格，第二条读取速查用量，第三条只取随包的 v0.9.5-dev.1 报告中的三个字段。在 v0.9.6 或 v0.9.5 便携包中，把第二条命令的文件名换成相应的 `agent-interface-v0.9.6.json` 或 `agent-interface-v0.9.5.json`。用 v0.9.0 或 v0.8.0 便携包时，将第二条的文件名换成对应的 `agent-interface-v0.9.0.json` 或 `agent-interface-v0.8.0.json`，第三条改用 `scaling-v0.8.0-dev.1.json`。
+在 v0.9.8 中，第一条命令在两份 README 中定位同一个单元格，第二条读取速查用量，第三条只取随包的 v0.9.5-dev.1 报告中的三个字段。在 v0.9.7 便携包中第二条用 `agent-interface-v0.9.7.json`。在 v0.9.6 或 v0.9.5 便携包中，把第二条命令的文件名换成相应的 `agent-interface-v0.9.6.json` 或 `agent-interface-v0.9.5.json`。用 v0.9.0 或 v0.8.0 便携包时，将第二条的文件名换成对应的 `agent-interface-v0.9.0.json` 或 `agent-interface-v0.8.0.json`，第三条改用 `scaling-v0.8.0-dev.1.json`。
 
-In this checkout or the v0.9.7 kit, locate a workbook reference across both homepages, read the brief’s token count and select three fields from the bundled v0.9.5-dev.1 scaling test. For v0.9.6 or v0.9.5, use `agent-interface-v0.9.6.json` or `agent-interface-v0.9.5.json` respectively in the second command. In the v0.9.0 or v0.8.0 kit use `agent-interface-v0.9.0.json` or `agent-interface-v0.8.0.json` respectively in the second command, then `scaling-v0.8.0-dev.1.json` in the third.
+In v0.9.8, locate a workbook reference across both homepages, read the brief’s token count and select three fields from the bundled v0.9.5-dev.1 scaling test. In v0.9.7 use `agent-interface-v0.9.7.json` in command two. For v0.9.6 or v0.9.5, use `agent-interface-v0.9.6.json` or `agent-interface-v0.9.5.json` respectively in the second command. In the v0.9.0 or v0.8.0 kit use `agent-interface-v0.9.0.json` or `agent-interface-v0.8.0.json` respectively in the second command, then `scaling-v0.8.0-dev.1.json` in the third.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.7.json --path /costs/agent/tokens --compact
+.\spanpaw.exe read examples/agent-interface-v0.9.8.json --path /costs/agent/tokens --compact
 .\spanpaw.exe query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers `
   --where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median `
   --offsets --compact
 ```
 
-v0.9.7 速查共 18 个模板、477 token，含末尾换行。随包的 v0.9.5-dev.1 报告第 9 条记录了在 125,000 行中修改 64 处的结果，CLI 中位数为 68.0225 ms。
+v0.9.8 速查共 20 个模板、498 token，含末尾换行。随包的 v0.9.5-dev.1 报告第 9 条记录了在 125,000 行中修改 64 处的结果，CLI 中位数为 68.0225 ms。
 
-The v0.9.7 brief has 18 templates in 477 tokens including the final newline. Case 9 in the v0.9.5-dev.1 report records 64 changes in 125,000 rows with a CLI median of 68.0225 ms.
+The v0.9.8 brief has 20 templates in 498 tokens including the final newline. Case 9 in the v0.9.5-dev.1 report records 64 changes in 125,000 rows with a CLI median of 68.0225 ms.
 
 ## 断线后的核对 · Recovery after a lost reply
 
@@ -147,9 +172,9 @@ Plans can read independent counts concurrently and confirm results and writes in
 
 Run `python -B tools/check_skill.py ./spanpaw` from a portable build (use `.\spanpaw.exe` on Windows). The test reads MCP calls from the [skill](../skills/query-local-files/SKILL.md) and uses synthetic files in an isolated folder. It checks page boundaries, the numeric change from 503 to 200 in a ZIP copy, unchanged originals and a byte-exact restore guarded by both versions. The test executes tool calls only. It does not predict model adoption.
 
-v0.9.7 的 Skill 在写入指南中补充了回执和断线恢复。57 个可执行示例覆盖全部 9 个工具，包括操作键查询、能力查询、工作表打包与计数、流水线编辑验证、打包读取、查询、重叠计数、日志增量读取、直接追加和分开预览与批准的局部修改。v0.9.0 便携包有 43 个示例，v0.8.0 有 39 个。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
+v0.9.8 的 Skill 新增目录定位和多文件审批。59 个可执行示例覆盖全部 9 个工具，包括操作键查询、能力查询、工作表打包与计数、流水线编辑验证、打包读取、查询、重叠计数、日志增量读取、直接追加和分开预览与批准的局部修改。v0.9.0 便携包有 43 个示例，v0.8.0 有 39 个。用 `python -B tools/check_reference.py .\spanpaw.exe` 对照运行中的接口，检查中英文命令表、选项表以及示例中直接使用的参数。运行 `python -B tools/check_entrypoints.py .\spanpaw.exe` 可以复验两份首页和入口成本快照。可选参数和独立复核方法见[测试说明](benchmarks.md)。
 
-The v0.9.7 skill documents receipts and recovery in the writing guide. Its 57 executable examples cover all nine tools, including receipt lookup, capability discovery, worksheet counts, verified edits in plans, packed reads and queries, overlapping counts, log checkpoints, direct appends and reviewed byte edits. The v0.9.0 kit has 43 examples and v0.8.0 has 39. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
+The v0.9.8 skill adds tree search and group review. Its 59 executable examples cover all nine tools, including receipt lookup, capability discovery, worksheet counts, verified edits in plans, packed reads and queries, overlapping counts, log checkpoints, direct appends and reviewed byte edits. The v0.9.0 kit has 43 examples and v0.8.0 has 39. Use `python -B tools/check_reference.py ./spanpaw` to check the bilingual tables and literal example options against live CLI and MCP interfaces. Run `python -B tools/check_entrypoints.py ./spanpaw` to check the homepages and interface snapshot. See [test instructions](benchmarks.md) for independent recounts.
 
 <details>
 <summary><strong>历史任务记录与当时的成本 · Archived tasks and original measurements</strong></summary>

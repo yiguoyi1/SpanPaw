@@ -770,3 +770,219 @@ fn replay_after_a_reviewed_cached_edit_needs_no_surviving_preview() {
         assert!(!text.contains("before\\n") && !text.contains("after\\n") && !text.contains(token));
     }
 }
+
+#[test]
+fn scoped_replacements_share_the_cli_mcp_and_pipeline_plan() {
+    let dir = workspace();
+    let root = dir.path();
+    fs::create_dir(root.join("out")).unwrap();
+    fs::write(root.join("out/settings"), "rate=5\nrate=5\n").unwrap();
+    let p = run(
+        root,
+        &[
+            "edit",
+            "out/settings",
+            "--dry-run",
+            "--lines",
+            "2",
+            "--old",
+            "5",
+            "--new",
+            "8",
+        ],
+    );
+    let args = [
+        "--tools",
+        "edit,pipeline",
+        "--write-root",
+        "out",
+        "--allow-edit",
+    ];
+    let r = rpc(
+        root,
+        &args,
+        &[
+            (
+                "io_edit",
+                json!({"resource":"out/settings","lines":"2","old":"5","new":"8","dry_run":true}),
+            ),
+            (
+                "io_pipeline",
+                json!({"steps":[{"id":"fix","op":"edit","resource":"out/settings","lines":"2","old":"5","new":"8","dry_run":true}]}),
+            ),
+            (
+                "io_edit",
+                json!({"resource":"out/settings","lines":"2","old":"5","new":"8","if_plan":p["plan"],"verify":true}),
+            ),
+        ],
+    );
+    assert_eq!(r[2]["result"]["structuredContent"]["plan"], p["plan"]);
+    assert_eq!(
+        r[3]["result"]["structuredContent"]["results"]["fix"]["plan"], p["plan"],
+        "{}",
+        r[3]
+    );
+    assert_eq!(r[4]["result"]["structuredContent"]["verified"], true);
+    assert_eq!(
+        fs::read_to_string(root.join("out/settings")).unwrap(),
+        "rate=5\nrate=8\n"
+    );
+}
+
+#[test]
+fn all_matches_mcp_and_group_plan_require_approval_and_count_every_occurrence() {
+    let d = workspace();
+    let r = d.path();
+    fs::write(r.join("a"), "old old\n").unwrap();
+    let opts = [
+        "--tools",
+        "edit,pipeline",
+        "--write-root",
+        ".",
+        "--allow-edit",
+    ];
+    let req = json!({"resource":"a","all_matches":true,"replace":[["old","new"]],"dry_run":true});
+    let body = json!({"steps":[{"op":"edit","id":"many","resource":"a","all_matches":true,"old":"old","new":"new"}],"dry_run":true});
+    let mut short = body.clone();
+    short["summary"] = true.into();
+    let res = rpc(
+        r,
+        &opts,
+        &[
+            ("io_edit", req),
+            ("io_pipeline", body),
+            ("io_pipeline", short),
+        ],
+    );
+    let row = &res[4]["result"]["structuredContent"];
+    assert_eq!(row["plan"], res[3]["result"]["structuredContent"]["plan"]);
+    assert_eq!(
+        row["results"]["many"],
+        json!({"changed":true,"change_count":2,"resource":"a"})
+    );
+    assert_eq!(res[2]["result"]["structuredContent"]["change_count"], 2);
+    assert_eq!(
+        res[3]["result"]["structuredContent"]["results"]["many"]["change_count"],
+        2
+    );
+    assert_eq!(fs::read_to_string(r.join("a")).unwrap(), "old old\n");
+}
+
+#[test]
+fn reuse_a_group_requires_exact_ordered_paths_once_and_rechecks_every_original() {
+    let w = workspace();
+    let r = w.path();
+    for f in ["a", "b"] {
+        fs::write(r.join(f), "old\n").unwrap();
+    }
+    let opts = [
+        "--tools",
+        "edit,pipeline",
+        "--write-root",
+        ".",
+        "--allow-edit",
+    ];
+    let dry = json!({"dry_run":true,"reuse":true,"steps":[
+        {"id":"a","op":"edit","resource":"a","old":"old","new":"a1","backup":"copy","show_changes":true},
+        {"id":"b","op":"edit","resource":"b","old":"old","new":"b1"}]});
+    let first = rpc(r, &opts, &[("io_pipeline", dry.clone())]);
+    let p = &first[2]["result"]["structuredContent"];
+    assert!(p["plan"].is_string(), "{p}");
+    assert_eq!(
+        tool(&first, "io_pipeline").unwrap()["inputSchema"]["properties"]["reuse"]["type"],
+        "boolean"
+    );
+    let apply = json!({"if_plan":p["plan"],"reuse":true,"summary":true,"steps":[
+        {"id":"a","op":"edit","resource":"a","backup":"copy"},
+        {"id":"b","op":"edit","resource":"b"}]});
+    let mut missing = apply.clone();
+    missing["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("backup");
+    let mut reorder = apply.clone();
+    reorder["steps"].as_array_mut().unwrap().swap(0, 1);
+    let mut new = apply.clone();
+    new["steps"][1]["new"] = "other".into();
+    let mut rename = apply.clone();
+    rename["steps"][1]["resource"] = "a".into();
+    let mut shorter = apply.clone();
+    shorter["steps"].as_array_mut().unwrap().pop();
+    let mut changed_id = apply.clone();
+    changed_id["steps"][1]["id"] = "c".into();
+    let cross = json!({"resource":"a","reuse":true,"if_plan":p["plan"]});
+    let res = rpc(
+        r,
+        &opts,
+        &[
+            ("io_pipeline", apply.clone()),
+            ("io_pipeline", dry),
+            ("io_edit", cross),
+            ("io_pipeline", missing),
+            ("io_pipeline", reorder),
+            ("io_pipeline", new),
+            ("io_pipeline", rename),
+            ("io_pipeline", shorter),
+            ("io_pipeline", changed_id),
+            ("io_pipeline", apply.clone()),
+            ("io_pipeline", apply),
+        ],
+    );
+    let row = |i: usize| &res[i]["result"]["structuredContent"];
+    assert_eq!(row(2)["error"]["code"], "PLAN_EXPIRED");
+    assert_eq!(row(3)["plan"], p["plan"]);
+    assert!(row(4)["error"].is_object());
+    for i in 5..11 {
+        assert_eq!(row(i)["error"]["code"], "INVALID_ARGUMENT", "{}", row(i));
+        assert_eq!(row(i)["committed"], json!([]));
+    }
+    assert_eq!(row(11)["committed"], json!(["a", "b"]), "{}", row(11));
+    assert_eq!(row(11)["results"]["a"]["verified"], true);
+    assert_eq!(row(11)["results"]["b"]["verified"], true);
+    assert_eq!(row(12)["error"]["code"], "PLAN_EXPIRED");
+    assert_eq!(fs::read(r.join("copy")).unwrap(), b"old\n");
+    assert_eq!(fs::read(r.join("a")).unwrap(), b"a1\n");
+    assert_eq!(fs::read(r.join("b")).unwrap(), b"b1\n");
+}
+
+#[test]
+fn grouped_mcp_replay_survives_reconnect_without_storing_the_edit_text() {
+    let w = workspace();
+    let root = w.path();
+    for dir in ["data", "data/out", "receipts"] {
+        fs::create_dir(root.join(dir)).unwrap();
+    }
+    let flags = [
+        "--write-root",
+        "out",
+        "--allow-edit",
+        "--receipt-dir",
+        "receipts",
+        "--tools",
+        "edit,pipeline,status",
+    ];
+    let a = root.join("data/out/a");
+    fs::write(&a, "old\n").unwrap();
+    let dry = json!({"dry_run":true,"reuse":true,"steps":[{"id":"one","op":"edit","resource":"out/a","old":"old","new":"new-value-example"}]});
+    let preview = rpc_in(root, "data", &flags, &[("io_pipeline", dry.clone())]);
+    let key = &preview[2]["result"]["structuredContent"]["plan"];
+    assert!(key.is_string());
+    let apply = json!({"steps":[{"id":"one","op":"edit","resource":"out/a"}],"if_plan":key,"reuse":true,"idempotency_key":"one-group"});
+    let c = rpc_in(
+        root,
+        "data",
+        &flags,
+        &[("io_pipeline", dry), ("io_pipeline", apply.clone())],
+    );
+    assert_eq!(
+        c[3]["result"]["structuredContent"]["committed"],
+        json!(["one"])
+    );
+    let retry = rpc_in(root, "data", &flags, &[("io_pipeline", apply)]);
+    assert_eq!(retry[2]["result"]["structuredContent"]["replayed"], true);
+    assert_eq!(fs::read(a).unwrap(), b"new-value-example\n");
+    for item in fs::read_dir(root.join("receipts")).unwrap() {
+        let body = fs::read_to_string(item.unwrap().path()).unwrap();
+        assert!(!body.contains("new-value-example"));
+    }
+}

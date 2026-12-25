@@ -40,6 +40,7 @@ def check(ws, skill):
         shutil.copyfile(ROOT / "examples" / name, ws.root / name)
     out = ws.root / "out"
     out.mkdir()
+    shutil.copytree(ROOT / 'examples' / 'canary', out / 'canary')
     grants = "inspect,read,query,search,diff,write,edit,pipeline,status"
     with tempfile.TemporaryDirectory(prefix="spanpaw-receipts-", dir=ws.root.parent) as receipts:
         flags = ("--write-root", "out", "--allow-edit", "--receipt-dir", receipts, "--tools", grants)
@@ -78,7 +79,14 @@ def replay(ws, skill, session, fixtures, out):
         args = resolve(spec)
         reply = call(tool, args)
         results.append((tool, args, reply))
-        if tool == "io_pipeline" and args["steps"][0]["op"] == "edit":
+        if tool == "io_pipeline" and args.get("dry_run"):
+            assert reply["committed"] == [] and reply["plan"] and reply["apply_scan_bytes"] > 0
+            assert set(reply["results"]) == {"routes", "deploy", "worker"}
+            assert all(row["change_count"] == 1 and row["bytes_written"] == 0
+                       for row in reply["results"].values())
+            for path in (ROOT / "examples" / "canary").iterdir():
+                assert (out / "canary" / path.name).read_bytes() == path.read_bytes()
+        elif tool == "io_pipeline" and args["steps"][0]["op"] == "edit":
             change = reply["results"]["change"]
             if args["steps"][0].get("dry_run"):
                 assert reply["committed"] == [] and change["change_count"] == 1
@@ -103,7 +111,7 @@ def replay(ws, skill, session, fixtures, out):
             assert (reply["start"], reply["end"], reply["text"]) == (6, 14, "step=42\n")
         if tool == "io_read" and args["resource"] == "incident.zip" and "cells" in args:
             values["<read.version>"] = reply["version"]
-        if args.get("dry_run"):
+        if tool in {"io_edit", "io_write"} and args.get("dry_run"):
             assert reply["committed"] is False and reply["bytes_written"] == 0
             if args.get("replace"):
                 assert reply["change_count"] == len(args["replace"]) == 2
@@ -191,6 +199,11 @@ def replay(ws, skill, session, fixtures, out):
     assert anchor["count"] == 6 and anchor["exact"] and anchor["version"]
     assert anchor["sheet"] == "Requests" and anchor["sheets_not_scanned"] == 1
     assert sheet_counts["results"]["webOnly"] == {"count": 1, "exact": True, "source_ref": "failure"}
+    tree = find("io_search", glob="*.conf")
+    assert tree["files"] == 2 and tree["state"] == "done"
+    assert [(hit["at"]["path"], hit["at"]["line"]) for hit in tree["items"]] == [
+        ("new.conf", 2), ("old.conf", 2)]
+    assert all(hit["version"] and hit["context"]["before"] for hit in tree["items"])
     totals = find("io_search", count=True, contains="failed")["items"]
     assert [r["resource"] for r in totals] == ["traffic.jsonl", "jobs.csv"]
     assert all(r["state"] == "done" and r["exact"] and r["version"] for r in totals)

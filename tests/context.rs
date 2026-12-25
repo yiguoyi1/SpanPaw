@@ -199,7 +199,7 @@ fn context_honors_scan_caps_and_rejects_incompatible_or_unbounded_requests() {
     assert_eq!(empty["items"], json!([]));
     let base = ["search", "file", "--contains", "ERROR"];
     for opts in [
-        vec!["--context", "2"],
+        vec!["--context", "2", "--count"],
         vec!["--first", "--context", "0"],
         vec!["--first", "--context", "51"],
         vec!["--first", "--context", "1", "--rows", "1"],
@@ -275,7 +275,16 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
     ] {
         assert!(help.contains(word), "Missing {word} in CLI help");
     }
-    fs::create_dir(r.join("examples")).unwrap();
+    fs::create_dir_all(r.join("examples/canary")).unwrap();
+    let canary = ["routes.ini", "deploy.json", "workers.csv", "review.json"];
+    for name in canary {
+        let path = format!("examples/canary/{name}");
+        fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&path),
+            r.join(path),
+        )
+        .unwrap();
+    }
     for name in [
         "build.log",
         "traffic.jsonl",
@@ -333,7 +342,15 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
                 }
             }
             if let Some(op) = command {
-                assert_eq!(args[0], op, "example on the wrong command");
+                let command_args = match args.as_slice() {
+                    ["--root", dir, rest @ ..] => {
+                        assert_eq!(*dir, "examples/canary", "unexpected example root");
+                        assert!(rest.contains(&"--dry-run"), "rooted example must preview");
+                        rest
+                    }
+                    rest => rest,
+                };
+                assert_eq!(command_args[0], op, "example on the wrong command");
                 if matches!(op, "edit" | "write") {
                     assert!(args.contains(&"--dry-run"), "{args:?}");
                 }
@@ -362,6 +379,14 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
         let sub = String::from_utf8(output.stdout).unwrap();
         check_examples(&sub, Some(op));
     }
+    for name in canary {
+        let path = format!("examples/canary/{name}");
+        assert_eq!(
+            fs::read(r.join(&path)).unwrap(),
+            fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap(),
+            "help modified {name}"
+        );
+    }
     assert!(!r.join("review.xlsx").exists());
     assert!(!r.join("failed-copy.txt").exists());
     assert!(r.join("page2.spanpaw").is_file());
@@ -369,4 +394,113 @@ fn top_level_help_points_to_packaged_files_and_runnable_examples() {
         fs::read(r.join("failed.txt")).unwrap(),
         include_bytes!("../examples/failed.txt")
     );
+}
+
+#[test]
+fn overlapping_context_pages_do_not_duplicate_or_skip_matching_neighbors() {
+    let w = workspace();
+    let root = w.path();
+    let rows = ["hit 1", "hit 2", "hit 3", "其他", "hit 5", "last", "hit 7"];
+    for code in 0..3 {
+        let data = encode(&format!("\u{feff}{}", rows.join("\r\n")), code);
+        fs::write(root.join("a"), &data).unwrap();
+        for reverse in [false, true] {
+            let mut args = vec![
+                "search",
+                "a",
+                "--contains",
+                "hit",
+                "--context",
+                "2",
+                "--compact",
+            ];
+            if reverse {
+                args.push("--reverse");
+            }
+            let all = run(root, &args);
+            let mut ids = vec![0, 1, 2, 4, 6];
+            if reverse {
+                ids.reverse();
+            }
+            assert_eq!(all["items"].as_array().unwrap().len(), ids.len());
+            let mut token = String::new();
+            for (i, idx) in ids.into_iter().enumerate() {
+                let mut page = cmd(root, &args);
+                page.args(["--limit", "1"]);
+                if !token.is_empty() {
+                    page.args(["--cursor", &token]);
+                }
+                let out = decode(&page.output().unwrap(), 0);
+                let it = &out["items"][0];
+                assert_eq!(it, &all["items"][i], "{out}");
+                assert_eq!(it["value"], rows[idx]);
+                assert_eq!(
+                    it["context"]["before"],
+                    json!(rows[idx.saturating_sub(2)..idx])
+                );
+                assert_eq!(
+                    it["context"]["after"],
+                    json!(rows[idx + 1..(idx + 3).min(rows.len())])
+                );
+                assert_eq!(
+                    &data[it["hit"]["start"].as_u64().unwrap() as usize
+                        ..it["hit"]["end"].as_u64().unwrap() as usize],
+                    encode("hit", code)
+                );
+                token = out["next"].as_str().unwrap_or("").to_owned();
+                assert_eq!(token.is_empty(), i == 4);
+            }
+        }
+    }
+}
+
+#[test]
+fn adjacent_matches_can_each_fragment_and_scan_limits_do_not_invent_neighbors() {
+    let w = workspace();
+    let root = w.path();
+    let s = format!("hit {}\nhit {}\nnext", "雪".repeat(101), "y".repeat(260));
+    fs::write(root.join("f"), &s).unwrap();
+    let args = [
+        "search",
+        "f",
+        "--contains",
+        "hit",
+        "--context",
+        "1",
+        "--compact",
+    ];
+    let all = run(root, &args);
+    let mut cursor = String::new();
+    let mut result = String::new();
+    let mut items = Vec::<Value>::new();
+    for _ in 0..50 {
+        let mut c = cmd(root, &args);
+        c.args(["--max-bytes", "399"]);
+        if !cursor.is_empty() {
+            c.args(["--cursor", &cursor]);
+        }
+        let p = decode(&c.output().unwrap(), 0);
+        let f = &p["fragment"];
+        assert_eq!(f["offset"], result.len());
+        result.push_str(f["text"].as_str().unwrap());
+        if f["last"] == true {
+            items.push(serde_json::from_str(&result).unwrap());
+            result.clear();
+        }
+        if p["state"] == "done" {
+            break;
+        }
+        cursor = p["next"].as_str().unwrap().to_owned();
+    }
+    assert_eq!(json!(items), all["items"]);
+    let p = decode(
+        &cmd(root, &args)
+            .args(["--max-scan-bytes", &(s.len() - 2).to_string()])
+            .output()
+            .unwrap(),
+        5,
+    );
+    assert_eq!(p["items"], json!([all["items"][0]]));
+    assert_eq!(p["state"], "partial");
+    assert_eq!(p["next"], Value::Null);
 }

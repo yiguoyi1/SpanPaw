@@ -75,10 +75,10 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
         Op::Read => {
             "Read text, JSON, PDF or Office ranges. List archives/directories. Preview images."
         }
-        Op::Search => "Find literal text. Return hits, locations or a count.",
+        Op::Search => "Search literal text. Use glob for directories.",
         Op::Query => "Filter, project or count CSV, TSV, XLSX, JSONL or JSON array rows.",
         Op::Diff => "Compare bytes or lines.",
-        Op::Edit => "Edit files or archive members. Preview with dry_run. Apply with if_plan",
+        Op::Edit => "Edit files or members. Preview dry_run, approve if_plan",
         Op::Write if allow_edit => "Create or copy. Append/replace with if_version or if_plan",
         Op::Write => "Create files or directories. Filters copy complete records.",
         Op::Sample => op.description(),
@@ -108,7 +108,7 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
     }
     if op == Op::Edit && reuse {
         props.insert("reuse".into(), json!({"type":"boolean",
-            "description":"Opt in on dry_run (5 min in RAM). Apply once with reuse, same paths and if_plan. Omit edits."}));
+            "description":"Cache dry_run in RAM for 5 min. Apply once with reuse, same paths and if_plan only."}));
     }
     if op == Op::Diff {
         required.push("other");
@@ -238,7 +238,7 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
             "if_source_version" | "base64" | "include_header" | "if_version" | "new" => "",
             "dry_run" => "Preview plan.",
             "backup" => "Original to new path.",
-            "strategy" => "Append only. Direct: if_version, <=64 KiB inline UTF-8 or base64. No plan or backup. May partially write.",
+            "strategy" => "Direct append requires if_version and <=64 KiB UTF-8 or base64. No backup or plan. May partially write.",
             "bom" => "UTF marker with text.",
             "json" if op == Op::Write => {
                 "JSON string: XLSX matrix or image {size:[w,h],background}."
@@ -247,7 +247,7 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
                 "JSON string: value, matrix or image {crop:[x,y,w,h],rotate,resize:[w,h],rects}."
             }
             "delete" => "Lines, bytes or cells.",
-            "old" => "Unique literal.",
+            "old" => "Unique by default.",
             "output" => "New copy.",
             "show_changes" => "Preview snippets.",
             "path" if op == Op::Edit => "Existing JSON Pointer.",
@@ -284,9 +284,12 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
             "locations" => "",
             "reverse" => "Last line first.",
             "offsets" => "Bytes [start,end).",
+            "lines" if op == Op::Edit => "Limit old/replace or edit whole lines.",
             "lines" | "rows" | "bytes" => "",
             "snippet" => "Characters around hit.",
-            "context" => "Lines around first.",
+            "context" => "Lines around each hit.",
+            "glob" => "*.rs etc. Skip dot paths, links and local ignores.",
+            "contains" if op == Op::Search => "",
             "contains" => "Literal.",
             "max_input_bytes" => "",
             "max_tokens" if op == Op::Query => "o200k_base",
@@ -294,8 +297,9 @@ fn describe(op: Op, write_root: Option<&str>, allow_edit: bool, reuse: bool) -> 
             "max_bytes" => "",
             "max_scan_bytes" => "",
             "path" if op == Op::Write => "Raw JSON Pointer value.",
+            "all_matches" if op == Op::Edit => "All occurrences. Requires preview.",
             "all_matches" => "Copy all matches, minimum one.",
-            "replace" => "[old,new] pairs. Each old once in original.",
+            "replace" => "[old,new] pairs. Once each by default.",
             "verify" => "Read back all bytes with if_plan.",
             "edits" => "One original. 64 edits or 4096 byte ranges.",
             "report_fields" => "Receipt only, saves whole row.",
@@ -636,7 +640,7 @@ impl Session {
                     })
                     .collect::<Vec<_>>();
                 if self.pipeline {
-                    tools.push(crate::pipeline::describe(&self.tools));
+                    tools.push(crate::pipeline::describe(&self.tools, self.plans.is_some()));
                 }
                 if self.store.is_some() {
                     crate::receipt::describe(&mut tools, self.status);
@@ -663,7 +667,14 @@ impl Session {
                         &self.scope,
                         name,
                         args,
-                        |a, s| crate::pipeline::dispatch(a, s, &self.tools),
+                        |a, s| {
+                            // A durable replay must not consume a fresh session preview.
+                            if a.contains_key("reuse") {
+                                plans::group(self.plans.as_mut(), a, s, modern, &self.tools)
+                            } else {
+                                crate::pipeline::dispatch(a, s, &self.tools)
+                            }
+                        },
                     )
                 } else if let Some(&op) = self.tools.iter().find(|op| op.name() == name) {
                     if matches!(op, Op::Write | Op::Edit) {

@@ -374,6 +374,15 @@ def check_pages(snapshot):
         snippets = [json.loads(s) for lang, s in blocks if lang == "json"]
         check(MCP_QUERY in snippets, f"Missing MCP example in {page}")
         if snapshot:
+            report = f"examples/agent-interface-v{snapshot['version']}.json"
+            start = raw.find("read " + report)
+            intro = raw[raw.rfind("\n### ", 0, start):start].split("\x60\x60\x60", 1)[0]
+            check(start >= 0 and f"v{snapshot['version']}" in intro,
+                  f"Name the kit that supplies {report} in {page}")
+            selection = ('$hits = ' + prefix + 'search examples/canary -g "{deploy.json,workers.csv}" '
+                         '-e canary --locations\n$hits | ' + prefix
+                         + 'pipeline --from-search - --replace blue green --dry-run --show-changes --compact')
+            check(("powershell", selection) in blocks, f"Missing search-to-preview example in {page}")
             for args in ("pipeline --file examples/overlapping-counts.json",
                          "read $log --since end",
                          'write $log --mode append --strategy direct --if-version $mark.version --text "step=42`n"',
@@ -449,6 +458,44 @@ def verify_repository(exe, snapshot):
     return {"lines": locations, "record": row, "milliseconds": median}
 
 
+def verify_selection(exe, root):
+    """Run the two fixed README commands on copies. Feed the raw search reply to stdin."""
+    sample = root / "selection"
+    fixtures = sample / "examples/canary"
+    shutil.copytree(ROOT / "examples/canary", fixtures)
+    names = ["examples/canary/deploy.json", "examples/canary/workers.csv"]
+
+    def files():
+        return {p.relative_to(sample).as_posix(): p.read_bytes()
+                for p in sample.rglob("*") if p.is_file()}
+
+    original = files()
+    raw = command(exe, sample, "search", "examples/canary", "-g", "{deploy.json,workers.csv}",
+                  "-e", "canary", "--locations")
+    page = json.loads(raw)
+    check(page["state"] == "done" and page["next"] is None and len(page["items"]) == 2,
+          "Expected two location hits on one page")
+    result = json.loads(command(exe, sample, "pipeline", "--from-search", "-", "--replace",
+                                "blue", "green", "--dry-run", "--show-changes", "--compact", stdin=raw))
+    check(result["state"] == "done" and result["dry_run"] and result["plan"]
+          and result["completed"] == 2 and result["committed"] == [] and original == files(),
+          "The search example should preview both edits without writing")
+    for i, (name, hit) in enumerate(zip(names, page["items"]), 1):
+        edit = result["results"][f"file{i}"]
+        change, = edit["changes"]
+        text = original[name]
+        rows = text.splitlines(keepends=True)
+        start = change["start"]
+        check(hit["at"]["path"] == edit["resource"] == name and edit["change_count"] == 1
+              and edit["previous_version"] == hit["version"] and hit["at"]["line"] == change["line"] == 3
+              and b"blue" in rows[1] and b"stable" in rows[1] and b"canary" in rows[2]
+              and start == len(rows[0]) + len(rows[1]) + rows[2].index(b"blue")
+              and text[start:change["end"]] == b"blue"
+              and change["before"] == "blue" and change["after"] == "green",
+              f"Wrong source bytes in {name} preview")
+    return {"files": names, "lines": [3, 3], "committed": []}
+
+
 def read_examples(exe):
     """The read-only calls use the same examples root as the first-run config."""
     files = ["incident.docx", "incident.pdf", "incident.pptx", "traffic.xlsx", "traffic.jsonl"]
@@ -476,8 +523,8 @@ def read_examples(exe):
           and [p["value"] for p in doc["items"]] == ["api", "3", "0, 4, 8"]
           and deck["items"][0]["at"]["slide"] == 3 and book["items"][0]["value"]["C"] == 503,
           "Incorrect document positions")
-    check((small["width"], small["height"]) == (480, 160) and original_image["size_bytes"] == 1987922,
-          "Image sizes changed")
+    check((small["width"], small["height"]) == (480, 160) and original_image["size_bytes"] == (root / image).stat().st_size,
+          "Unexpected preview dimensions or source size")
 
     def image_bytes(reply):
         block, = [part for part in reply["content"] if part["type"] == "image"]
@@ -676,7 +723,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.8, v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -687,7 +734,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version in {"0.9.7", "0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
+            check(version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.8, v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -702,9 +749,10 @@ def main():
         if snapshot:
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
-        if snapshot or version in {"0.9.7", "0.9.6", "0.9.5", "0.9.0"}:
+            report["selection"] = verify_selection(exe, root)
+        if snapshot or version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0"}:
             report["short_calls"] = verify_short_calls(exe, root)
-        if snapshot or version in {"0.9.7", "0.9.6", "0.9.5"}:
+        if snapshot or version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5"}:
             report["log"] = verify_log_example(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 

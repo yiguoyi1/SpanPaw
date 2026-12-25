@@ -6,6 +6,8 @@
 pub(super) mod direct;
 mod platform;
 mod reflink;
+#[cfg(windows)]
+mod window;
 use super::{copy, ensure_budget};
 use crate::{
     budget::Budget,
@@ -126,6 +128,8 @@ pub(super) struct Destination<'a> {
 }
 
 pub(super) struct Stage {
+    #[cfg(windows)]
+    guard: window::Guard,
     temp: Option<NamedTempFile>,
     digest: Option<Sha256>,
     // Filled only while consuming every byte of the same opened original.
@@ -143,6 +147,8 @@ impl Stage {
         compared: Option<bool>,
     ) -> Self {
         Self {
+            #[cfg(windows)]
+            guard: window::Guard::Ordinary,
             temp,
             written: 0,
             digest: hashing.then(Sha256::new),
@@ -182,6 +188,10 @@ impl Stage {
 
 impl Write for Stage {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        #[cfg(windows)]
+        if self.guard == window::Guard::Synced {
+            return Err(io::Error::other("Cannot modify a synchronized stage."));
+        }
         let n = match &mut self.temp {
             Some(f) => f.write(buf)?,
             None => buf.len(),
@@ -226,6 +236,23 @@ impl Staged {
             platform::preserve(&old.file, temp.as_file())?;
             temp.as_file().sync_all()?;
         }
+        Self::closed(scope, temp, expected, id)
+    }
+
+    #[cfg(windows)]
+    fn flushed(
+        scope: &Scope,
+        mut temp: NamedTempFile,
+        expected: u64,
+        previous: &Original,
+    ) -> Result<Self> {
+        let id = scope::identity(temp.as_file())?;
+        platform::preserve(&previous.file, temp.as_file())?;
+        window::retain(&mut temp)?;
+        Self::closed(scope, temp, expected, id)
+    }
+
+    fn closed(scope: &Scope, temp: NamedTempFile, expected: u64, id: [u8; 16]) -> Result<Self> {
         // The final modification time becomes visible on Windows after close.
         let mut path = temp.into_temp_path();
         let stamp = Self::observed(scope, &mut path, id)?;
@@ -432,6 +459,12 @@ impl<'a> Destination<'a> {
         };
         Ok(Stage::new(temp, hashing, exact_size, compared))
     }
+    pub(super) fn original_stamp(&self) -> Result<&Stamp> {
+        self.old
+            .as_ref()
+            .map(|old| &old.stamp)
+            .ok_or_else(Fault::conflict)
+    }
     pub(super) fn original(&mut self) -> Result<(&mut File, u64)> {
         let old = self.old.as_mut().ok_or_else(Fault::conflict)?;
         old.file.rewind()?;
@@ -622,12 +655,21 @@ impl<'a> Destination<'a> {
             }
             return Ok(receipt);
         }
-        let staged = Staged::close(
-            self.scope,
-            out.temp.expect("non-preview stage"),
-            size,
-            self.old.as_ref().filter(|_| replacing),
-        )?;
+        let temp = out.temp.expect("non-preview stage");
+        let previous = self.old.as_ref().filter(|_| replacing);
+        #[cfg(windows)]
+        let staged = match out.guard {
+            window::Guard::Synced => Staged::flushed(
+                self.scope,
+                temp,
+                size,
+                previous.ok_or_else(Fault::conflict)?,
+            )?,
+            window::Guard::Ordinary => Staged::close(self.scope, temp, size, previous)?,
+            window::Guard::Armed => return Err(Fault::conflict()),
+        };
+        #[cfg(not(windows))]
+        let staged = Staged::close(self.scope, temp, size, previous)?;
         receipt["version"] = staged.stamp.version().into();
         receipt["bytes_written"] = size.into();
         if let Some(backup) = &self.backup {

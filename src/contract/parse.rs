@@ -152,11 +152,40 @@ fn validate_paths(op: Op, args: &Args, mcp: bool) -> Result<()> {
 }
 
 fn normalize_edit(args: &mut Args) -> Result<()> {
+    // A count discovered while executing is never approval to replace it.
+    // The reviewed result must bind the original and all resulting bytes.
+    if args.contains_key("all_matches") {
+        let has = |k: &str| args.contains_key(k);
+        if !(has("old") || has("replace"))
+            || [
+                "expect_matches",
+                "where",
+                "edits",
+                "member",
+                "pages",
+                "paragraphs",
+                "slides",
+                "sheet",
+                "cells",
+                "as",
+            ]
+            .iter()
+            .any(|k| has(k))
+            || !has("dry_run")
+                && args
+                    .get("if_plan")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+        {
+            return Err(Fault::arg("Use all_matches with text old/new or replace and dry_run. Commit with the reviewed if_plan. Omit expect_matches."));
+        }
+    }
     if let Some(Value::Array(pairs)) = args.remove("replace") {
         if args.contains_key("edits") {
             return Err(Fault::arg("Use replace or edits separately."));
         }
-        args.insert("edits".into(), crate::transfer::edit::pairs(pairs)?);
+        let lines = args.remove("lines");
+        args.insert("edits".into(), crate::transfer::edit::pairs(pairs, lines)?);
     }
     if args.contains_key("verify")
         && (args.contains_key("dry_run")
@@ -325,6 +354,18 @@ fn validate_encoding(req: &Request) -> Result<()> {
 }
 
 fn validate_search(req: &Request) -> Result<()> {
+    if req.s("glob").is_some()
+        && (req.resource() == "-"
+            || req.selection()?.is_some()
+            || req.s("view").is_some_and(|v| v != "lines")
+            || req.s("as").is_some_and(|s| s != "text")
+            || req.table_options()
+            || ["member", "sheet", "reverse", "ocr", "cells", "since"]
+                .iter()
+                .any(|k| req.args.contains_key(*k)))
+    {
+        return Err(Fault::arg("Use glob with one directory and forward text line search. Omit ranges, document and record options."));
+    }
     if req.args.contains_key("reverse")
         && (req.resource() == "-"
             || req.selection()?.is_some()
@@ -337,14 +378,15 @@ fn validate_search(req: &Request) -> Result<()> {
     }
     if let Some(n) = req.num("context") {
         if !(1..=50).contains(&n)
-            || !req.args.contains_key("first")
             || req.metadata_only()
             || req.resource() == "-"
             || req.selection()?.is_some()
             || req.s("view").is_some_and(|v| v != "lines")
             || req.s("as") == Some("binary")
         {
-            return Err(Fault::arg("Use context 1..50 with first on a local line search. Omit ranges, count and locations."));
+            return Err(Fault::arg(
+                "Use context 1..50 on a local line search. Omit ranges, count and locations.",
+            ));
         }
     }
     if req.num("snippet").is_some()

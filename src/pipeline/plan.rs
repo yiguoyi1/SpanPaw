@@ -17,6 +17,7 @@ pub(super) const DEFAULT_SCAN: u64 = 1 << 30;
 pub(super) const MAX_SCAN: u64 = 1 << 34;
 
 pub(super) struct Plan {
+    pub reviewed: Option<Box<crate::transfer::edit::Group>>,
     pub steps: Vec<Step>,
     pub compact: bool,
     pub scan: Scan,
@@ -35,6 +36,7 @@ pub(super) struct Step {
     pub layout_from: Option<Version>,
     records: Option<RecordHint>,
     pub selected: bool,
+    pub review_detail: super::review::Detail,
     pub from: Option<usize>,
     pub header: Option<bool>,
     pub expected: Option<Count>,
@@ -307,6 +309,7 @@ impl Plan {
             }
         }
         Ok(Self {
+            reviewed: None,
             steps,
             scan,
             slots,
@@ -398,7 +401,14 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
             Some(Count::Step(i))
         }
     };
-    let version = match (args.remove("if_version"), args.remove("if_version_ref")) {
+    // A literal edit guard must reach Destination and the group binding.
+    // Read dependencies are resolved separately by the execution plan.
+    let read_version = if op == Op::Edit {
+        None
+    } else {
+        args.remove("if_version")
+    };
+    let version = match (read_version, args.remove("if_version_ref")) {
         (None, None) => None,
         (Some(v), None) => Some(Version::Literal(string(v)?)),
         (None, Some(v)) => {
@@ -559,6 +569,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         layout_from,
         records,
         selected: false,
+        review_detail: super::review::Detail::Full,
         from,
         header,
         expected,

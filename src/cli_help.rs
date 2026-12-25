@@ -71,11 +71,13 @@ pub fn operation(op: Op) -> &'static str {
             "A sample cannot establish absence. Use read --full for the whole source.",
         ),
         Op::Search => concat!(
-            "Search a literal in one file or batch independent paths\n",
+            "Search literal text (-e) in one file, a path list or a directory (-g)\n",
             example!("search examples/build.log --contains ERROR --reverse --first --context 1"),
             example!("search examples/jobs.csv examples/traffic.jsonl --contains failed --count"),
             "A first hit does not prove uniqueness. For each count check exact.\n",
-            "Use query for column conditions. List directory entries with read first.",
+            example!(r#"search examples --glob "*.log" --contains ERROR --context 1"#),
+            "Use root-relative at.path and item version for directory hits. Packed rows omit per-file versions.\n",
+            "For line edits, save one complete first page for pipeline --from-search HITS.json.",
         ),
         Op::Query => concat!(
             "Filter first. Choose projected rows, a count or a ranking\n",
@@ -103,6 +105,10 @@ pub fn operation(op: Op) -> &'static str {
         Op::Edit => concat!(
             "Replace two unique literals in one original. Review before committing.\n",
             example!("edit examples/build.log --replace ERROR WARN --replace telemetry metrics --dry-run"),
+            "Limit a repeated value to the canary section, or explicitly preview all occurrences\n",
+            example!("edit examples/canary/routes.ini --lines 4-5 --old channel=blue --new channel=green --dry-run"),
+            example!("edit examples/canary/routes.ini --replace blue green --all-matches --dry-run"),
+            "Count occurrences in change_count. Search counts lines.\n",
             "Preview a numeric cell change in a new copy\n",
             example!("edit examples/traffic.xlsx --sheet Requests --cells C22 --json 200 --output review.xlsx --dry-run --show-changes"),
             "Use --text for literal strings. After authorization remove --dry-run and\n",
@@ -139,6 +145,16 @@ pub const PIPELINE: &str = concat!(
     example!("pipeline --file examples/overlapping-counts.json"),
     "\nCheck a web failure in JSONL, gzip, XLSX and a zipped workbook.\n",
     example!("pipeline --file examples/cross-format-counts.json"),
+    "\nPreview two original files. After approval repeat with --if-plan PLAN\n",
+    "in place of --dry-run --show-changes. Each committed file is read back.\n",
+    example!("pipeline examples/old.conf examples/new.conf --replace format=json format=text --dry-run --show-changes"),
+    "\nWith --from-search HITS.json (or - for stdin), supply a trusted done\n",
+    "page from search DIR -g GLOB -e TEXT --locations. No --packed or --first.\n",
+    "No cursor pages. Retry with --limit 1024 --max-bytes 1048576. Up to 16 files,\n",
+    "64 lines per file. Use one --replace. Each selected line must contain OLD\n",
+    "exactly once. Keep the same report and --root for approval.\n",
+    "\nReview INI, JSON and CSV edits together. No files are changed.\n",
+    example!("--root examples/canary pipeline --file review.json --dry-run --compact"),
     "\nReview the next example first. It creates failed.jsonl and verifies\n",
     "its bytes against six selected records. All paths are relative to --root.\n",
     example!("pipeline --file examples/verified-export.json"),
@@ -171,7 +187,7 @@ pub fn heading(key: &str) -> &'static str {
         }
         "lines" | "rows" | "pages" | "slides" | "paragraphs" | "cells" | "bytes" | "path"
         | "array" | "reverse" | "full" | "since" => "Selection",
-        "where" | "pointers" | "contains" | "first" | "context" | "snippet" => "Matching",
+        "where" | "pointers" | "contains" | "first" | "glob" | "context" | "snippet" => "Matching",
         "max_bytes" | "max_tokens" | "max_scan_bytes" | "max_input_bytes" | "limit" | "cursor"
         | "save_next" => "Limits and continuation",
         "dry_run" | "if_plan" | "if_version" | "if_source_version" | "backup" | "show_changes"
@@ -188,6 +204,18 @@ pub fn heading(key: &str) -> &'static str {
 /// execute a correction or include a supplied value in the proposed fix.
 pub fn correction(error: &clap::Error) -> Option<String> {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
+    if error.kind() == ErrorKind::MissingRequiredArgument {
+        // clap renders names on subsequent lines. Its context contains
+        // declared signatures only, so report them without argument values.
+        if let Some(ContextValue::Strings(names)) = error.get(ContextKind::InvalidArg) {
+            return Some(
+                format!("Missing {}", names.join(", "))
+                    .chars()
+                    .take(256)
+                    .collect(),
+            );
+        }
+    }
     if error.kind() != ErrorKind::UnknownArgument {
         return None;
     }

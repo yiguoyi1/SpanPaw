@@ -145,6 +145,7 @@ def build(exe, output, source=False):
                  "docs/pipeline.md", "docs/pipeline.zh-CN.md", "tools/compare_pipelines.py", "tools/compare_scaling.py",
                  "tools/compare_json_pages.py", "tools/compare_file_groups.py", "tools/compare_overlap.py",
                  "tools/compare_routes.py", "tools/compare_sheet_counts.py", "tools/check_contract.py",
+                 "tools/check_developer_workflows.py", "tools/compare_developer_workflows.py",
                  "tools/check_proof.py", "tools/check_large_io.py", "tools/check_reflink.py", "tools/compare_large_io.py",
                  "tools/agent_trials.py", "docs/agent-trials.md",
                  "tools/check_multiformat.py", "tools/office_cases.py", "tools/check_vision.py",

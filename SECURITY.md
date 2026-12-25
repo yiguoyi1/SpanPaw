@@ -42,9 +42,9 @@ v0.7 只有额外启用 `--allow-edit` 才能通过 MCP 修改写入根内的文
 
 ### Saved previews and readback · 暂存预览与回读核验
 
-Since v0.9.0, `io_edit` with `reuse:true` retains the submitted arguments in that server process. These may include paths, old text and proposed values. Use a private stdio session. Omit `reuse` for sensitive data or set `SPANPAW_NO_CACHE=1` before starting the server. Up to four entries of 128 KiB each can be reused for five minutes. Expiry is checked on incoming frames. Idle memory may outlive the window. The server writes no saved request to disk. Client logs and system paging are separate.
+Since v0.9.0, `io_edit` with `reuse:true` retains the submitted arguments in that server process. Starting with v0.9.8, independent `io_pipeline` edit groups can opt in to the same cache. One group occupies one entry, shared with single-file previews. These may include paths, old text and proposed values. Use a private stdio session. Omit `reuse` for sensitive data or set `SPANPAW_NO_CACHE=1` before starting the server. Up to four entries of 128 KiB each can be reused for five minutes. Expiry is checked on incoming frames. Idle memory may outlive the window. The server writes no saved request to disk. Client logs and system paging are separate.
 
-自 v0.9.0 起，`io_edit` 显式指定 `reuse:true` 后，服务进程会保留调用参数，可能包括路径、旧文本和新值。请使用独立的 stdio 会话。涉及秘密时省略 `reuse`，或在启动前设置 `SPANPAW_NO_CACHE=1`。同一会话最多保留 4 项，每项上限 128 KiB，可复用 5 分钟。服务收到消息时检查过期，空闲期间数据可能继续驻留内存。服务不把复用请求写入磁盘。客户端日志、系统换页需另行考虑。
+自 v0.9.0 起，`io_edit` 显式指定 `reuse:true` 后，服务进程会保留调用参数，可能包括路径、旧文本和新值。v0.9.8 起，独立修改的 `io_pipeline` 整组审批也可显式启用此功能。每组占一个名额，与单文件预览共用容量。请使用独立的 stdio 会话。涉及秘密时省略 `reuse`，或在启动前设置 `SPANPAW_NO_CACHE=1`。同一会话最多保留 4 项，每项上限 128 KiB，可复用 5 分钟。服务收到消息时检查过期，空闲期间数据可能继续驻留内存。服务不把复用请求写入磁盘。客户端日志、系统换页需另行考虑。
 
 `verify` reopens the result and checks its identity and full byte digest. It cannot establish semantic correctness or guard against later changes. `VERIFY_FAILED` with `committed:true` means publication already occurred. Inspect the target and any backup before taking further action.
 

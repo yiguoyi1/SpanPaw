@@ -89,11 +89,16 @@ def inventory(exe, folder):
     # Check per-command correspondence, including the few intentional differences.
     for name, schema in mcp.items():
         keys = {key.replace("-", "_") for key in cli[name]
-                if key not in {"help", "root", "save-next", "receipt", "file", "stdin", "receipt-dir"}}
+                if key not in {"help", "root", "save-next", "receipt", "file", "stdin", "from-search", "receipt-dir"}}
         if name == "status":
             keys.add("idempotency_key")
         elif name == "pipeline":
-            keys.update({"steps", "return"})
+            # Path-list and search CLI flags expand into ordinary edit steps on the wire.
+            shorthand = {"lines", "replace", "all_matches", "show_changes"}
+            step_keys = set(schema["steps"]["items"]["properties"])
+            check(shorthand <= keys & step_keys, "Missing group edit shortcut or step argument")
+            keys.difference_update(shorthand)
+            keys.update({"steps", "return", "reuse"})
         else:
             keys.add("resource")
             if name in {"read", "search", "query", "diff"}:
@@ -101,7 +106,7 @@ def inventory(exe, folder):
             if name == "diff":
                 keys.add("other")
             if name == "edit":
-                keys.add("reuse")  # Only direct calls in one MCP session can retain a preview.
+                keys.add("reuse")  # MCP-only, per-session previews.
         same_keys(schema, keys, f"io_{name} arguments")
     return commands, fields, cli, mcp
 
@@ -194,6 +199,9 @@ def sections(data, en):
             note = pick("仅 MCP。预览时明确启用，在同一进程内保留参数 5 分钟。获批后用相同路径、reuse 和 if_plan 提交一次",
                         "MCP only. Opt in on preview to keep arguments in memory for 5 minutes. After approval repeat the paths with reuse and if_plan once")
             options.append(f"| — | io_edit | `reuse` | {note} |")
+            group = pick("仅 MCP 整组审批。两次都启用，批准时按原序逐步重发 id、op、resource 和原有的 backup，省略修改内容",
+                         "MCP group review only. Opt in twice. On approval repeat each id, op, resource and any backup in order without the edit text")
+            options.append(f"| — | io_pipeline | `reuse` | {group} |")
     return {"commands": command_table, "options": command_table + "\n\n" + "\n".join(options).strip()}
 
 

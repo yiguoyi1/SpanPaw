@@ -16,6 +16,16 @@ This lists one level. Filter `items` by `kind` and `path`, follow `next`, and de
 
 Check `coverage`, `truncated` and `truncation_reasons`. If the first row might be private data, send `no_header:true` from the start and refer to `col1`, `col2` and so on. Retain header, delimiter and encoding options throughout. For known legacy sources set `encoding` explicitly, including `gbk` or BOM-less `utf-16le` where appropriate.
 
+## Cite a source tree · 目录搜索
+
+When `glob` is advertised, use one authorized directory and a text file pattern. This read-only example uses `examples` as the root. Ignore rules stop at that root. The search skips dot entries and links. Use a glob for text files only.
+
+```json
+{"name":"io_search","arguments":{"resource":".","glob":"*.conf","contains":"format=json","context":1,"compact":true}}
+```
+
+Expect two hits on line 2, each with a different `at.path`. Use the item's version for subsequent file guards. The envelope version binds the tree. Keep the same glob when resuming. `packed` saves space by omitting individual file versions. `count` counts lines even if a literal repeats within one line.
+
 ## Repeated rows · 多行结果
 
 Use `count` for one total or `locations` for positions. When you need the values too, v0.9.0 adds `packed` for lines and records. Check that the tool lists it. Older tools accept the same request without `packed`.

@@ -75,6 +75,12 @@ fn operation(mut sub: Command) -> Command {
             .long(field.long)
             .help(field.help)
             .help_heading(cli_help::heading(field.key));
+        arg = match field.key {
+            "contains" if op == Op::Search => arg.short('e').allow_negative_numbers(true),
+            "glob" => arg.short('g'),
+            "context" => arg.short('C'),
+            _ => arg,
+        };
         // Base64url identifiers can start with a dash. They are one opaque argument.
         if matches!(
             field.key,
@@ -90,6 +96,7 @@ fn operation(mut sub: Command) -> Command {
                 arg = arg
                     .action(ArgAction::Append)
                     .num_args(2)
+                    .allow_negative_numbers(true)
                     .value_names(["OLD", "NEW"])
             }
             Type::Fields => arg = arg.value_delimiter(',').value_name("COLS"),
@@ -173,6 +180,16 @@ fn mcp_arguments(cmd: Command) -> Command {
             )
 }
 
+fn cli_pairs(opts: &clap::ArgMatches, key: &str) -> Option<Value> {
+    opts.get_occurrences::<String>(key).map(|pairs| {
+        Value::Array(
+            pairs
+                .map(|pair| Value::Array(pair.cloned().map(Value::String).collect()))
+                .collect(),
+        )
+    })
+}
+
 fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
     let mut args = Map::new();
     if matches!(op, Op::Write | Op::Edit)
@@ -206,14 +223,10 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
                 }
             }
             Type::Pairs => {
-                let Some(pairs) = opts.get_occurrences::<String>(f.key) else {
+                let Some(pairs) = cli_pairs(opts, f.key) else {
                     continue;
                 };
-                Value::Array(
-                    pairs
-                        .map(|pair| Value::Array(pair.cloned().map(Value::String).collect()))
-                        .collect(),
-                )
+                pairs
             }
             Type::Conditions | Type::Fields => {
                 let Some(v) = opts.get_many::<String>(f.key) else {
@@ -525,8 +538,11 @@ fn argument_error(op: &str, mut err: Fault, raw: bool) -> u8 {
     // Never trade the original error for a help hint on a capped reply.
     if op == "cli" && limits.is_empty() {
         let topic = cli_help::error_topic(&argv[1..]);
+        if !err.message.ends_with(['.', '?', '!']) {
+            err.message.push('.');
+        }
         err.message
-            .push_str(&format!(". See 'spanpaw help {topic}'."));
+            .push_str(&format!(" See 'spanpaw help {topic}'."));
     }
     let (v, code) = Budget::new(&limits).finish(op, Err(err));
     output(v, code, raw, false)
@@ -546,6 +562,7 @@ mod command_tests {
                 "version",
                 "root",
                 "file",
+                "from-search",
                 "write-root",
                 "stdin",
                 "tools",

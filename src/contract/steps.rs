@@ -37,6 +37,11 @@ impl Op {
                 ("if_version_ref", SourceId),
             ]);
         }
+        if self == Edit {
+            // A literal version pins the inspected original. It never
+            // authorizes a commit or consumes a preceding step as a grant.
+            keys.push(("if_version", Argument(Type::String)));
+        }
         if matches!(self, Read | Search | Query) {
             keys.extend([
                 ("return", Ref),

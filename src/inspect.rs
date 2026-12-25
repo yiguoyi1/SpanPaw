@@ -251,7 +251,7 @@ fn edit_hint(req: &Request, info: &Value) -> Value {
         "gzip"=>return json!({"next":"Inspect the uncompressed data with member and edit_hints.","member":info["member"]}),
         "binary"=>return json!({"next":"Check exact byte offsets with read. Use bytes plus base64 only for an intentional raw edit."}),
         "json"=>(json!({"path":"/<key>","json":"42"}),"Replace an existing JSON Pointer. Send the value as JSON source."),
-        _=>(json!({"old":"<source>","new":"<text>"}),"Unique literal. For multiple edits use replace pairs on the original, or edits with lines.")
+        _=>(json!({"old":"<source>","new":"<text>"}),"One match by default. Limit old/new or replace to lines. Preview all_matches only for intentional replace-all.")
     };
     example["resource"] = req.resource().into();
     if let Some(member) = req.member() {

@@ -11,7 +11,8 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.9.0 预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.0) | 新增打包读取和查询、多处字面替换、MCP 审批参数复用和编辑回读核验。Agent 速查有 16 个模板 |
 | [v0.9.5 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.5) | [日志增量读取与可选的直接追加](#log-polling)、支持时用块克隆暂存等长修改、[多组计数共读](pipeline.zh-CN.md#shared-counts)。Agent 速查有 18 个模板 |
 | [v0.9.6 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.6) | 用 `inspect --capabilities` 查可用操作，跨日志、文档和压缩包[核对计数](pipeline.zh-CN.md#document-counts)，编辑后回读验证，保留无表头副本的格式 |
-| [v0.9.7 正式版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [写入前核对引用位置](pipeline.zh-CN.md#check-citation)，[断线后查回执](recovery.zh-CN.md)，用 `status` 或 `io_status` 核对目标 |
+| [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [写入前核对引用位置](pipeline.zh-CN.md#check-citation)，[断线后查回执](recovery.zh-CN.md)，用 `status` 或 `io_status` 核对目标 |
+| [v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8) | 用 `search --glob` 在目录中定位源码，按原件行号批量替换，用[一份计划审批多文件修改](pipeline.zh-CN.md#group-review)并自动回读 |
 
 ## Agent 首次使用
 
@@ -219,6 +220,33 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 
 `inspect`、`read`、`search` 接收 1–64 个本地路径。MCP 使用 `resource` 数组。结果与输入同序，所有子项共用回复限额，默认 32 KiB。普通选项相同，每项单独检查。批量读取没有跨文件快照。若任一项未完成，顶层返回 `partial`。保留已成功的子项，对带 `next` 的项按原条件单独续读，错误项单独处理。协议或整体预算错误可能使整个请求失败。游标、书签、扫描限额、标准流、原图、预览和 OCR 用单文件请求。
 
+### 目录里找代码，保留可复查的位置 · v0.9.8
+
+```powershell
+.\spanpaw.exe search examples -g "*.conf" -e "format=json" -C 1 --compact
+.\spanpaw.exe search examples --glob "*.conf" --contains "format=json" --locations --packed --compact
+```
+
+第一条命令返回两个文件第 2 行的命中和相邻行。第二条只返回位置，按 `columns` 解释数组。`-e` 是字面量搜索，`.[]()` 都是普通字符。只读源码树时可以用 `search src -g "*.rs" -e "validate_key("`。
+
+- 选一个本地目录和一个带引号的文件名模式。`*.rs` 递归匹配任意深度，`sub/**/*.rs` 指定子树。用 `/` 分隔。跳过以点开头的条目、链接和 Windows 重解析点。从获准的根目录向下应用 `.gitignore` 和 `.ignore`，较深的规则优先，同一目录中 `.ignore` 优先。不会读取根外规则或全局 Git 配置。
+- 只搜索正向文本行。不能叠加文件列表、选择范围、`--reverse`、压缩包成员或文档视图。请用模式选出文本文件。扫描中读到无效文本会报告错误。`--context N` 为每个命中分别返回前后 1–50 行，连续命中的窗口可以重叠。`--first` 会先枚举候选及其版本，再按路径顺序读取到首个命中所需的位置。
+- 文件按根目录相对路径排序，文件内按原始行号排序。`files` 是候选文件数，`--count` 是命中行总数。`at.path` 相对于授权根目录。普通命中的 `version` 用于该文件的 `--if-version`，顶层 `version` 绑定整份候选清单和各自版本。`--packed` 省略逐文件版本，后续若需按版本修改请使用普通结果。
+- 翻页要保留全部选择条件并传回 `--cursor`。候选清单或版本改变时重新搜索。扫描上限由所有目录规则与选中文件共享。`partial` 或 `exact:false` 不能证明没有其他命中。每次最多 4,096 份候选文件、50,000 个目录条目、16 MiB 名称、64 层目录、1 MiB 和 4,096 行忽略规则。超限时缩小目录或模式。
+
+### 只在搜到的行里替换
+
+```powershell
+$hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
+$hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
+```
+
+这是 CLI 的行级文本预览。输入是可信的目录搜索结果，`-` 表示读标准输入，也可用授权根目录中的 UTF-8 JSON 文件。它按路径归并，保留各文件版本。这两份样例都只选中第 3 行，第 2 行的稳定环境不受影响。普通字面量预览加 `--show-changes` 后，`changes[].line` 给出原文起始行，`start` 和 `end` 给出原文半开字节区间。样本可能含敏感数据。
+
+只接受从头搜索的一张完整结果页。带 `continued:true` 的续页即使为 `state:done` 也不含此前的命中。请去掉 `--cursor`，调大 `--limit` 或缩小搜索范围。只会修改报告中列出的行。目标是 JSON 节点或 CSV 条件时，用[结构化计划](pipeline.zh-CN.md#group-review)。[查看限制和批准方式](pipeline.zh-CN.md#search-to-edit)
+
+**改函数名要再检查引用。** 例如搜索 Rust 的 `unknown()` 可以找到带括号的调用，却会漏掉 `.ok_or_else(Fault::unknown)` 这样的函数引用。回执中的 `verified` 表示落盘字节和预览结果相符。要确认符号引用完整，请用语言服务改名，或补查引用并运行编译和测试。
+
 ### Excel、幻灯片和压缩包
 
 ```powershell
@@ -329,7 +357,7 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 
 `read --reverse` 和 `search --reverse` 只处理可定位文件的物理行。`at.from_end` 从末行的 1 开始，`at.start` 与 `at.end` 仍从文件开头计字节。`--snippet N` 保留每行第一次命中及左右各至多 N 个 Unicode 标量值。`hit` 是词的位置，`at` 是整行的位置。`truncated` 表示片段省略了正文。与 `--max-scan-bytes` 同用时，开头的编码探测也计入预算。
 
-文件搜索用 `--first --context 1` 可返回命中前后各一行，倒序搜索时也按原文件顺序展示。每侧可选 1 至 50 行，不能与范围或管道同用，上下文最多 8 MiB 解码文本。`context.start` 和 `context.end` 覆盖整段原文，`at` 对应命中行。`--snippet` 只缩短中间一行。扫描预算不足以取得完整窗口时，返回部分结果。
+文件搜索用 `--context 1` 可返回每个命中前后各一行。只看一处时加 `--first`，倒序搜索时也按原文件顺序展示。每侧可选 1 至 50 行，不能与范围或管道同用，上下文最多 8 MiB 解码文本。`context.start` 和 `context.end` 覆盖整段原文，`at` 对应命中行。`--snippet` 只缩短中间一行。扫描预算不足以取得完整窗口时，返回部分结果。
 
 ## 只找第一条
 
@@ -481,9 +509,22 @@ if ($LASTEXITCODE -ne 0 -or !$restored.committed) { throw 'Inspect both versions
 
 输出应为 `True`。恢复会保留备份，文件内容恢复到原始字节，文件身份和时间戳可能改变。只想交付修改后的新文件时，第一次 `edit` 就可用 `--output candidate.json`，省去复制和恢复步骤。`--output` 拒绝覆盖，也不与 `--backup` 同用。
 
+### 同一个值出现两次，只改灰度配置 · v0.9.8
+
+```powershell
+.\spanpaw.exe edit examples/canary/routes.ini --lines 4-5 --old channel=blue --new channel=green --dry-run --show-changes
+.\spanpaw.exe edit examples/canary/routes.ini --replace channel=blue channel=green --all-matches --dry-run --compact
+```
+
+第一条只匹配 `[canary]` 下的 `channel=blue`，`change_count` 为 1。第二条故意覆盖稳定组和灰度组，返回 2。两条都不写入。`--lines` 从 1 开始，包含两端和所选行的行尾。匹配必须完整落在选区内。选区缺行或匹配重叠时拒绝写入。替换只改变字面量本身。
+
+- 每个旧值默认恰好出现一次。知道总数时可用 `--old`、`--new` 和 `--expect-matches N`。同一行可以出现多次，不能直接拿 `search --count` 的行数作为替换次数。
+- 确认需要所有出现位置时，在文本的 `--old/--new` 或 `--replace` 上加 `--all-matches`。每个旧值至少命中一次，合计最多 4,096 处。必须先预览，核对 `change_count`、`changes_omitted` 和目标范围，获准后用同一请求和 `--if-plan` 提交。仅有版本号不够。不要与 `--expect-matches`、`--edits`、文档或成员编辑混用。
+- 同一文件不同区域要改成不同值，可以给 `--edits -` 传 `[{"lines":"2","old":"blue","new":"red"},{"lines":"5","old":"blue","new":"green"}]`。每项针对原件定位。不同文件可以[整组预览](pipeline.zh-CN.md#group-review)。
+
 ### 预览两处替换，核验新副本 · v0.9.0
 
-选择尚不存在的输出名。可给 1–64 组 `--replace 旧文本 新文本`，每段旧文本在原件中必须恰好出现一次，各处不能重叠。新文本不会参与下一组匹配。同一字串出现多次时，改用 `--old`、`--new` 和 `--expect-matches`。需要混用选择器或传复杂引号时用 `--edits -`。
+选择尚不存在的输出名。可给 1–64 组 `--replace 旧文本 新文本`，每段旧文本默认在原件中恰好出现一次，各处不能重叠。新文本不会参与下一组匹配。同一字串出现多次时，改用 `--old`、`--new` 和 `--expect-matches`。需要混用选择器或传复杂引号时用 `--edits -`。
 
 ```powershell
 $review = .\spanpaw.exe edit examples/build.log --output reviewed.log `
@@ -652,9 +693,9 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
-在 v0.9.7 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+在 v0.9.8 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
-**只读计数与预算。** 在 v0.9.7 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+**只读计数与预算。** 在 v0.9.8 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
 
 同一检查还会通过 Codex 解析 `source_ref`，并对照 JSONL、gzip、XLSX 和 ZIP 内工作表的计数。单独的 `--exercise` 会读取 `packed_views`，再按返回的视图获取 Excel 第 22 行。
 
@@ -777,7 +818,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - MCP 没有单独的 sample 或 next 工具。只读一部分可用 `io_read` 和 `limit`。继续上一个请求时，给原工具传回 `cursor`。`range` 是部分视图可用的 MCP 范围写法。
 - 表中“—”表示没有对应的同名 MCP 请求字段。服务启动选项由客户端配置。创建、编辑和计划各自检查工具列表及授权。
 - v0.8.0 增加 `pipeline` 和 `mcp --parallel-reads`。CLI 的 `--file`、`--stdin` 用于提交计划，MCP 的 `io_pipeline` 直接接收 `steps` 和可选的 `return`。[查看步骤与限制](pipeline.zh-CN.md)
-- v0.9.0 为行和记录新增 `packed`，编辑新增 `replace`、`compact` 和 `verify`。仅启用相应能力的 `io_edit` 才会列出 `reuse`。
+- v0.9.0 为行和记录新增 `packed`，编辑新增 `replace`、`compact` 和 `verify`。启用缓存时，`io_edit` 会列出 `reuse`。v0.9.8 中，获得编辑权限的 `io_pipeline` 也能[复用整组预览](pipeline.zh-CN.md#group-reuse)。
 - `inspect` 无 `--compact`。发现字段时先核对 `truncated`。只需一项时用 `read --path` 或按位置选择。做多项修改时使用一组 `edits`，坐标全部基于原件。
 
 <!-- spanpaw:options -->
@@ -787,13 +828,13 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | 识别格式、编码、字段与可用操作 | `inspect` | `io_inspect` |
 | 抽看前几条，判断后续怎么读 | `sample` | — |
 | 按行、页、单元格、路径或字节读取，也能分页读完 | `read` | `io_read` |
-| 搜索原文，取位置、上下文、首个命中或总数 | `search` | `io_search` |
+| 搜索文件或按文件名模式搜索目录，返回命中行、位置、上下文或计数 | `search` | `io_search` |
 | 按条件筛行、选列、统计和排名 | `query` | `io_query` |
 | 按行或字节比较，保留变化位置和两侧值 | `diff` | `io_diff` |
 | 新建文件或目录，原样导出，受保护地追加或替换 | `write` | `io_write` |
-| 预览、局部修改、另存和备份 | `edit` | `io_edit` |
+| 预览、按行限定替换范围、局部修改、另存和备份 | `edit` | `io_edit` |
 | 从书签继续。MCP 用原调用的 cursor | `next` | — |
-| 复用原始片段、核验导出或对照多种格式的计数 | `pipeline` | `io_pipeline` |
+| 复用片段、核验导出、合并计数或一起审批多文件修改 | `pipeline` | `io_pipeline` |
 | 查询操作键的历史回执，按需核对目标或备份（v0.9.7） | `status` | `io_status` |
 | 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
 | 查看具体命令。用 help --agent 获取速查 | `help` | — |
@@ -824,7 +865,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | CLI 参数 | 适用命令 | MCP 字段 | 用法 |
 | --- | --- | --- | --- |
 | `--bytes` | sample, read, diff, write, edit | `bytes` | 字节区间从 0 起，START:END 不含终点 |
-| `--lines` | sample, read, search, diff, write, edit | `lines` | 行号从 1 起，区间两端都包含 |
+| `--lines` | sample, read, search, diff, write, edit, pipeline | `lines` | 行号从 1 起，包含两端。搭配 old/new 或 replace 时只在所选行内匹配 |
 | `--rows` | sample, read, search, query, write | `rows` | 按记录号选择。表头、嵌入换行和工作表行号会影响位置 |
 | `--pages` | read, edit | `pages` | 按 PDF 页选择，页码从 1 起 |
 | `--paragraphs` | read, edit | `paragraphs` | 按 Word 正文段落选择，段号从 1 起 |
@@ -833,15 +874,16 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--path` | sample, read, write, edit | `path` | 用 JSON Pointer 定位值。键名里的斜杠写成 ~1 |
 | `--array` | query, write, edit | `array` | 指向要筛选的对象数组，默认根数组 |
 | `--pointers` | query, write, edit | `pointers` | 将 JSON 字段名按指针解释，点号仍是字面字符 |
-| `--contains` | search, write | `contains` | 查找字面文本 |
+| `--contains` | search, write | `contains` | 查找字面文本。search 可简写为 -e |
+| `--glob` | search | `glob` | 用 -g 递归搜索一个目录内的文本文件。模式用 / 分隔，跳过点开头的条目、链接和本地忽略项 |
 | `--where` | query, write, edit | `where` | 筛选条件同时成立。JSON 的 === 区分值类型 |
 | `--select` | query | `select` | 仅返回指定字段。CLI 用逗号分隔，MCP 传数组 |
-| `--count` | search, query | `count` | 只统计匹配项。先核对 exact |
+| `--count` | search, query | `count` | 只统计命中行或记录。同一行多次出现只计一次。先核对 exact |
 | `--count-by` | query | `count_by` | 按出现次数排名。核对 missing 和 other |
 | `--first` | search, query | `first` | 首个匹配即返回，不能证明唯一 |
 | `--reverse` | read, search | `reverse` | 按物理行倒序，从末尾第 1 行开始 |
 | `--snippet` | search | `snippet` | 保留首个命中附近的指定字符数 |
-| `--context` | search | `context` | 搭配 first，返回前后各 1–50 行 |
+| `--context` | search | `context` | 用 -C 取每个命中前后各 1–50 行，按原文顺序返回。可加 first 只看一处 |
 
 ### 回应、分页与预算
 
@@ -868,13 +910,13 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | `--from` | write | `from` | 指定复制来源。可选择原文范围或完整匹配记录 |
 | `--include-header` | write | `include_header` | 导出 CSV 或 TSV 记录时带原表头 |
 | `--report-fields` | write | `report_fields` | 唯一命中时限制回执字段，副本仍含全部字段 |
-| `--all-matches` | write | `all_matches` | 明确复制全部匹配项，至少要有一条 |
+| `--all-matches` | write, edit, pipeline | `all_matches` | 复制所有匹配项或预览全部字面量替换。每个旧值至少命中一次，修改须凭计划提交 |
 | `--text` | write, edit | `text` | 按字面值提供文本，包括字符串单元格 |
 | `--json` | write, edit | `json` | JSON 源文本，可表示数字、矩阵或图片操作。MCP 传字符串 |
 | `--base64` | write, edit | `base64` | 提供标准带填充 Base64 编码的原始字节 |
 | `--bom` | write | `bom` | 新建或替换文本文件时添加 Unicode 字节序标记 |
 | `--field` | edit | `field` | 配合 where 修改 CSV 或 TSV 中的指定列 |
-| `--replace` | edit | `replace` | 重复传入 OLD NEW，一次替换原文中 1–64 处唯一、不重叠的字面量。MCP 传二元数组列表 |
+| `--replace` | edit, pipeline | `replace` | 重复传入 1–64 对 OLD NEW，默认每对在每份原文中恰好命中一处，不能重叠。MCP 传二元数组列表 |
 | `--old` | edit | `old` | 指定非空原文，默认只允许一处 |
 | `--new` | edit | `new` | 替换 old 的内容。空字符串移除匹配文本 |
 | `--insert` | edit | `insert` | 在行区间或 Word 段落之前或之后插入 |
@@ -887,10 +929,12 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 | CLI 参数 | 适用命令 | MCP 字段 | 用法 |
 | --- | --- | --- | --- |
-| `--dry-run` | write, edit | `dry_run` | 只预览，保留返回的 plan 供审批 |
-| `--show-changes` | edit | `show_changes` | 仅预览时返回前后值片段，可能含敏感信息 |
-| `--if-plan` | write, edit | `if_plan` | 按已审批的 plan 提交，保持路径、选择和保护条件不变 |
+| `--dry-run` | write, edit, pipeline | `dry_run` | 预览并保留 plan。用于流水线顶层时预览一组独立修改 |
+| `--summary` | pipeline | `summary` | 仅整组审批。预览保留文件、次数、是否变化和备份意图，省略位置和样本。提交返回核验与版本 |
+| `--show-changes` | edit, pipeline | `show_changes` | 仅预览时返回前后值片段，可能含敏感信息 |
+| `--if-plan` | write, edit, pipeline | `if_plan` | 按已审批的 plan 提交，保持路径、选择和保护条件不变。整组提交前先复核所有原件 |
 | — | io_edit | `reuse` | 仅 MCP。预览时明确启用，在同一进程内保留参数 5 分钟。获批后用相同路径、reuse 和 if_plan 提交一次 |
+| — | io_pipeline | `reuse` | 仅 MCP 整组审批。两次都启用，批准时按原序逐步重发 id、op、resource 和原有的 backup，省略修改内容 |
 | `--verify` | edit | `verify` | 与 if-plan 一起使用，重新打开完整结果并核对字节。另查 committed 与 verified |
 | `--if-version` | write, edit | `if_version` | 要求被改文件仍符合已知版本 |
 | `--if-source-version` | write | `if_source_version` | 复制前核对来源版本，防止复用过期位置 |
@@ -911,8 +955,9 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 | CLI 参数 | 适用命令 | MCP 字段 | 用法 |
 | --- | --- | --- | --- |
-| `--file` | pipeline | — | 从授权根内的文件读取已检查的计划 |
-| `--stdin` | pipeline | — | 从标准输入读取计划。与 file 二选一 |
+| `--file` | pipeline | — | 从授权根内的文件读取流水线计划，也可以直接列出待替换的文件路径 |
+| `--stdin` | pipeline | — | 从标准输入读取计划。与 file、from-search 和路径列表互斥 |
+| `--from-search` | pipeline | — | 从文件或 - 读取一张完整的目录搜索页，须有逐文件版本，不接受续页。先预览一对替换值，每行须命中一次 |
 | `--max-ranges` | pipeline | `max_ranges` | 计划内不连续区间总数，默认 262144，上限 1048576 |
 | `--write-root` | mcp | — | 允许在已存在的授权子目录中创建文件 |
 | `--allow-edit` | mcp | — | 配合 write-root 启用受保护的修改 |
@@ -960,7 +1005,7 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 | [#15](https://github.com/yiguoyi1/SpanPaw/issues/15) | **ZIP 成员名**　无明确标记时尝试解码旧版中文成员名。`name_encoding_inferred: true` 表示存在推断。已确认 GBK 时，用 `search pack.zip --view entries --encoding gbk --contains 报告 --count` 核对。配合 `--member` 时，`--encoding` 针对成员内容。 |
 | [#16](https://github.com/yiguoyi1/SpanPaw/issues/16) | **无 BOM 的 UTF-16**　默认文本搜索遇到空字节会提示核对编码。已知字节序时加 `--encoding utf-16le` 或 `utf-16be`。若原件确为含空字节的 UTF-8，可明确指定 `--encoding utf-8`。 |
 | [#17](https://github.com/yiguoyi1/SpanPaw/issues/17) | **GBK 表格**　CSV、TSV 字段解码失败时提示检查编码。确认后加 `--encoding gbk`，`--as csv` 只指定格式。 |
-| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **短横线**　`--contains "--- FAIL"` 和 `--text "-5"` 可直接传值。字面文本与开关同名时，用 `--text=--dry-run`，另传 `--dry-run` 才会预览。 |
+| [#18](https://github.com/yiguoyi1/SpanPaw/issues/18) | **短横线**　`--contains "--- FAIL"` 和 `--text "-5"` 可直接传值。字面文本与开关同名时，用 `--text=--dry-run`，另传 `--dry-run` 才会预览。 查找负数可写 `-e -1.5`，替换负数可写 `--replace -1.5 -20`。其他像开关的字面量请用 `--old=… --new=…` 或显式 JSON 步骤。 |
 | [#19](https://github.com/yiguoyi1/SpanPaw/issues/19) | **标准输出**　`write - --from input.txt --lines 1 --encoding gbk --receipt` 先检查回执预算。预算不足时不会输出数据字节。管道已接收的数据无法撤回，遇到其他错误先检查接收端。 |
 | [#20](https://github.com/yiguoyi1/SpanPaw/issues/20) | **Windows OCR**　根据识别框距离拼接相邻汉字，保留英文单词间隔和较宽的栏间距。`实验报告编号 73122` 中的汉字可以连读。结果仍受图像清晰度和已安装语言影响。 |
 

@@ -226,7 +226,7 @@ footer{color:var(--muted);font-size:13px}
 <body id="en">
 <header>
   <div class="top">
-    <div class="logo">SpanPaw <span class="badge" id="release-badge">v0.9.7</span></div>
+    <div class="logo">SpanPaw <span class="badge" id="release-badge">v0.9.8</span></div>
     <div class="tabs" id="language" role="group" aria-label="Language"><button lang="zh-CN" aria-pressed="true">中文</button><button lang="en" aria-pressed="false">English</button></div>
   </div>
   <div class="hero">
@@ -236,7 +236,7 @@ footer{color:var(--muted);font-size:13px}
       <p id="intro"></p>
       <a href="#cost-section" id="jump-to-costs"></a>
     </div>
-    <img src="examples/brand/spanpaw-cover.png" width="2172" height="724" alt="SpanPaw">
+    <img src="examples/brand/spanpaw-cover.png" width="2172" height="724" alt="SpanPaw · Red panda file explorer">
   </div>
 </header>
 <main>
@@ -641,8 +641,8 @@ function results(){
     data.files[i].split(".").pop().toUpperCase(),
     v.length === 1 ? v[0] : v[0] + "–" + v[v.length-1], coordinates[i]]);
   const cells = facts.embedded_cells;
-  const img = data.preview;
-  const saving = Math.round(100 * (1 - img.png_bytes / img.source_bytes));
+  const img = {source:[2172,724], source_bytes:2401601, dimensions:[480,160], png_bytes:129335};
+  const saving = (100 * (1 - img.png_bytes / img.source_bytes)).toFixed(1);
   const total = Object.values(facts.ranking).reduce((a,b) => a + b, 0);
   return [
     [t("在哪些文件里提到了 web？","Which files mention web?"),
@@ -679,8 +679,8 @@ function results(){
        "Six of 24 requests failed. The gzip and original log agree on every group, including one web failure.")],
     [t("发给视觉模型前，图片能缩多小？","How small is the image preview?"),
      t("原图不变","Original intact"),
-     t("用仓库封面做样例。限制最长边，生成一张校正方向、移除元数据的图片。",
-       "Use the cover image as input. Cap the long edge to get an oriented preview without metadata."),
+     t("本项使用 v0.9.8 的小熊猫封面实测。限制最长边，生成一张校正方向、移除元数据的图片。",
+       "This measurement uses the red panda cover in v0.9.8. Cap the long edge to get an oriented preview without metadata."),
      [[img.source.join(" × "),fmt(img.source_bytes),t("原图字节","Source bytes")],
       [img.dimensions.join(" × "),fmt(img.png_bytes),t("预览字节","Preview bytes")],
       ["PNG",saving+"%",t("减少的字节","Fewer bytes")]],
@@ -874,8 +874,8 @@ function render(){
   $("comparison").setAttribute("aria-label",t("对照任务","Benchmark task"));
   buttons("quantile",t(["中位数","P95"],["Median","P95"]),quantile,i=>{quantile=i;chart();});
   txt("bench-link",t("原始测量记录 ↗","Recorded measurements ↗"));
-  txt("art-credit",t("Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。",
-    "Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders."));
+  txt("art-credit",t("SpanPaw 的原创小熊猫封面由 AI 辅助绘制。",
+    "The original red panda cover illustration was created for SpanPaw with AI assistance."));
   txt("offline",t("本地离线演示 · 样例为合成数据 · 页面不会运行命令或上传文件",
     "Offline demo · Synthetic examples · This page never runs commands or uploads files"));
   renderProof();

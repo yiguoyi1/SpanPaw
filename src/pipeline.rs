@@ -3,7 +3,9 @@
 mod counts;
 mod logical;
 mod plan;
+mod review;
 mod run;
+mod selection;
 
 use crate::{
     budget::{Budget, Reply},
@@ -18,6 +20,7 @@ use std::{
     path::Path,
 };
 
+pub(crate) const MAX_REVIEW_FILES: usize = plan::MAX_STEPS;
 const MAX_PLAN: u64 = 1024 * 1024;
 const LIMITS: [(&str, &str, &str); 4] = [
     (
@@ -62,15 +65,36 @@ fn arguments(cmd: Command) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Read the JSON plan from stdin"),
         )
+        .arg(Arg::new("from_search").long("from-search").value_name("HITS.json|-").requires("replace")
+            .conflicts_with_all(["lines", "all_matches"])
+            .help("Edit one complete directory search page. One --replace, one OLD per line. Use - for stdin"))
+        .arg(Arg::new("paths").value_name("PATH").num_args(1..=plan::MAX_STEPS).requires("replace")
+            .help("1..16 files for the same replacement pairs. IDs are file1, file2, ..."))
+        .arg(Arg::new("replace").long("replace").action(ArgAction::Append).num_args(2)
+            .allow_negative_numbers(true).value_names(["OLD","NEW"]).requires("targets")
+            .help("For paths, expect one original match per pair per file. Repeat for more pairs"))
+        .arg(Arg::new("all_matches").long("all-matches").action(ArgAction::SetTrue).requires("paths")
+            .help("Review every literal occurrence. Require at least one per pair in every file"))
+        .arg(Arg::new("lines").long("lines").value_name("N-M").requires("paths")
+            .help("Limit all replacement pairs to the same inclusive line range in each original"))
+        .arg(Arg::new("show_changes").long("show-changes").action(ArgAction::SetTrue).requires_all(["targets","dry_run"])
+            .help("Show short before/after values for CLI replacements. May disclose sensitive text"))
+        .arg(Arg::new("summary").long("summary").action(ArgAction::SetTrue)
+            .help("Group review only. Preview paths, counts and backup intent without samples. Keep checked output versions on approval"))
+        .arg(Arg::new("dry_run").long("dry-run").action(ArgAction::SetTrue)
+            .help("Review edits together. Omit step dry_run, if_plan and verify. Keep if_version pins"))
+        .arg(Arg::new("if_plan").long("if-plan").value_name("PLAN").allow_hyphen_values(true)
+            .help("Recheck all reviewed edits, then commit in order with full readback. No rollback"))
         .arg(
             Arg::new("compact")
                 .long("compact")
                 .action(ArgAction::SetTrue)
-                .help("Reuse an earlier returned count's source metadata via source_ref"),
+                .help("Reuse count sources via source_ref or trim group previews"),
         )
+        .group(ArgGroup::new("targets").args(["paths","from_search"]))
         .group(
             ArgGroup::new("source")
-                .args(["file", "stdin"])
+                .args(["file", "stdin", "paths", "from_search"])
                 .required(true),
         )
         .after_help(crate::cli_help::PIPELINE);
@@ -87,8 +111,51 @@ fn arguments(cmd: Command) -> Command {
 }
 
 fn load(scope: &Scope, opts: &ArgMatches) -> Result<Map<String, Value>> {
+    let Some(pairs) = crate::cli_pairs(opts, "replace") else {
+        return read_object(scope, opts.get_one::<String>("file"));
+    };
+    if !opts.get_flag("dry_run") && !opts.contains_id("if_plan") {
+        return Err(Fault::arg(
+            "Preview the files with --dry-run. Use --if-plan only after approval.",
+        ));
+    }
+    let mut steps = if let Some(name) = opts.get_one::<String>("from_search") {
+        let report = read_object(scope, (name != "-").then_some(name))?;
+        selection::steps(&report, &pairs)?
+    } else {
+        let paths = opts
+            .get_many::<String>("paths")
+            .expect("replacement targets");
+        let mut steps = Vec::with_capacity(paths.len());
+        for (i, path) in paths.enumerate() {
+            let mut step =
+                json!({"id":format!("file{}",i+1),"op":"edit","resource":path,"replace":pairs});
+            if let Some(range) = opts.get_one::<String>("lines") {
+                step["lines"] = range.clone().into();
+            }
+            if opts.get_flag("all_matches") {
+                step["all_matches"] = true.into();
+            }
+            steps.push(step);
+        }
+        steps
+    };
+    if opts.get_flag("show_changes") {
+        for step in &mut steps {
+            step["show_changes"] = true.into();
+        }
+    }
+    let mut args = Map::new();
+    args.insert("steps".into(), Value::Array(steps));
+    if serde_json::to_vec(&args).expect("generated steps").len() as u64 > MAX_PLAN {
+        return Err(Fault::limit("Expanded pipeline exceeds 1 MiB."));
+    }
+    Ok(args)
+}
+
+fn read_object(scope: &Scope, name: Option<&String>) -> Result<Map<String, Value>> {
     let mut bytes = Vec::new();
-    if let Some(name) = opts.get_one::<String>("file") {
+    if let Some(name) = name {
         let path = scope.resolve(name, false)?;
         let (file, stamp) = scope.open_stamped(&path)?;
         let mut reader = file.take(MAX_PLAN + 1);
@@ -103,14 +170,14 @@ fn load(scope: &Scope, opts: &ArgMatches) -> Result<Map<String, Value>> {
             .read_to_end(&mut bytes)?;
     }
     if bytes.len() as u64 > MAX_PLAN {
-        return Err(Fault::limit("Pipeline plan exceeds 1 MiB."));
+        return Err(Fault::limit("Pipeline input exceeds 1 MiB."));
     }
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     if !crate::query::unique::valid(bytes) {
         return Err(Fault::arg("Use valid JSON with unique object keys."));
     }
     let Value::Object(args) = crate::query::json_value(bytes, "pipeline")? else {
-        return Err(Fault::arg("Expected a pipeline object."));
+        return Err(Fault::arg("Expected a JSON object."));
     };
     Ok(args)
 }
@@ -127,11 +194,25 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
         budget.validate()?;
         let scope = Scope::open(root, false, None)?;
         let mut args = load(&scope, opts)?;
-        if opts.get_flag("compact") {
-            if args.get("compact").is_some_and(|v| !v.is_boolean()) {
-                return Err(Fault::arg("Expected true or false for compact."));
+        if opts.get_flag("dry_run") && args.insert("dry_run".into(), true.into()).is_some() {
+            return Err(Fault::arg(
+                "Specify dry_run in the plan or on the command line once.",
+            ));
+        }
+        if let Some(key) = opts.get_one::<String>("if_plan") {
+            if args.insert("if_plan".into(), key.clone().into()).is_some() {
+                return Err(Fault::arg(
+                    "Specify if_plan in the plan or on the command line once.",
+                ));
             }
-            args.insert("compact".into(), true.into());
+        }
+        for flag in ["compact", "summary"] {
+            if opts.get_flag(flag) {
+                if args.get(flag).is_some_and(|v| !v.is_boolean()) {
+                    return Err(Fault::arg(format!("Expected true or false for {flag}.")));
+                }
+                args.insert(flag.into(), true.into());
+            }
         }
         for (k, v) in caps {
             if args.get(&k).is_some_and(|n| !n.is_u64()) {
@@ -154,8 +235,15 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
 
 // A planner refusal is safe to correct before retrying. Do not infer
 // an empty prefix for execution errors, which have their own receipts.
-fn rejected(budget: Budget, err: Fault) -> Reply {
+pub(crate) fn rejected(budget: Budget, err: Fault) -> Reply {
+    rejected_at(budget, err, None)
+}
+
+fn rejected_at(budget: Budget, err: Fault, failed: Option<&str>) -> Reply {
     let mut body = err.response("pipeline");
+    if let Some(id) = failed {
+        body["failed"] = id.into();
+    }
     body["completed"] = 0.into();
     body["committed"] = json!([]);
     match budget.pack(body) {
@@ -164,18 +252,22 @@ fn rejected(budget: Budget, err: Fault) -> Reply {
     }
 }
 
-pub(crate) fn dispatch(args: Map<String, Value>, scope: &Scope, allowed: &[Op]) -> Reply {
+pub(crate) fn dispatch(mut args: Map<String, Value>, scope: &Scope, allowed: &[Op]) -> Reply {
     let budget = Budget::new(&args);
-    match budget
-        .validate()
-        .and_then(|()| plan::Plan::parse(args, scope, allowed))
-    {
-        Ok(plan) => run::run(plan, scope, budget),
+    let prepared = (|| {
+        budget.validate()?;
+        let group = review::normalize(&mut args)?;
+        let plan = plan::Plan::parse(args, scope, allowed)?;
+        Ok((plan, group))
+    })();
+    match prepared {
+        Ok((plan, Some(mode))) => review::execute(mode, plan, scope, budget),
+        Ok((plan, None)) => run::run(plan, scope, budget),
         Err(err) => rejected(budget, err),
     }
 }
 
-pub(crate) fn describe(tools: &[Op]) -> Value {
+pub(crate) fn describe(tools: &[Op], reuse: bool) -> Value {
     let operations: Vec<_> = tools.iter().map(|op| op.name()).collect();
     let id = json!({"type":"string","pattern":"^[A-Za-z0-9_-]{1,32}$"});
     let mut fields = json!({"id":id,"op":{"type":"string","enum":operations},"resource":{"type":"string","minLength":1}});
@@ -245,7 +337,13 @@ pub(crate) fn describe(tools: &[Op]) -> Value {
         help.push_str(" write from_ref creates files with table headers by default.");
     }
     if edit {
-        help.push_str(" edit takes replace pairs [old,new], edits or record filters. Preview with dry_run. Apply separately with if_plan. Add verify for full readback.");
+        if reuse {
+            properties["reuse"] = json!({"type":"boolean","description":"Group preview and approval in one session. Cache 5 min. On approval repeat only id, op, resource and backup per step, in order."});
+        }
+        properties["summary"] = json!({"type":"boolean","description":"Group review only. Per-file counts without samples. Omit show_changes."});
+        properties["dry_run"] = json!({"type":"boolean","const":true,"description":"Review edit steps together. Omit return and step dry_run/if_plan/verify."});
+        properties["if_plan"] = json!({"type":"string","minLength":1,"description":"Recheck the group before committing in order with readback."});
+        help.push_str(" edit takes replace pairs [old,new], edits or record filters. if_version pins the original. Top-level dry_run/if_plan reviews a group with readback. Per-step edits use separate preview and approval.");
     }
     if writes {
         help.push_str(" Reopened outputs are version-checked. Stops without rollback. Check committed before retrying.");

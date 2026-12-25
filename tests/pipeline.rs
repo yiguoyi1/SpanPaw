@@ -2563,3 +2563,56 @@ fn range_guard_handles_sparse_matches_in_read_only_mcp_without_extra_scans() {
     p["max_ranges"] = 3.into();
     assert_eq!(plan(root, &p, 3)["error"]["code"], "INPUT_LIMIT");
 }
+
+#[test]
+fn group_review_is_opt_in_and_enforces_each_mcp_write_path() {
+    let d = workspace();
+    let root = d.path();
+    fs::create_dir(root.join("out")).unwrap();
+    for x in ["out/a", "out/b", "else"] {
+        fs::write(root.join(x), "a").unwrap();
+    }
+    let args = [
+        "--tools",
+        "edit,pipeline",
+        "--write-root",
+        "out",
+        "--allow-edit",
+        "--structured-only",
+    ];
+    let mut body = json!({"steps":[
+        {"id":"a","op":"edit","resource":"out/a","old":"a","new":"b"},
+        {"id":"b","op":"edit","resource":"out/b","old":"a","new":"b"}
+    ],"dry_run":true});
+    let responses = session(root, &args, &body);
+    let props = &responses[1]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "io_pipeline")
+        .unwrap()["inputSchema"]["properties"];
+    assert_eq!(props["dry_run"]["type"], "boolean");
+    assert_eq!(props["if_plan"]["type"], "string");
+    let preview = &responses[2]["result"]["structuredContent"];
+    assert_eq!(preview, &plan(root, &body, 0));
+    body.as_object_mut().unwrap().remove("dry_run");
+    body["if_plan"] = preview["plan"].clone();
+    let denied = session(root, &["--tools", "search,pipeline"], &body);
+    assert_eq!(denied[2]["result"]["isError"], true);
+    let mut bad = body.clone();
+    bad["steps"][1]["resource"] = "else".into();
+    let refused = session(root, &args, &bad);
+    assert_eq!(refused[2]["result"]["isError"], true);
+    for x in ["out/a", "out/b", "else"] {
+        assert_eq!(fs::read_to_string(root.join(x)).unwrap(), "a");
+    }
+    let c = session(root, &args, &body);
+    assert_eq!(
+        c[2]["result"]["structuredContent"]["committed"],
+        json!(["a", "b"])
+    );
+    assert_eq!(
+        c[2]["result"]["structuredContent"]["results"]["b"]["verified"],
+        true
+    );
+}

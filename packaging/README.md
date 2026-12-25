@@ -26,7 +26,7 @@ The manual **Build and verify release packages** workflow runs native checks on 
 
 The release check extracts the kit into a fresh directory. It verifies the command tables and option lists in both languages against live CLI help and MCP schemas. It replays the quickstart, the ZIP edit and the repository examples, then compares the shipped interface bytes with the measurements in the kit. Use the [contributor checks](../CONTRIBUTING.md#documentation) to recount tokens or update the tables. It exercises ranked counts, the latest error, exact record and JSON copies, bookmarks, a version-checked copy and failure cases. It also checks all three generated client formats and starts the read-only server from both the ZIP and MCPB. A final pass runs workflow checks from the unpacked ZIP with Python's standard library, including a 1 MiB log with a 4 KiB search cap. The full [log replay](../tools/check_log_window.py) uses a temporary 128 MiB file and optionally compares the last context against ripgrep.
 
-The v0.9.7 release includes the Windows x64 portable ZIP and read-only MCPB, their SHA-256 files, the source ZIP and checksum, the Windows bundle descriptor and the combined `SHA256SUMS` file. Verify that the packaged binary matches the MCPB entry byte for byte. When moving archives between runners, check the artifact digest and the native file checksums separately. Verify the public downloads after publishing.
+The v0.9.8 release includes the Windows x64 portable ZIP and read-only MCPB, their SHA-256 files, the source ZIP and checksum, the Windows bundle descriptor and the combined `SHA256SUMS` file. Verify that the packaged binary matches the MCPB entry byte for byte. When moving archives between runners, check the artifact digest and the native file checksums separately. Verify the public downloads after publishing.
 
 ## Check an independent build
 
@@ -44,7 +44,7 @@ $env:CARGO_ENCODED_RUSTFLAGS = @(
 cargo build --release --locked
 ```
 
-The v0.9.7 Windows release check uses Rust 1.100.1 and the GNU host target on Windows x64. These flags affect only the current shell and its child processes. In the Git checkout, use `python -B tools/check_release.py <native-zip> --rebuilt <independent-binary>` to compare every byte before running the rest of the checks. Cross-toolchain equivalence is untested.
+The v0.9.8 Windows release check uses Rust 1.100.1 and the GNU host target on Windows x64. These flags affect only the current shell and its child processes. In the Git checkout, use `python -B tools/check_release.py <native-zip> --rebuilt <independent-binary>` to compare every byte before running the rest of the checks. Cross-toolchain equivalence is untested.
 
 ## Optional Codex discovery check
 
@@ -71,9 +71,9 @@ Windows x64 release builds generate a candidate `server.json` with the bundle's 
 
 ## Attributions
 
-Chiikawa © nagano. 本演示文稿中的相关角色插图由 AI 辅助生成，仅用于非商业开源项目展示，与原作及其版权方无关联。
+SpanPaw 的原创小熊猫封面由 AI 辅助绘制。
 
-Chiikawa © nagano. The character illustrations in this presentation were created with AI assistance solely for a noncommercial open-source project showcase. This project is unaffiliated with the original work or its rights holders.
+The original red panda cover illustration was created for SpanPaw with AI assistance.
 
 The ZIP and MCPB both contain the project license. The MCPB manifest identifies it as `LicenseRef-MITNC-1.0`. Cargo reads the full text from `LICENSE`. Keep third-party notices separate when redistributing either artifact.
 

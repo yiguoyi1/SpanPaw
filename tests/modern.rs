@@ -641,6 +641,7 @@ fn agent_help_is_a_short_executable_reference() {
         "--packed",
         "--verify",
         "--receipt-dir",
+        "--from-search",
         "--idempotency-key",
     ] {
         assert!(help.contains(word), "missing {word}");
@@ -671,7 +672,10 @@ fn agent_help_is_a_short_executable_reference() {
     assert!(help.contains("spanpaw pipeline --file examples/verified-export.json"));
     let mut checked = 0;
     for args in help.lines().filter_map(|l| l.strip_prefix("spanpaw ")) {
-        let parts: Vec<_> = args.split_ascii_whitespace().collect();
+        let parts: Vec<_> = args
+            .split_ascii_whitespace()
+            .map(|word| word.trim_matches('"'))
+            .collect();
         let body = run(root, &parts);
         assert_ne!(body["state"], "error", "{args}");
         if parts.contains(&"--count-by") {
@@ -679,7 +683,16 @@ fn agent_help_is_a_short_executable_reference() {
             assert_eq!(body["distinct"], 3);
             assert_eq!(body["exact"], true);
         }
-        if parts.contains(&"examples/overlapping-counts.json") {
+        if parts.contains(&"--glob") {
+            assert_eq!(body["items"][0]["at"]["path"], "examples/build.log");
+            assert_eq!(body["items"][0]["at"]["line"], 4);
+            assert!(body["items"][0]["context"]["before"].is_array());
+        }
+        if parts[0] == "pipeline" && parts.contains(&"--dry-run") {
+            assert_eq!(body["completed"], 2);
+            assert_eq!(body["committed"], json!([]));
+            assert!(body["plan"].is_string());
+        } else if parts.contains(&"examples/overlapping-counts.json") {
             assert_eq!(body["completed"], 3);
             assert_eq!(body["committed"], json!([]));
             let counts = &body["results"];
@@ -700,7 +713,7 @@ fn agent_help_is_a_short_executable_reference() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 18);
+    assert_eq!(checked, 20);
     assert!(help
         .lines()
         .any(|l| l.starts_with("spanpaw search ") && l.matches("examples/").count() >= 2));

@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {"id":"routes","op":"edit","resource":"routes.ini","lines":"4-5","replace":[["channel=blue","channel=green"]],"show_changes":true},
+    {"id":"deploy","op":"edit","resource":"deploy.json","path":"/canary/channel","json":"\"green\"","show_changes":true},
+    {"id":"worker","op":"edit","resource":"workers.csv","where":["pool=canary","channel=blue"],"field":"channel","text":"green","show_changes":true}
+  ]
+}

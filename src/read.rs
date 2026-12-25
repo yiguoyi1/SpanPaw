@@ -3,6 +3,7 @@ mod context;
 mod full;
 mod reverse;
 mod since;
+mod tree;
 use crate::{
     budget::{Budget, Payload},
     checkpoints::{Checkpoints, Layout},
@@ -28,8 +29,14 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
     let span = selection.map_or(Span::ALL, |s| s.1);
     let name = req.resource();
     let cap = req.num("max_scan_bytes");
-    let office = crate::office::view(req, requested)?;
     let resource = Resource::resolve(scope, name)?;
+    if let Some(pattern) = req.s("glob") {
+        let dir = resource
+            .directory()
+            .ok_or_else(|| Fault::arg("Use glob with one directory."))?;
+        return tree::search(req, scope, dir, pattern, scan, budget);
+    }
+    let office = crate::office::view(req, requested)?;
     if let Some(path) = resource.directory() {
         if req.s("since").is_some() {
             return Err(Fault::arg("Since requires a regular file."));
@@ -63,7 +70,7 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
             || req.encoding.is_some()
         {
             return Err(Fault::unsupported(
-                "Directories support only a shallow entries view.",
+                "For recursive text search, add --glob (e.g. *.rs). Use read to list directory entries.",
             ));
         }
         let (entries, version) = inspect::directory(scope, path, cap)?;

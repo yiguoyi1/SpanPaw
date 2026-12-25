@@ -31,7 +31,7 @@ pub(super) fn describe(req: &Request, view: &str, base: &mut Value) -> Result<bo
     }
     let position = match view {
         "lines" if reverse => "from_end",
-        "lines" => "line",
+        "lines" | "tree" => "line",
         "records" => "row",
         "cells"|"sheets" => return Err(Fault::arg("Use view records (--view records) with packed for XLSX rows. Omit cells or omit packed.")),
         _ => return Err(Fault::arg("Use packed with lines or records.")),
@@ -39,7 +39,11 @@ pub(super) fn describe(req: &Request, view: &str, base: &mut Value) -> Result<bo
     // Reverse lines always carry byte bounds. Workbook rows have a logical
     // row number even when the caller asks for locations only.
     let workbook = view == "records" && crate::office::view(req, Some(view))?.is_some();
-    let mut columns = vec![position];
+    let mut columns = if view == "tree" {
+        vec!["path", position]
+    } else {
+        vec![position]
+    };
     if reverse || req.offsets() && !workbook {
         columns.extend(["start", "end"]);
     }
@@ -87,6 +91,19 @@ impl Serialize for Row<'_> {
         let (at, value) = match self.0 {
             Item::Located { at, value } => (at, Some(Projection(value, self.1))),
             Item::Position { at } => (at, None),
+            Item::Other(v) if v["at"]["path"].is_string() => {
+                let at = &v["at"];
+                let path = &at["path"];
+                let line = &at["line"];
+                return match (at.get("start"), v.get("value")) {
+                    (Some(start), Some(text)) => {
+                        (path, line, start, &at["end"], text).serialize(serializer)
+                    }
+                    (Some(start), None) => (path, line, start, &at["end"]).serialize(serializer),
+                    (None, Some(text)) => (path, line, text).serialize(serializer),
+                    (None, None) => (path, line).serialize(serializer),
+                };
+            }
             _ => return Err(serde::ser::Error::custom("Expected a line or record")),
         };
         match at {
