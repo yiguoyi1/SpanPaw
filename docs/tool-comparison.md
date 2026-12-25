@@ -1,6 +1,6 @@
 # SpanPaw and common CLI tools · 0.1.3 archive
 
-> The [current comparison](../README.en.md#-same-input-same-requested-answer) covers time, memory and tokens. See the 0.6.0 [31-run CLI data](../examples/cli-tasks-v0.6.0.json) and [document measurements](../examples/compare-documents-v0.6.0.json), including tasks where native readers lead. Charts, field names and measurements below come from before the rename. Runnable examples use `spanpaw`.
+> The [full comparison](results.md) covers time, memory and tokens. See the 0.6.0 [31-run CLI data](../examples/cli-tasks-v0.6.0.json) and [document measurements](../examples/compare-documents-v0.6.0.json), including tasks where native readers lead. Charts, field names and measurements below come from before the rename. Runnable examples use `spanpaw`.
 
 [Project home](../README.en.md) · [中文](tool-comparison.zh-CN.md) · [Raw samples](../examples/tool-comparison-v0.1.3.jsonl) · [Benchmark script](../tools/baselines.py)
 

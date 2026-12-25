@@ -140,6 +140,8 @@ def build(exe, output, source=False):
                  "skills/query-local-files/references/writing.md", "tools/check_skill.py",
                  "tools/check_entrypoints.py", "tools/check_reference.py", "tools/reference_notes.tsv",
                  "docs/guide.md", "docs/guide.zh-CN.md", "docs/agent-use.md", "docs/benchmarks.md",
+                 "docs/recipes.md", "docs/recipes.zh-CN.md", "docs/results.md", "docs/results.zh-CN.md",
+                 "docs/agent-history.md",
                  "docs/roadmap.md", "docs/recovery.md", "docs/recovery.zh-CN.md", "tools/check_recovery.py",
                  "docs/tool-comparison.md", "docs/tool-comparison.zh-CN.md",
                  "docs/pipeline.md", "docs/pipeline.zh-CN.md", "tools/compare_pipelines.py", "tools/compare_scaling.py",

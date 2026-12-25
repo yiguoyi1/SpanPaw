@@ -15,6 +15,10 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+HOMES = ("README.md", "README.en.md")
+REPORTS = ("docs/results.zh-CN.md", "docs/results.md")
+RECIPES = ("docs/recipes.zh-CN.md", "docs/recipes.md")
+EXTRA_DOCS = (*REPORTS, *RECIPES, "docs/agent-history.md")
 
 
 def check_license(manifest, license_bytes):
@@ -202,7 +206,7 @@ def check_large_io_tables(root):
                     cell += f" / {result['p95_ms']:.3f}"
                 row.append(cell)
             assert "| " + " | ".join(row) + " |" in table, key
-    for locale in ("README.md", "README.en.md"):
+    for locale in REPORTS:
         text = (root / locale).read_text("utf8").split('<a id="log-polling"></a>')[1]
         for key in ("mcp_direct", "python_sync", "mcp_since"):
             assert f"{log['cases'][1]['results'][key]['p50_ms']:.2f} ms" in text, key
@@ -226,7 +230,7 @@ def check_example_tables(root):
         assert source[field] == actual[field], field
     assert actual["range"] == [source["last_line_start"], source["bytes"]]
     assert actual["exported_bytes"] == source["bytes"] - source["last_line_start"]
-    for name in ("README.md", "README.en.md"):
+    for name in REPORTS:
         text = (root / name).read_text("utf8")
         # Strip Markdown emphasis and ignore translated labels and units.
         rows = {
@@ -315,9 +319,10 @@ def check_sheet_tables(root):
         assert result["total_tokens"] == result["input_tokens"] + result["output_tokens"]
         assert "| " + " | ".join(str(result[k]) for k in (
             "calls", "input_tokens", "output_tokens", "total_tokens")) + " |" in report, key
-    for name in ("README.md", "README.en.md"):
+    for home, name in zip(HOMES, REPORTS):
         page = (root / name).read_text("utf8")
-        assert ref in page and "examples/cross-format-counts.json" in page
+        assert ref in page
+        assert "examples/cross-format-counts.json" in (root / home).read_text("utf8")
         for method in ("pipeline_mcp", "three_mcp", "zip_xml", "openpyxl"):
             assert f'{data["milliseconds"][method]["median"]:.2f} ms' in page, (name, method)
         for values in data["mcp_context"].values():
@@ -353,11 +358,14 @@ def check_developer_tables(root):
         preview, commit = result["tokens"]
         row = f'| {preview:,} | {commit:,} | {preview+commit:,} | {result["bytes"][1]:,} |'
         assert row in report
-        for name in ("README.md", "README.en.md"):
+        for name in HOMES:
             assert f'{preview+commit:,}' in (root / name).read_text("utf8")
-    for name in ("README.md", "README.en.md"):
+    for home, name in zip(HOMES, REPORTS):
+        highlights = (root / home).read_text("utf8")
+        assert ref in highlights and "docs/benchmarks.md#developer-workflows" in highlights
+        assert name in highlights
         page = (root / name).read_text("utf8")
-        assert ref in page and "docs/benchmarks.md#developer-workflows" in page
+        assert ref in page and "benchmarks.md#developer-workflows" in page
         for job in ("locate_lines", "locate_512", "scoped_literals", "scoped_large", "eight_files"):
             ms = cases[job]["milliseconds"]
             if job.startswith("locate"):
@@ -368,6 +376,12 @@ def check_developer_tables(root):
                 keys = ("python_cli", "spanpaw_cli", "spanpaw_mcp")
             expected = " | ".join(f'{ms[k]["median"]:.2f} ms' for k in keys) + " |"
             assert expected in page, (name, job)
+            if job == "eight_files":
+                # The short table uses the resident Python comparison.
+                keys = ("python_in_process", *keys[1:])
+                expected = " | ".join(f'{ms[k]["median"]:.2f} ms' for k in keys) + " |"
+            if job.startswith("locate") or job == "eight_files":
+                assert expected in highlights, (home, job)
         for key in ("spanpaw_cli_summary", "python_cli", "python_in_process"):
             assert f'{selected["milliseconds"][key]["median"]:.2f} ms' in page, (name, key)
         for job in ("scoped_literals", "scoped_large", "eight_files"):
@@ -383,7 +397,9 @@ def check_docs(root):
     check_example_tables(root)
     check_large_io_tables(root)
     pattern = re.compile(r"(?i)(?<![a-z0-9:/])[a-z]:[\\/]")
-    for name in ["README.md", "README.en.md", "docs/guide.md", "docs/guide.zh-CN.md",
+    for name in [*HOMES, *EXTRA_DOCS, "docs/guide.md", "docs/guide.zh-CN.md",
+                 "docs/tool-comparison.md", "docs/tool-comparison.zh-CN.md",
+                 "skills/query-local-files/agents/openai.yaml",
                  "docs/pipeline.md", "docs/pipeline.zh-CN.md", "docs/agent-use.md", "docs/benchmarks.md", "docs/agent-trials.md",
                  "docs/roadmap.md", "docs/recovery.md", "docs/recovery.zh-CN.md",
                  "AGENTS.md", "skills/query-local-files/SKILL.md",
@@ -717,9 +733,10 @@ def check(portable, temp, rebuilt=None, check_paths=False):
                 "--if-source-version=" + image["version"], "--expect-bytes", str(image["size_bytes"]))
     assert saved["committed"] and saved["bytes_written"] == image["size_bytes"]
     assert (app / "cover-copy.png").read_bytes() == (app / cover).read_bytes()
-    for readme in ("README.md", "README.en.md"):
+    for readme, recipes in zip(HOMES, RECIPES):
         text = (app / readme).read_text("utf8")
-        assert cover in text and f"bytes_written: {image['size_bytes']}" in text
+        assert cover in text and f"read {cover} --max-edge 480" in text
+        assert f"bytes_written: {image['size_bytes']}" in (app / recipes).read_text("utf8")
     assert cli("search", "examples/build.log", "--contains", "ERROR")["items"][0]["at"]["line"] == 4
     assert cli("query", "examples/traces.jsonl", "--where", "ms >= 200",
                "--select", "id", "--first")["items"][0]["value"]["id"] == "002"
@@ -840,7 +857,7 @@ def check(portable, temp, rebuilt=None, check_paths=False):
         for leaf in expected:
             assert (folder / leaf).read_bytes() == (ROOT / skill / leaf).read_bytes(), leaf
     assert (app / "tools/check_codex.py").read_bytes() == (ROOT / "tools/check_codex.py").read_bytes()
-    for name in ["README.md", "README.en.md", "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
+    for name in [*HOMES, *EXTRA_DOCS, "AGENTS.md", "LICENSE", "SECURITY.md", "llms.txt", "showcase.html",
                  "tools/check_developer_workflows.py", "tools/compare_developer_workflows.py",
                  "examples/canary/review.json", "examples/canary/routes.ini", "examples/canary/deploy.json",
                  "examples/canary/workers.csv",
@@ -885,10 +902,14 @@ def check(portable, temp, rebuilt=None, check_paths=False):
                  "examples/workflow-v0.5.0.json",
                  "examples/probes.csv", "examples/latency.ipynb"]:
         assert (app / name).read_bytes() == (ROOT / name).read_bytes(), name
-    for name in ["README.md", "README.en.md"]:
+    for name in (*HOMES, *EXTRA_DOCS):
         text = (app / name).read_text("utf8")
-        for asset in re.findall(r'(?:src|srcset)="((?:docs/assets|examples/brand)/[^"]+)"', text):
-            assert (app / asset).read_bytes() == (ROOT / asset).read_bytes(), asset
+        for asset in re.findall(r'(?:src|srcset)="([^"]+)"', text):
+            if asset.startswith(("https://", "http://")):
+                continue
+            bundled = ((app / name).parent / asset).resolve()
+            relative = bundled.relative_to(app.resolve())
+            assert bundled.read_bytes() == (ROOT / relative).read_bytes(), asset
     # Catch a missing local Python import even when optional baseline tools are absent.
     for script in ("baselines", "workloads", "benchmark", "compare_pipelines", "compare_scaling",
                    "compare_json_pages", "compare_file_groups", "compare_overlap", "compare_routes", "compare_edits",

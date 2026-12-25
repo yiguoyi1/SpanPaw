@@ -139,14 +139,14 @@
       "tokens": 498
     },
     "skill": {
-      "bytes": 2852,
-      "sha256": "e545804f40b85e49b6a1daacd4a297dc1d87227e74264a333a2bffac425d5bdf",
-      "tokens": 689
+      "bytes": 2445,
+      "sha256": "371703d13357c52c528e0f9ff8b05f52f7c5efb20cae816cf0d1c6d844d9a3f5",
+      "tokens": 574
     },
     "llms": {
-      "bytes": 4476,
-      "sha256": "d349f635d3bc4575753047e2e036ce929f5f93ceeac2239dc4b0d89153fa247f",
-      "tokens": 1106
+      "bytes": 3731,
+      "sha256": "988a37407e881bb6feb57a63d73f2ceb1d4858a5f80e52b7adba1216eb0130d7",
+      "tokens": 922
     },
     "default": {
       "bytes": 8933,

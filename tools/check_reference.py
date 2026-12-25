@@ -127,6 +127,8 @@ def check_snippets(cli, mcp):
     """Check literal calls in documentation without interpreting shell input."""
     common = ("README.md", "README.en.md", "docs/guide.zh-CN.md", "docs/guide.md",
               "docs/pipeline.zh-CN.md", "docs/pipeline.md", "docs/agent-use.md", "llms.txt",
+              "docs/recipes.zh-CN.md", "docs/recipes.md", "docs/results.zh-CN.md", "docs/results.md",
+              "docs/agent-history.md", "skills/query-local-files/SKILL.md", "AGENTS.md",
               "docs/recovery.zh-CN.md", "docs/recovery.md",
               "skills/query-local-files/references/reading.md",
               "skills/query-local-files/references/writing.md")

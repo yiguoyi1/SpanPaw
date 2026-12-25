@@ -22,6 +22,8 @@ from check_examples import META, ROOT, cli, command, moving_record, original
 from check_workflow import check
 
 PAGES = ["README.md", "README.en.md"]
+RECIPES = ["docs/recipes.zh-CN.md", "docs/recipes.md"]
+REPORTS = ["docs/results.zh-CN.md", "docs/results.md"]
 SKILL = ROOT / "skills/query-local-files"
 QUERY = ('query examples/traffic.xlsx --where "service = web" --where "status >= 500" '
          '--select request,status,source_line --compact')
@@ -347,11 +349,24 @@ def check_costs(snapshot):
           "Check the bilingual agent brief sizes in docs/agent-use.md")
 
 
+def code_blocks(text, page):
+    blocks = re.findall(r"^\x60{3}([\w-]*)\n(.*?)\n\x60{3}$", text, re.M | re.S)
+    check(blocks and text.count("\x60" * 3) == len(blocks) * 2, f"Unpaired code fence in {page}")
+    return blocks
+
+
+def flatten(text):
+    return re.sub(r"\s*[\x60\\]\n\s+", " ", text)
+
+
 def check_pages(snapshot):
+    for zh, en in (RECIPES, REPORTS):
+        check(code_blocks((ROOT / zh).read_text("utf8"), zh) ==
+              code_blocks((ROOT / en).read_text("utf8"), en), f"Examples differ in {zh} and {en}")
     baseline = None
     for page in (*PAGES, "llms.txt"):
         raw = (ROOT / page).read_text("utf8")
-        flat = re.sub(r"\s*[\x60\\]\n\s+", " ", raw)
+        flat = flatten(raw)
         prefix = "spanpaw " if page == "llms.txt" else ".\\spanpaw.exe "
         for args in (QUERY, CELL, LINE):
             check(prefix + args in flat, f"Missing quickstart command in {page}: {args}")
@@ -362,8 +377,7 @@ def check_pages(snapshot):
         for args in (*MANUAL.values(), *PACKED.values()):
             check(prefix + args in flat, f"Missing manual command in {page}: {args}")
         check(compact(FIND_PLAN).decode() in raw, f"Missing stdin plan in {page}")
-        blocks = re.findall(r"^\x60{3}([\w-]*)\n(.*?)\n\x60{3}$", raw, re.M | re.S)
-        check(blocks and raw.count("\x60" * 3) == len(blocks) * 2, f"Unpaired code fence in {page}")
+        blocks = code_blocks(raw, page)
         quick_start = "\n".join(prefix + MANUAL[k] for k in ("intro_read", "intro_search"))
         check(blocks[0] == ("powershell", quick_start), f"Start {page} with reading and searching")
         check(raw.index(quick_start) < raw.index(prefix + "write ") < raw.index('<a id="proof">'),
@@ -374,11 +388,18 @@ def check_pages(snapshot):
         snippets = [json.loads(s) for lang, s in blocks if lang == "json"]
         check(MCP_QUERY in snippets, f"Missing MCP example in {page}")
         if snapshot:
+            index = PAGES.index(page)
+            recipes, results = RECIPES[index], REPORTS[index]
+            check(recipes in raw and results in raw, f"Missing guides in {page}")
+            check("--if-version', $done.version, '--if-source-version', $done.backup_version" in raw,
+                  f"Guard both files during restore in {page}")
+            howto = (ROOT / recipes).read_text("utf8")
+            measured = (ROOT / results).read_text("utf8")
             report = f"examples/agent-interface-v{snapshot['version']}.json"
-            start = raw.find("read " + report)
-            intro = raw[raw.rfind("\n### ", 0, start):start].split("\x60\x60\x60", 1)[0]
+            start = howto.find("read " + report)
+            intro = howto[howto.rfind("\n## ", 0, start):start].split("\x60\x60\x60", 1)[0]
             check(start >= 0 and f"v{snapshot['version']}" in intro,
-                  f"Name the kit that supplies {report} in {page}")
+                  f"Name the kit that supplies {report} in {recipes}")
             selection = ('$hits = ' + prefix + 'search examples/canary -g "{deploy.json,workers.csv}" '
                          '-e canary --locations\n$hits | ' + prefix
                          + 'pipeline --from-search - --replace blue green --dry-run --show-changes --compact')
@@ -387,17 +408,19 @@ def check_pages(snapshot):
                          "read $log --since end",
                          'write $log --mode append --strategy direct --if-version $mark.version --text "step=42`n"',
                          "read $log --since $mark.checkpoint --compact",
-                         "edit $log --bytes 11:13 --text 43 --if-version $saved.version --dry-run --show-changes",
-                         "search README.md README.en.md --contains 'Requests!C22' --first --locations --compact",
-                         f"read examples/agent-interface-v{snapshot['version']}.json --path /costs/agent/tokens --compact",
-                         "query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers "
-                         '--where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median '
-                         '--offsets --compact'):
+                         "edit $log --bytes 11:13 --text 43 --if-version $saved.version --dry-run --show-changes"):
                 check(prefix + args in flat, f"Missing repository example in {page}: {args}")
+            for args in ("search README.md README.en.md --contains 'Requests!C22' --first --locations --compact",
+                         f"read {report} --path /costs/agent/tokens --compact"):
+                check(prefix + args in flatten(howto), f"Missing repository example in {recipes}: {args}")
+            query = ("query examples/scaling-v0.9.5-dev.1.json --array /cases --pointers "
+                     '--where "/job = json_edit_64" --select /rows,/changes,/milliseconds/spanpaw_cli/median '
+                     '--offsets --compact')
+            check(prefix + query in flatten(measured), f"Missing example in {results}: {query}")
             for key in ("agent", "skill", "default", "read", "create", "edit", "find", "edit_only",
                         "pipeline_search", "pipeline_export"):
                 n = snapshot["costs"][key]["tokens"]
-                check(re.search(rf"(?<!\d){n} tokens?\b", raw), f"Stale {key} cost in {page}")
+                check(re.search(rf"(?<!\d){n} tokens?\b", measured), f"Stale {key} cost in {results}")
 
 
 def verify_repository(exe, snapshot):
@@ -432,7 +455,7 @@ def verify_repository(exe, snapshot):
     for key, stage in [("xlsx/sp_version", "including_inspect"), ("xlsx/py_stage", "total")]:
         expected = edits[key][stage]["p50"]
         scalar(report, f"/documents/results/{key.replace('/', '~1')}/{stage}/p50", expected)
-        for page in PAGES:
+        for page in REPORTS:
             check(f"\x60{expected}\x60" in (ROOT / page).read_text("utf8"), f"Stale p50 in {page}")
 
     report = "examples/scaling-v0.9.5-dev.1.json"
@@ -450,12 +473,66 @@ def verify_repository(exe, snapshot):
           and record["value"] == {"/rows": case["rows"], "/changes": case["changes"],
                                   "/milliseconds/spanpaw_cli/median": median},
           "Lost row, fields or original bytes in the benchmark query")
-    for name in PAGES:
+    for name in REPORTS:
         raw = (ROOT / name).read_text("utf8")
         check(any(str(median) in line and f"{case['rows']:,}" in line
                   and str(case["changes"]) in line and str(row) in line
                   for line in raw.splitlines()), f"Stale scaling example in {name}")
     return {"lines": locations, "record": row, "milliseconds": median}
+
+
+def verify_edit_walkthrough(exe, root):
+    """Replay the fixed quickstart examples only on disposable copies."""
+    folder = root / "walkthrough"
+    samples = folder / "examples"
+    samples.mkdir(parents=True)
+    source = {}
+    for name in ("jobs.csv", "old.conf", "settings.json"):
+        source[name] = (ROOT / "examples" / name).read_bytes()
+        (samples / name).write_bytes(source[name])
+
+    def run(*args):
+        return cli(exe, folder, *args)
+
+    doc = run("write", "notes.docx", "--text", "Launch notes", "--dry-run")
+    sheet = run("write", "tasks.xlsx", "--sheet", "Tasks", "--text", "ID\tStatus\n001\tDone", "--dry-run")
+    csv_edit = run("edit", "examples/jobs.csv", "--where", "status=failed", "--field", "status",
+                   "--text", "reviewed", "--dry-run", "--show-changes")
+    insert = run("edit", "examples/old.conf", "--lines", "2", "--insert", "before",
+                 "--text", "log=true", "--dry-run", "--show-changes")
+    for result in (doc, sheet, csv_edit, insert):
+        check(result["dry_run"] and not result["committed"] and not result["bytes_written"],
+              "A documentation preview must leave the file untouched")
+    change, = csv_edit["changes"]
+    added, = insert["changes"]
+    check(doc["paragraph_count"] == 1 and sheet["rows_written"] == 2 and sheet["sheet"] == "Tasks"
+          and (change["row"], change["before"], change["after"]) == (2, "failed", "reviewed")
+          and (added["first"], added["insert"], added["after"]) == (2, "before", "log=true\n"),
+          "Unexpected document, record or line preview")
+    check(all((samples / n).read_bytes() == b for n, b in source.items())
+          and not any((folder / n).exists() for n in ("notes.docx", "tasks.xlsx")),
+          "Preview changed the workspace")
+
+    path = "/paths/reports~1daily"
+    copy = run("write", "scratch.json", "--from", "examples/settings.json")
+    edit = ["edit", "scratch.json", "--path", path, "--text", "archived", "--backup", "scratch.bak",
+            "--if-version", copy["version"]]
+    preview = run(*edit, "--dry-run", "--show-changes")
+    check(preview["change_count"] == 1 and not (folder / "scratch.bak").exists(),
+          "Expected one preview and no backup yet")
+    saved = run(*edit, "--if-plan", preview["plan"], "--verify")
+    check(saved["committed"] and saved["verified"]
+          and run("read", "scratch.json", "--path", path)["items"][0]["value"] == "archived",
+          "Wrong reviewed value")
+    undo = ["write", "scratch.json", "--mode", "replace", "--from", saved["backup"],
+            "--if-version", saved["version"], "--if-source-version", saved["backup_version"]]
+    restored = run(*undo)
+    diff = run("diff", "examples/settings.json", "scratch.json", "--compact")
+    check(restored["committed"] and diff["state"] == "done" and not diff["items"]
+          and (folder / "scratch.json").read_bytes() == source["settings.json"], "Restore lost bytes")
+    stale = cli(exe, folder, *undo, status=4)
+    check(stale["error"]["code"] == "VERSION_CONFLICT", "Reusing a stale restore should fail")
+    return {"previews": 4, "restored": True, "stale": stale["error"]["code"]}
 
 
 def verify_selection(exe, root):
@@ -750,6 +827,7 @@ def main():
             check_costs(snapshot)
             report["repository"] = verify_repository(exe, snapshot)
             report["selection"] = verify_selection(exe, root)
+            report["walkthrough"] = verify_edit_walkthrough(exe, root)
         if snapshot or version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0"}:
             report["short_calls"] = verify_short_calls(exe, root)
         if snapshot or version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5"}:

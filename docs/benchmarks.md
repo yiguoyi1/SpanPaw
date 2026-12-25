@@ -4,6 +4,12 @@
 
 ## 当前接入开销 / Current interface costs
 
+[当前中文数据](results.zh-CN.md) · [Full results](results.md) · [归档任务 / Archived tasks](agent-history.md)
+
+本表和快照使用 v0.9.8 程序与当前仓库的文档重新计量。已发布的 [v0.9.8 原始快照](https://github.com/yiguoyi1/SpanPaw/blob/v0.9.8/examples/agent-interface-v0.9.8.json)中，`SKILL.md` 为 689 token，`llms.txt` 为 1,106 token。工具清单与命令速查未变。
+
+This table and snapshot measure the v0.9.8 executable with the current documentation. The tagged kit above measures 689 tokens for `SKILL.md` and 1,106 for `llms.txt`. The CLI brief and MCP schemas are unchanged.
+
 [v0.9.8 快照](../examples/agent-interface-v0.9.8.json)记录帮助、Skill 和运行中的 MCP 清单。历史快照见 [v0.9.7](../examples/agent-interface-v0.9.7.json)、[v0.9.6](../examples/agent-interface-v0.9.6.json)、[v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
 
 The [v0.9.8 snapshot](../examples/agent-interface-v0.9.8.json) covers the brief, skill and live MCP schemas. See [v0.9.7](../examples/agent-interface-v0.9.7.json), [v0.9.6](../examples/agent-interface-v0.9.6.json), [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for previous snapshots. Historical reports retain their build identifiers.
@@ -11,8 +17,8 @@ The [v0.9.8 snapshot](../examples/agent-interface-v0.9.8.json) covers the brief,
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
 | `help --agent` | 498 | — |
-| `skills/query-local-files/SKILL.md` | 689 | — |
-| `llms.txt` | 1106 | — |
+| `skills/query-local-files/SKILL.md` | 574 | — |
+| `llms.txt` | 922 | — |
 | `--tools read` | 630 | 97 |
 | `--tools query` | 564 | 73 |
 | `--tools read,search --structured-only` | 1163 | 97 |

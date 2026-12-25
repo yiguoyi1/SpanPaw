@@ -1,6 +1,6 @@
 # SpanPaw 与常用命令行工具 · 0.1.3 历史数据
 
-> [首页的完整对照](../README.md#-用同一份文件交付同一个答案)包含耗时、内存和 token。0.6.0 提供[31 轮 CLI 数据](../examples/cli-tasks-v0.6.0.json)和[跨文件读取](../examples/compare-documents-v0.6.0.json)，包括系统工具更快的场景。下文保留了项目更名前的图表、数据字段和实测版本。可执行命令使用当前的 `spanpaw`。
+> [完整对照](results.zh-CN.md)包含耗时、内存和 token。0.6.0 提供[31 轮 CLI 数据](../examples/cli-tasks-v0.6.0.json)和[跨文件读取](../examples/compare-documents-v0.6.0.json)，包括系统工具更快的场景。下文保留了项目更名前的图表、数据字段和实测版本。可执行命令使用当前的 `spanpaw`。
 
 [项目首页](../README.md) · [English](tool-comparison.md) · [全部样本](../examples/tool-comparison-v0.1.3.jsonl) · [测试程序](../tools/baselines.py)
 

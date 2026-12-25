@@ -2,7 +2,20 @@
 
 These calls assume an isolated sample root, an existing `out/` write root and user authorization for that step. For a preview-only request, run only read calls and the requested dry run. Never create a sample file or commit just to demonstrate a capability in a real workspace.
 
-## Recover a lost reply · v0.9.7
+## What to send after review
+
+A preview never authorizes a write. Default MCP and the packaged MCPB are read-only. A server with `--write-root out` allows creation there. Editing, replacing and appending also require `--allow-edit`. For a pipeline the server must list the pipeline and every tool used by its steps.
+
+| Reviewed operation | Approved request | Result to check |
+| --- | --- | --- |
+| One staged write or edit | Keep the same paths, selection, values and guards. Remove `dry_run` and preview-only `show_changes`. Set `if_plan` to the returned `plan`. | Check `committed` and the resulting version. For edits request `verify` when listed. |
+| Independent edit group | Replace top-level `dry_run` with `if_plan`. Keep ordered steps and their review options unchanged. | Check the committed IDs and each `verified` result, even if a later step failed. |
+| Saved MCP preview | Only when both calls opt in to `reuse` in one private session, send the shorter approval shown in the single or group example below. | A conflict consumes the attempt. Preview again on expiry. |
+| General export plan | Review paths, expected counts, byte refs and side effects before running. A final `diff` can fail after the write. | Check `failed`, `committed` and the verification result before deciding what remains. |
+
+Prefer `output` for a copy. Use `backup` for an approved in-place edit when recovery is required. A guard ties a request to reviewed content. It does not widen the allowed root. On an uncertain outcome, stop and check the receipt before any retry.
+
+## Recover a lost reply
 
 Check the schema. Use a unique `idempotency_key` only on an approved file mutation. Send it at the top level of `io_write`, `io_edit` or `io_pipeline`. After a disconnect call `io_status` with that key and optionally `check` with the exact destination path. Use the original interface, grants and private store. In the CLI pair `--idempotency-key KEY` with `--receipt-dir DIR` on the commit, then use `status KEY --receipt-dir DIR` under the same root.
 
@@ -39,6 +52,8 @@ For one source on a server with editing enabled, `io_inspect` with `edit_hints:t
 
 <a id="verified-export"></a>
 ## Verify an export in one call · 一次完成原文导出和核验
+
+If the output depends on a citation, select by identity first (`return:"ref"`). Then read the cited lines of the same file with `return:"ref"` and `expect_same_ranges` set to the first step's ID. Only then write `from_ref` and check it with `diff`. An equal count can hide a moved record. A `RANGE_MISMATCH` stops the later export. Use a fresh destination and check earlier commits.
 
 This v0.8.0 example requires `io_pipeline`, `io_query`, `io_write` and `io_diff`. The v0.7.1 preview has no pipeline. This isolated example uses the bundled `traffic.jsonl` in the read root and an authorized, existing `out` directory. All fields in the six matching records will be written. Review the destination first. Use the stand-alone filtered write for an export that needs no second step.
 
@@ -120,13 +135,13 @@ Only after approval, in the same MCP session, repeat `resource` and any `output`
 {"name":"io_edit","arguments":{"resource":"build.log","output":"out/build.log","if_plan":"<preview.plan>","reuse":true,"verify":true}}
 ```
 
-`reuse` opts into retaining edit arguments, including literals, in this server's memory for one attempt. Up to four previews, 128 KiB each, five minutes, same protocol. Omit it on both calls for sensitive edits, a disabled cache, CLI or pipeline. Repeat the original edits and guards on commit in that case. A `PLAN_EXPIRED` response requires a fresh preview.
+`reuse` opts into retaining edit arguments, including literals, in this server's memory for one attempt. Up to four previews, 128 KiB each, five minutes, same protocol. Omit it on both calls for sensitive edits, a disabled cache, CLI or ordinary mixed-operation plans. Independent edit groups have their own approval shape below. Repeat the original edits and guards on commit in that case. A `PLAN_EXPIRED` response requires a fresh preview.
 
 `verify` with `if_plan` reopens the destination and checks all bytes against the planned result. Expect `committed:true` and `verified:true` here. An unchanged in-place result may be verified without a commit. For `VERIFY_FAILED` publication already occurred. Inspect the target and any backup before retrying. Reopen the relevant cells or text when the task requires a semantic check.
 
 ## Turn directory hits into a line preview · 只改搜索命中的行
 
-If `spanpaw help pipeline` lists `--from-search`, keep a trusted directory reply in the same root. Use a fresh, done page with per-file versions. Only the supplied rows are selected. A last cursor page cannot establish full coverage.
+If `spanpaw help pipeline` lists `--from-search`, keep a trusted directory reply in the same root. Use one complete first page with `state:"done"` and per-file versions. Reject `continued:true` even when `next` is null. Only the supplied rows are selected. A last cursor page cannot establish full coverage.
 
 ```powershell
 $hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations
@@ -312,4 +327,4 @@ Check `verified:true`, `committed:["change"]` and equal versions for both result
 
 - `VERSION_CONFLICT`, `PLAN_CONFLICT`, `MATCH_COUNT` or `OVERLAP` means recheck the source, destination and selection. Re-preview any revised request. Do not remove the guard.
 - `COMMIT_UNKNOWN` or interruption means inspect the destination and backup before taking further action. An unchanged in-place result can report `changed:false`, `committed:false` and skip the backup.
-- `if_version` checks identity, size and modification time. `if_plan` also checks the reviewed content and intended result. Neither grants permission. With staged writes allow space for the full changed file and any backup, even for an append. In v0.9.5 a version-guarded raw append of zero bytes or a byte-identical raw replacement can skip staging. Check `changed`, `committed` and `bytes_written`. There is no multi-file transaction.
+- `if_version` checks identity, size and modification time. `if_plan` also checks the reviewed content and intended result. Neither grants permission. With staged writes allow space for the full changed file and any backup, even for an append. A version-guarded raw append of zero bytes or a byte-identical raw replacement can skip staging. Check `changed`, `committed` and `bytes_written`. There is no multi-file transaction.

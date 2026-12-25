@@ -4,6 +4,24 @@
 
 Use the same selectors for local files, directories and standard streams. The CLI runs a command at a time. MCP keeps a process available across calls. Core I/O runs without a model key, web service or Python.
 
+## Start with your task
+
+If you know the file and position, give the selector directly. Use `inspect` when the fields or supported operations are uncertain. The [first run](#first-run) starts with a six-line log.
+
+| Starting point | First move |
+| --- | --- |
+| A path, page, cell or group of files | [Read by position](#positions). For original bytes or extracted text, see [whole files](#whole). |
+| An error or a codebase | [Search a directory](#tree). Keep file versions for [editing selected lines](#matched-lines). |
+| An archive, workbook, config or table | [Select a member or sheet](#documents), then [filter, group](#fields) or [copy original records](#copy-records). |
+| An oversized reply or a growing file | Follow `next` for [ordinary pages](#paging). Use `checkpoint` to [poll an append-only log](#log-polling). |
+| A change to review or undo | [Preview and restore](#guarded-edits) · [Document and image edits](#document-edits) · [Group approval](pipeline.md#group-review) · [Lost replies](recovery.md) |
+| An AI client | [Minimal grants](#mcp) · [Worked tasks](agent-use.md) · [States and errors](#states) · [Option reference](#option-reference) |
+
+[Worked recipes](recipes.md) cover headerless CSV, notebooks, scanned PDFs, encoding problems, partial results and binary checks.
+
+<details>
+<summary>Which features are available in an older build?</summary>
+
 | Check `spanpaw --version` first | Available entry points |
 | --- | --- |
 | [v0.7.1 previous preview](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI, read-only MCP, opt-in writes and edits. The agent brief has 15 templates |
@@ -14,9 +32,11 @@ Use the same selectors for local files, directories and standard streams. The CL
 | [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [Check a citation before writing](pipeline.md#check-citation), [recover a lost response](recovery.md) and look up a previous operation with `status` or `io_status` |
 | [v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8) | Locate code with `search --glob`, scope substitutions to original lines and [review edits across files](pipeline.md#group-review) with automatic readback |
 
+</details>
+
 ## First session with an agent
 
-In the portable folder, open PowerShell. Read the short reference, then one full command page. For client setup use only the last command. It prints settings that contain local paths.
+Use PowerShell at the kit root. The first two commands look up syntax. For client setup, use just the last command. Its output includes local paths.
 
 ```powershell
 .\spanpaw.exe help --agent
@@ -26,9 +46,13 @@ In the portable folder, open PowerShell. Read the short reference, then one full
 
 CLI paths start in the current directory unless you specify `--root DIR`. MCP paths start at the granted folder. In this example, `examples/traffic.xlsx` becomes `traffic.xlsx` in MCP. Restart after changing the configuration. Read [editing and recovery](#guarded-edits) before granting write access.
 
-Check `state` first. On `more`, reuse the same selection and pass `next` unchanged as `--cursor`. A partial scan only supports claims about what was checked. Verify the scope, omissions and `exact` before reporting no matches. See [worked examples](agent-use.md).
+Check `state`. For ordinary pages with `more`, pass `next` as `--cursor` with the same selection. For a log poll, use `checkpoint` even on `more`. Before reporting no matches check the chosen scope, omissions and `exact`. A partial scan only covers the examined input. See [worked examples](agent-use.md).
+
+**Which version goes where?** A directory search returns a top-level `version` for its candidate set. Use a hit’s own `version` for that file. Guard copied ranges with `--if-source-version` and the destination being replaced with `--if-version`. To bind an approval to its preview, keep the original arguments and pass `--if-plan`.
 
 Jump to the [command and option reference](#option-reference) to look up an option.
+
+<a id="first-run"></a>
 
 ## First run
 
@@ -62,6 +86,8 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 ```
 
 Each create operation commits separately. Use a fresh destination to repeat the example. An existing destination returns `EXISTS`. If the observed log version changes before the context copy, the version guard stops the operation.
+
+<a id="positions"></a>
 
 ## Select a resource and position
 
@@ -112,6 +138,8 @@ Text views recognize UTF-8 and marked UTF-16LE or UTF-16BE. Inspect a file to se
 - Keep `packed` and `compact` unchanged when resuming. Reassemble a fragmented JSON string or array before interpreting it. For totals use `--count`. Skip packing for one short result, snippets, context, whole files and document positions. Byte diff has its own `--packed` layout.
 
 For a search, `columns` is `["line","start","end","value"]` here. The first three values are `[4,74,140]`. The range `[74,140)` covers line 4 including its terminator. `value` holds the text without that terminator. To request an excerpt or surrounding lines, drop `--packed` and use `--snippet` or `--first --context`.
+
+<a id="whole"></a>
 
 ### Choose between the complete source and extracted text
 
@@ -220,6 +248,8 @@ Only request the original image if authorized to send it. The image block keeps 
 
 `inspect`, `read` and `search` take 1–64 local paths. Pass a `resource` array over MCP. Items retain input order and share the reply cap, 32 KiB by default. Common options apply to each file. Check each item independently. The batch has no cross-file snapshot. Any incomplete item gives a top-level `partial`. Keep successful items, resume each path carrying `next` on its own with the same selection and handle errors individually. Invalid arguments or an insufficient shared budget may fail the entire request. Use single-file calls for cursors, bookmarks, scan caps, streams, images, previews and OCR.
 
+<a id="tree"></a>
+
 ### Search a source tree and keep the location · v0.9.8
 
 ```powershell
@@ -234,6 +264,8 @@ The first call finds line 2 in two files, with neighboring lines. The second ret
 - Results are ordered by root-relative path, then original line number. `files` counts candidates. `--count` counts matching lines across the tree. `at.path` is relative to the granted root. Use the individual hit's `version` for that file's `--if-version`. The envelope `version` binds the candidate list and their versions. Use ordinary results if you need those individual versions later, as `--packed` omits them.
 - Resume with the same selection and `--cursor`. Restart after a change to the manifest or file versions. Ignore files and selected files share the scan cap. Neither `partial` nor `exact:false` proves absence. Limits per request are 4,096 selected files, 50,000 directory entries, 16 MiB of names, 64 levels, and 1 MiB or 4,096 lines of ignore rules. Narrow the directory or glob if necessary.
 
+<a id="matched-lines"></a>
+
 ### Replace a literal on the lines you found
 
 ```powershell
@@ -246,6 +278,8 @@ The CLI accepts a trusted directory search reply from stdin (`-`) or a UTF-8 JSO
 Use one complete page from a fresh search. A page with `continued:true` omits earlier hits, even at `state:done`. Start again without `--cursor` and raise `--limit` or narrow the search. Only the supplied rows are selected. Use a [structured plan](pipeline.md#group-review) for JSON nodes or CSV conditions. [Limits and approval](pipeline.md#search-to-edit)
 
 **Check references when renaming code.** A Rust search for `unknown()` finds calls with parentheses but misses a function passed as `.ok_or_else(Fault::unknown)`. A `verified` receipt confirms that the written bytes match the preview. Use a language service for symbol renames, or check other references and run the compiler and tests.
+
+<a id="documents"></a>
 
 ### Excel, slides and archives
 
@@ -290,6 +324,8 @@ This MCP call uses `examples` as its root. Default field discovery treats the fi
 `.ipynb`, `.geojson` and `.har` use the standard JSON view with `--path`, `--array` and field discovery. SpanPaw never executes notebooks, renders maps or replays requests. The 32 MiB cap applies to the source document. Use `--view lines` or `--view bytes` for slices. Strict JSON rejects comments and trailing commas. Use lines for YAML, TOML and JSONC.
 
 If `truncated=true`, `truncation_reasons` can include `budget`, `array_limit`, `field_limit`, `path_limit` or `depth_limit`. A larger reply can help only with `budget`. A tight cap can omit the reasons. Always check `truncated`. A result with `coverage=document` can still omit paths.
+
+<a id="fields"></a>
 
 ## Discover fields and choose how much data to return
 
@@ -370,6 +406,8 @@ Use `--first` for one example or a presence check. In MCP, set `"first":true` on
 
 A successful page includes `first:true`. With `state=done`, a hit proves presence only. Later records can contain more hits or errors. An empty completed selection establishes absence within the requested range. `partial` never proves absence. A large first match can have multiple fragments. Keep `--first` when resuming them. Use `--limit 1` for a one-item **page** with a possible next result, or omit both flags when checking uniqueness. Pagination may need to scan to the end to find out whether another match exists.
 
+<a id="copy-records"></a>
+
 ## Save a complete record and return just a few fields in one call
 
 ```powershell
@@ -407,6 +445,8 @@ $length = $at.end - $at.start
 - Coordinates count original bytes from zero. The end is exclusive. Line endings, field quoting and embedded newlines are included. A leading BOM belongs to the first physical line or JSONL record. CSV and TSV headers are outside the first data row.
 - `fragment.at` identifies the full source range. `fragment.offset` counts bytes within the serialized item. Bytes already have positions. Directory entries have no byte range. JSON nodes accept `--offsets`.
 - Keep `--offsets` unchanged across cursor requests. For disjoint matches, use one filtered copy or copy each interval separately. A byte transfer receipt describes the range and source version. For unmarked UTF-16 excerpts, reuse the original encoding from `inspect`.
+
+<a id="paging"></a>
 
 ## Pagination and budgets
 
@@ -596,6 +636,8 @@ Pass `--idempotency-key KEY` and `--receipt-dir DIR` on an approved file mutatio
 
 All positions address one original. Byte ranges are zero-based and end-exclusive. For example, `[{"bytes":"0:2","text":"OK"},{"bytes":"8:9","text":"1"}]`. Use verified raw bytes. Existing input limits apply. Never combine positions from different versions.
 
+<a id="document-edits"></a>
+
 ### Documents, images and archives
 
 Read the relevant range first. Use `inspect PATH --edit-hints` or pass `edit_hints:true` to an authorized `io_inspect` to get a content-free preview template. Substitute the intended selector and values. Start with `--dry-run`. Add `--show-changes` only when snippets are safe to share. Review the plan, remove both preview switches and pass the returned `plan` via `--if-plan`. Keep all other selectors and paths identical. The template does not establish access, font support or file protection status.
@@ -662,6 +704,8 @@ The output extension determines encoding. JPEG `quality` accepts 1 to 100 and de
 - `offset_basis:"member"` indicates member-relative coordinates. An edit accepts the outer version or the most recent read version for this exact member. The backup and the commit receipt's `version` refer to the entire archive. Other entries retain their contents while the archive itself is rebuilt. `--max-scan-bytes` covers the archive and the member's expanded bytes.
 - Each native input, output and expanded member is limited to 32 MiB. Office XML has a 32 MiB per-part and 64 MiB aggregate cap. These tools cannot guarantee erasure. Old content may survive in other parts, shared strings, comments or backups.
 - In a portable kit run `python -B tools/check_document_edits.py $sp`. Install python-docx, openpyxl, python-pptx, pypdf, pypdfium2 and Pillow and add `--independent` to verify parsing, formulas, pixels and unchanged PDF page rendering.
+
+<a id="mcp"></a>
 
 ## MCP setup
 
@@ -793,6 +837,8 @@ The command prints a launch configuration. Omit `--print-config` to serve stdio.
 - This profile adds one independent read to the ordinary session. It accepts shallow single-path `io_inspect` and plain single-path `io_read` with `full`, `lines` or `bytes` and a reply cap up to 64 KiB. A small reply can still require a long scan. The flag gives no latency guarantee. In v0.9.5 that includes an eligible line selection with `packed:true`, for example `{"resource":"build.log","lines":"2-4","packed":true,"compact":true}`.
 - The regular worker keeps queries, searches, multi-file batches, documents and plans in order. It can have one message waiting. Extra work can block input until a slot opens. Results are whole JSON lines. Normal EOF drains accepted work.
 - The default server remains ordered. This mode cannot be combined with `--write-root` or `--allow-edit`. [Independent counts inside a plan](pipeline.md#shared-counts) can overlap without this switch. Results, failures and commits follow plan order. The server does not add a cancellation API or create a shared snapshot across requests. [Timing and raw results](benchmarks.md#overlap)
+
+<a id="states"></a>
 
 ## States and recovery
 

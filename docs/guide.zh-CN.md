@@ -4,6 +4,24 @@
 
 SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按命令运行，MCP 复用常驻进程。基础读写无需模型密钥、外部服务或 Python。
 
+## 从手上的任务开始
+
+已知文件和位置时，直接给出选区。表格列名或文件能力不确定时，先问 `inspect`。如果只想照着跑一遍，下面的[五分钟试用](#first-run)从一份六行日志开始。
+
+| 你手上有什么 | 先做什么 |
+| --- | --- |
+| 路径、页码、单元格或一组文件 | [按位置读](#positions)。原始内容和文档正文见[完整读取](#whole)。 |
+| 报错关键词或一组源码 | [查目录](#tree)，记录每条命中的文件版本。需要改动时[只改命中行](#matched-lines)。 |
+| 归档、工作簿、配置或表格 | [选成员与工作表](#documents)，再[看字段、筛选、分组](#fields)或[复制原文](#copy-records)。 |
+| 输出放不下，或文件还在增长 | [普通分页与预算](#paging)用 `next`。轮询[新增日志](#log-polling)用 `checkpoint`。 |
+| 需要修改、另存或恢复 | [预览到恢复](#guarded-edits) · [文档和图片编辑](#document-edits) · [整组审批](pipeline.zh-CN.md#group-review) · [断线后核验](recovery.zh-CN.md) |
+| 接入 AI 助手 | [最小授权](#mcp) · [交付示例](agent-use.md) · [错误和恢复](#states) · [命令与参数速查](#option-reference) |
+
+更多[按任务组织的完整命令](recipes.zh-CN.md)包括无表头 CSV、Notebook、扫描 PDF、乱码、部分结果和二进制校验。
+
+<details>
+<summary>使用旧版本时，怎样判断某个功能是否可用？</summary>
+
 | 先检查 `spanpaw --version` | 可用入口 |
 | --- | --- |
 | [v0.7.1 旧预览版](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.7.1) | CLI、只读 MCP、可授权的写入和编辑。Agent 帮助有 15 个模板 |
@@ -14,9 +32,11 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [写入前核对引用位置](pipeline.zh-CN.md#check-citation)，[断线后查回执](recovery.zh-CN.md)，用 `status` 或 `io_status` 核对目标 |
 | [v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8) | 用 `search --glob` 在目录中定位源码，按原件行号批量替换，用[一份计划审批多文件修改](pipeline.zh-CN.md#group-review)并自动回读 |
 
+</details>
+
 ## Agent 首次使用
 
-在便携目录打开 PowerShell。先读命令速查，再按任务查看一条完整帮助。接入客户端时只需运行最后一行，它会打印配置，包含本机路径。
+便携包里用 PowerShell 执行。需要了解用法时先看前两条。接入客户端时只需运行最后一条，它会打印含本机路径的配置。
 
 ```powershell
 .\spanpaw.exe help --agent
@@ -26,9 +46,13 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 
 CLI 从当前目录解析路径，可用 `--root DIR` 限定范围。MCP 从授权目录解析路径。上面的配置中，`examples/traffic.xlsx` 对应 `traffic.xlsx`。配置更新后请重启服务。请先阅读[修改和恢复](#guarded-edits)，再授权写入。
 
-每次先看 `state`。`more` 时保持选择不变，把 `next` 原样传给 `--cursor`。`partial` 只能说明已确认的部分。只有检查了目标范围、未读内容和 `exact`，才能断言没有匹配。更多[实操示例](agent-use.md)。
+先看 `state`。普通页面返回 `more` 时，保持选区不变，把 `next` 原样传给 `--cursor`。轮询追加日志时，即使返回 `more` 也用 `checkpoint` 继续。报告零命中前，核对所选范围、遗漏和 `exact`。`partial` 只能说明已检查的部分。更多[实操示例](agent-use.md)。
+
+**同一个版本号该用在哪？** 目录搜索的顶层 `version` 表示整组候选文件。编辑一份文件时，用该命中项的 `version`。从位置复制原文时用 `--if-source-version`，替换目标时用 `--if-version`。需要防止源文件在审批期间变化时，保留原参数并提交 `--if-plan`。
 
 按参数查命令可跳到[命令与参数速查](#option-reference)。
+
+<a id="first-run"></a>
 
 ## 五分钟试用
 
@@ -62,6 +86,8 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 ```
 
 每次新建独立提交。请使用新目录名重复试验。同名目标会返回 `EXISTS`。如果日志在检查和复制之间发生了可检测的变化，写入 `incident/context.log` 时就会报告版本冲突。
+
+<a id="positions"></a>
 
 ## 选择资源和位置
 
@@ -112,6 +138,8 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 - 续读时保持 `packed` 和 `compact` 不变。分片的 JSON 字符串或数组要拼完整再解析。只需要总数用 `--count`。只读一条短记录、片段、上下文、完整文件或文档位置时，省去打包。字节差异的 `--packed` 有自己的布局。
 
 搜索也可将多次命中的行和字节位置一起打包。上例的 `columns` 为 `["line","start","end","value"]`。首项的前三个值是 `[4,74,140]`。区间 `[74,140)` 覆盖第 4 行和行尾，`value` 仅含正文。要看命中附近的几个字符或上下文，去掉 `--packed` 后用 `--snippet` 或 `--first --context`。
+
+<a id="whole"></a>
 
 ### 读完整原文，还是提取文档里的文字？
 
@@ -220,6 +248,8 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 
 `inspect`、`read`、`search` 接收 1–64 个本地路径。MCP 使用 `resource` 数组。结果与输入同序，所有子项共用回复限额，默认 32 KiB。普通选项相同，每项单独检查。批量读取没有跨文件快照。若任一项未完成，顶层返回 `partial`。保留已成功的子项，对带 `next` 的项按原条件单独续读，错误项单独处理。协议或整体预算错误可能使整个请求失败。游标、书签、扫描限额、标准流、原图、预览和 OCR 用单文件请求。
 
+<a id="tree"></a>
+
 ### 目录里找代码，保留可复查的位置 · v0.9.8
 
 ```powershell
@@ -234,6 +264,8 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 - 文件按根目录相对路径排序，文件内按原始行号排序。`files` 是候选文件数，`--count` 是命中行总数。`at.path` 相对于授权根目录。普通命中的 `version` 用于该文件的 `--if-version`，顶层 `version` 绑定整份候选清单和各自版本。`--packed` 省略逐文件版本，后续若需按版本修改请使用普通结果。
 - 翻页要保留全部选择条件并传回 `--cursor`。候选清单或版本改变时重新搜索。扫描上限由所有目录规则与选中文件共享。`partial` 或 `exact:false` 不能证明没有其他命中。每次最多 4,096 份候选文件、50,000 个目录条目、16 MiB 名称、64 层目录、1 MiB 和 4,096 行忽略规则。超限时缩小目录或模式。
 
+<a id="matched-lines"></a>
+
 ### 只在搜到的行里替换
 
 ```powershell
@@ -246,6 +278,8 @@ $hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --
 只接受从头搜索的一张完整结果页。带 `continued:true` 的续页即使为 `state:done` 也不含此前的命中。请去掉 `--cursor`，调大 `--limit` 或缩小搜索范围。只会修改报告中列出的行。目标是 JSON 节点或 CSV 条件时，用[结构化计划](pipeline.zh-CN.md#group-review)。[查看限制和批准方式](pipeline.zh-CN.md#search-to-edit)
 
 **改函数名要再检查引用。** 例如搜索 Rust 的 `unknown()` 可以找到带括号的调用，却会漏掉 `.ok_or_else(Fault::unknown)` 这样的函数引用。回执中的 `verified` 表示落盘字节和预览结果相符。要确认符号引用完整，请用语言服务改名，或补查引用并运行编译和测试。
+
+<a id="documents"></a>
 
 ### Excel、幻灯片和压缩包
 
@@ -290,6 +324,8 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 `.ipynb`、`.geojson` 和 `.har` 使用标准 JSON 视图，支持 `--path`、`--array` 和字段发现。不会执行 Notebook、渲染地图或回放网络请求。32 MiB 上限按原文档字节计算，改用 `--view lines` 或 `--view bytes` 可分段读取。JSON 解析不接受注释和尾随逗号。YAML、TOML、JSONC 可按行查看。
 
 若 `truncated=true`，`truncation_reasons` 可能包含 `budget`、`array_limit`、`field_limit`、`path_limit` 或 `depth_limit`。只有 `budget` 可能因增加回复额度而缓解。极小的预算下原因列表可能省略，仍应检查 `truncated`。`coverage=document` 表示检查了这份文档，不保证列出每条路径。
+
+<a id="fields"></a>
 
 ## 先看字段，再决定要传回多少数据
 
@@ -370,6 +406,8 @@ MCP 示例以 `examples` 为根目录。默认读取表头会把第一条记录�
 
 响应会带上 `first:true`。此时 `state=done` 且有命中，说明已找到一条，后面仍可能有其他命中或错误。完整查询返回空数组，才能确认指定范围内没有命中。`partial` 无法证明没有命中。首条超长时可能分成多页，续读时保留 `--first`。若还想逐条翻页，请用 `--limit 1`。若要检查唯一性，去掉这两个选项并核对完成状态与项目数。分页为了确认有无下一条，可能扫描到文件末尾。
 
+<a id="copy-records"></a>
+
 ## 一次调用，保存完整记录并只返回几个字段
 
 ```powershell
@@ -407,6 +445,8 @@ $length = $at.end - $at.start
 - 坐标按源文件字节从 0 计算，含起点、不含终点。保留行尾、引号和字段内部的换行。文件开头的字节序标记归入首个物理行或首条 JSONL 记录。CSV 和 TSV 数据记录不含表头。
 - 分片响应的 `fragment.at` 表示完整原文位置，`fragment.offset` 是序列化项目内部的字节。字节视图本身已有位置，目录项没有原文字节范围。JSON 节点支持 `--offsets`。
 - 续读时保持 `--offsets` 不变。分散的命中可用同一筛选条件整批保存，或按各自范围分别复制。纯字节复制回执记录来源、版本和范围。对于没有字节序标记的 UTF-16 片段，重读时显式传原编码。
+
+<a id="paging"></a>
 
 ## 分页和预算
 
@@ -596,6 +636,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 
 批量坐标都相对于同一原件，字节范围从零开始、右端不含。示例 `[{"bytes":"0:2","text":"OK"},{"bytes":"8:9","text":"1"}]`。只对已确认的原始字节使用这些坐标。现有输入上限仍有效。不要把不同版本的坐标合并。
 
+<a id="document-edits"></a>
+
 ### 文档、图片和压缩文件
 
 先读目标范围。对某个路径执行 `inspect PATH --edit-hints`，或在授权的 `io_inspect` 传 `edit_hints:true`，得到不含文件正文的预览模板。模板里的坐标和值只是示例，需要用读到的目标替换。先用 `--dry-run`，允许披露原文时才加 `--show-changes`。确认后去掉两个预览选项，把回执中的 `plan` 作为 `--if-plan`，其他选择和路径保持不变。模板无法判断每个文件的字体、保护状态或权限。
@@ -662,6 +704,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - `offset_basis:"member"` 表示成员内坐标。编辑时可使用原包版本，或同一成员的最新读取版本。`backup` 和提交回执的 `version` 指向整个压缩包。其他成员内容不变，压缩包本身会重新生成。`--max-scan-bytes` 计入原包和所读取成员的展开字节。
 - 以上文档、图片和压缩容器的输入与结果各限 32 MiB，单个展开成员限 32 MiB。Office 单个 XML 部件最多 32 MiB，累计最多 64 MiB。替换操作不能用于安全抹除，文件中可能仍有历史内容、共享字符串、批注或其他可恢复数据。
 - 在便携包中运行 `python -B tools/check_document_edits.py $sp` 即可复验。安装 python-docx、openpyxl、python-pptx、pypdf、pypdfium2 和 Pillow 后加 `--independent`，还会核对解析、公式、目标像素和未改页的渲染结果。
+
+<a id="mcp"></a>
 
 ## MCP 接入
 
@@ -793,6 +837,8 @@ $steps | & $sp edit examples/settings.json --edits - --dry-run --show-changes
 - 普通任务运行期间，可额外执行一个单路径的简单 `io_inspect` 或 `io_read`。读取使用 `full`、`lines` 或 `bytes`，回复上限不超过 64 KiB。小回复也可能需要长时间扫描，无法保证一定先返回。 v0.9.5 也支持符合条件的打包行选择，例如 `{"resource":"build.log","lines":"2-4","packed":true,"compact":true}`。
 - 查询、搜索、多文件批次、文档解析、流水线仍由原来的工作线程依次执行。该线程处理一条请求时最多再排队一条，排满会暂停接收后续输入。回复按完整 JSON 行写出。输入正常结束时，会处理完已接收的请求。
 - 默认配置保留顺序。这个选项不能与 `--write-root` 或 `--allow-edit` 同用。[计划内的独立计数](pipeline.zh-CN.md#shared-counts)无需这个开关就可能同时读取。结果、错误和提交仍依照计划顺序确认。没有额外的取消接口，也不提供多个请求共用的文件快照。[实测及原始结果](benchmarks.md#overlap)
+
+<a id="states"></a>
 
 ## 状态和恢复
 
