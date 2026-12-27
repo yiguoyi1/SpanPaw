@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8">v0.9.8</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-source.zip">Source</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9">v0.9.9</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-source.zip">Source</a>
 </p>
 
 # SpanPaw user guide
 
 SpanPaw gives you and your AI assistant local access to files, directories and standard streams. **Edit only matched lines** or trace a cell in a **zipped workbook** to the original log entry, keeping its position and version. One Rust binary provides the CLI and MCP server. Basic file tasks need no Python or API key.
 
-**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SHA256SUMS)
+**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS)
 
 The binary has no publisher signature. Verify the download source and hash, then extract the ZIP to a new directory. Open PowerShell in the `SpanPaw` folder. The CLI runs offline.
 
@@ -87,10 +87,10 @@ Try these on the bundled files. The `write` and `edit` examples use `--dry-run` 
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.9.8-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.9-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -112,7 +112,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` to check the version. This kit reports `spanpaw 0.9.8`.
+On macOS or Linux use `./target/release/spanpaw`. On Windows replace `.\spanpaw.exe` below with `.\target\release\spanpaw.exe` after building. Extract kit upgrades to a fresh directory. Run `.\spanpaw.exe --version` to check the version. Expect `spanpaw 0.9.9`.
 
 </details>
 
@@ -195,6 +195,17 @@ For a known bulk replacement, use `--summary` on group preview and approval to c
 </p>
 
 **Request 20 returned HTTP 503.** Page 2 of the PDF, slide 3, `Requests!C22` and log line 21 all point to the same incident. Excel has a header, so its row numbers run one ahead.
+
+**Have a cell reference like `Requests!C22`?** Try either command in the v0.9.9 kit. The first reads the cited value. The second finds all failed web requests inside the ZIP.
+
+```powershell
+.\spanpaw.exe read examples/incident.zip --cells Requests!C22
+.\spanpaw.exe query examples/incident.zip --sheet Requests --where service=web --where "status>=500" --select request,status
+```
+
+The first returns `503`. The second returns just row 22 with `request=20` and `status=503`. Both replies identify `reports/traffic.xlsx`, the sheet and the same version. Specify `--member` for multiple workbooks and for edits.
+
+**Need a row number first?** Query the standalone workbook in the kit.
 
 ```powershell
 .\spanpaw.exe query examples/traffic.xlsx `
@@ -352,6 +363,7 @@ MCP does not accept standard streams (`-`). Remote URLs are unsupported. Structu
 
 - **Review a setting** Line 1 changes from `workers=2` to `workers=4`. Line 3 has `retry=1` on the right only.
 - **Locate changed bytes** The default compares bytes at the same offsets. `[8,9)` holds `2 → 4`. Only the right side has data at `[22,30)`. Decode `left_b64` and `right_b64` separately. An insertion can shift later bytes and produce more differences.
+- **Confirm a match** With standalone `diff` or `io_diff`, the selected range matches in this view only if `items` is empty on every page and the final `state` is `done`. A `partial` scan is inconclusive.
 
 ### Filter, group and rank
 
@@ -379,6 +391,8 @@ Of six failures, `api` has three and `worker` two. The remaining request is in `
 
 The first plan returns **6, 2 and 1**. The second checks JSONL, gzip, Excel and an archived workbook for **one** web failure each. Matching counts establish a total. To verify the actual source record, [check the citation before saving](#proof).
 
+In the first plan, the top-level `"return":["failed","recent","web"]` selects all three results. Omit it and the plan still runs all three steps, returning only the last result, `web`, on success.
+
 <details>
 <summary>Headerless CSV, notebook code and an unknown JSON array index</summary>
 
@@ -392,6 +406,8 @@ The first plan returns **6, 2 and 1**. The second checks JSONL, gzip, Excel and 
 ```
 
 CSV and TSV use the first record as column names by default. **If a header is uncertain and values may be sensitive, start with `inspect FILE --fields --no-header`.** You get names like `col1` and `col2`. Switch to real column names once you confirm the header. Inspection and counts expose `header` and `delimiter`. A `delimiter_hint` suggests a separator without switching it. An exact count applies to the chosen settings.
+
+You can reopen a CSV/TSV row export saved as `.dat` using the receipt’s `format`, `delimiter` and `encoding` (UTF-8 if omitted). Reserve `.gz` for gzip data. For `header:false` use `--no-header`. Add `--bom-as-data` when the receipt also says `bom_as_data:true` to keep the first character. Check the output `version`.
 
 ### Can you read code without the notebook outputs?
 
@@ -735,7 +751,7 @@ Give the first commit a separate `--receipt-dir` and a unique `--idempotency-key
 <details>
 <summary>Discard one reply and look up the same key</summary>
 
-**v0.9.8** · Put a copy of `spanpaw.exe` in an empty directory. This PowerShell example discards the append reply, looks up the key and repeats the request. Both folders are new for this example.
+**v0.9.9** · Put a copy of `spanpaw.exe` in an empty directory. This PowerShell example discards the append reply, looks up the key and repeats the request. Both folders are new for this example.
 
 ```powershell
 New-Item -ItemType Directory -Path work,receipts -ErrorAction Stop | Out-Null
@@ -811,7 +827,7 @@ Expect `count=1`, `ranges=1` and `bytes=66` in `results.hits`. An empty `committ
 
 > Which web request failed? Check the report, the archived workbook and the log. Cite the page, cell, line and original byte range. Leave all files unchanged.
 
-- **CLI** Run `.\spanpaw.exe help --agent` for 20 templates. Ask for a specific command's details with `.\spanpaw.exe edit --help`.
+- **CLI** Run `.\spanpaw.exe help --agent` for working examples. `.\spanpaw.exe query --help` lists all query options. `.\spanpaw.exe help --agent query --where` shows just the filter syntax.
 - **Skill** Copy the whole [`query-local-files`](skills/query-local-files/SKILL.md) directory into your project's `.agents/skills/`. Keep `agents` and `references` and supply a trusted executable or MCP connection. The portable kit already includes a project copy.
 - **MCP** Install the read-only MCPB or print your client's configuration. When rooted at `examples`, use `traffic.xlsx` as the tool argument.
 
@@ -904,7 +920,7 @@ The first call returns `first_line=2` and three strings. Add the zero-based inde
 | Reuse ranges, verify exports, combine counts or review edits across files | `pipeline` | `io_pipeline` |
 | Look up a receipt by key and optionally check a target or backup (v0.9.7) | `status` | `io_status` |
 | Serve local tools under explicit grants or print client settings | `mcp` | — |
-| Inspect one command or use help --agent for the short reference | `help` | — |
+| Use help --agent for examples. Append a command and optionally one flag | `help` | — |
 
 <!-- /spanpaw:commands -->
 

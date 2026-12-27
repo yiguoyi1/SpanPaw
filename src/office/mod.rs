@@ -3,8 +3,10 @@
 pub(crate) mod change;
 mod package;
 mod sheet;
+pub(crate) use sheet::normalize_cells;
 mod slides;
 mod xml;
+pub(crate) use xml::{Alternatives, MC};
 
 use crate::{
     budget::Budget,
@@ -19,7 +21,7 @@ use std::path::Path;
 pub(crate) const MAX_SHEET_NAME: usize = 1024;
 
 fn bad() -> Fault {
-    Fault::data("Invalid or incomplete Office XML package. Use a valid, unencrypted XLSX or PPTX, or read the original bytes.")
+    Fault::data("Invalid or incomplete Office XML package. Use a valid, unencrypted XLSX or PPTX.")
 }
 pub fn format(name: &str) -> Option<&'static str> {
     let ext = Path::new(name).extension()?;
@@ -34,6 +36,9 @@ pub fn format(name: &str) -> Option<&'static str> {
 pub fn validate(req: &Request) -> Result<()> {
     if req.s("sheet").is_some() || req.s("cells").is_some() {
         let view = req.selection()?.map(|p| p.0).or(req.s("view"));
+        if req.table_options() {
+            return Err(Fault::arg("Omit CSV options for an XLSX worksheet."));
+        }
         if req.s("sheet").is_some_and(str::is_empty)
             || req.args.contains_key("full")
             || req.args.contains_key("ocr")
@@ -54,7 +59,15 @@ pub fn view(req: &Request, requested: Option<&str>) -> Result<Option<&'static st
     if !matches!(req.op, Op::Read | Op::Sample | Op::Query | Op::Search) {
         return Ok(None);
     }
-    let format = format(req.logical_name());
+    // An explicit worksheet selector fixes the view before the ZIP is read.
+    // Member selection still has to prove the workbook exists and is unique.
+    let worksheet = req.s("sheet").is_some() || req.s("cells").is_some();
+    let format = if worksheet && req.member().is_none() && crate::archive::plain_zip(req.resource())
+    {
+        Some("xlsx")
+    } else {
+        format(req.logical_name())
+    };
     let view = match requested {
         Some("slides") => Some("slides"),
         Some("sheets") if matches!(req.op, Op::Read | Op::Sample) => Some("sheets"),
@@ -68,12 +81,17 @@ pub fn view(req: &Request, requested: Option<&str>) -> Result<Option<&'static st
         },
         _ => None,
     };
-    if (req.s("sheet").is_some() || req.s("cells").is_some())
-        && !matches!(view, Some("cells" | "records"))
-    {
+    if worksheet && !matches!(view, Some("cells" | "records")) {
         return Err(Fault::arg("Use sheet and cells with XLSX files."));
     }
     if let Some(v) = view {
+        if req.packed() && matches!(v, "cells" | "sheets") {
+            return Err(Fault::arg(if req.mcp.is_some() {
+                "Use packed with view records for XLSX rows. Omit cells or omit packed."
+            } else {
+                "Use view records (--view records) with packed for XLSX rows. Omit cells or omit packed."
+            }));
+        }
         if req.resource() == "-"
             || req.s("as").is_some()
             || req.encoding.is_some()
@@ -127,19 +145,13 @@ pub fn read(
     span: Span,
 ) -> Result<DocumentReply> {
     let page = Page::new(req, budget, view, input.version.as_deref(), None)?;
-    let data = match load(req, input) {
-        Err(e) if e.code == "SCAN_LIMIT" && (req.aggregate()) => {
-            return page
-                .partial_count(req.group_field(), None)
-                .map(DocumentReply::Items);
-        }
-        result => result?,
-    };
+    // Common read handling validates predicates before returning a partial count.
+    let data = load(req, input)?;
     if view == "slides" {
         return slides::read(cache, &data, req, page, span);
     }
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        sheet::read(cache, &data, req, page, view, span).map(DocumentReply::Items)
+        sheet::read(cache, &data, req, page, view, span)
     }))
     .map_err(|_| bad())?
 }

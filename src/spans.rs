@@ -2,7 +2,7 @@
 //! constructor accepts offsets from the wire. Coalesce neighbours, never gaps.
 use crate::{
     contract::{Op, Request, Span},
-    delimited::Dialect,
+    delimited::{Dialect, RecordJoins},
     encoding::Encoding,
     error::{Fault, Result},
     line_scan::LineScan,
@@ -19,20 +19,40 @@ use serde_json::{json, Value};
 const SEEK_GAP: u64 = 16 * 1024;
 
 /// Facts lost when a span no longer carries its original BOM, header or
-/// filename. They travel only with a version-checked output in this plan.
+/// filename. The plan reuses these only after checking the output version.
+/// Standalone exports report the same settings for a later process.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Reopen {
+    // A marker at an interior source offset is data, even at byte zero of a copy.
+    pub starts_in_data: bool,
+    first_row_marker: bool,
     encoding: Option<Encoding>,
     records: Option<&'static str>,
     table: Option<Dialect>,
 }
 
 impl Reopen {
-    pub fn for_records(req: &Request, kind: &'static str) -> Self {
+    pub fn for_text(encoding: Option<Encoding>) -> Self {
         Self {
+            encoding,
+            ..Self::default()
+        }
+    }
+
+    pub fn for_records(req: &Request, kind: &'static str) -> Self {
+        let mut table = Dialect::for_format(kind, req);
+        // Direct exports omit the header unless requested. A record edit keeps it.
+        if let Some(t) = &mut table {
+            if req.op == Op::Write {
+                t.header = req.args.contains_key("include_header");
+            }
+        }
+        Self {
+            starts_in_data: false,
+            first_row_marker: false,
             encoding: req.encoding,
             records: Some(kind),
-            table: Dialect::for_format(kind, req),
+            table,
         }
     }
 
@@ -59,6 +79,30 @@ impl Reopen {
             }
         }
     }
+    /// Describe the output dialect even when the bytes cannot identify it.
+    pub fn describe_export(
+        mut self,
+        encoding: Encoding,
+        starts_in_data: bool,
+        head: &[u8],
+        tail: &[u8],
+        receipt: &mut Value,
+    ) {
+        if self.table.is_none() {
+            if self.records.is_none()
+                && starts_in_data
+                && crate::delimited::starts_with_marker(head, tail)
+            {
+                receipt["bom_as_data"] = true.into();
+            }
+            return;
+        }
+        self.encoding = Some(encoding);
+        self.starts_in_data = starts_in_data;
+        self.first_row_marker = starts_in_data && crate::delimited::starts_with_marker(head, tail);
+        self.describe(receipt);
+    }
+
     pub fn describe(self, receipt: &mut Value) {
         if let Some(enc) = self.encoding.filter(|e| *e != Encoding::Utf8) {
             receipt["encoding"] = enc.name().into();
@@ -67,16 +111,21 @@ impl Reopen {
             table.describe(receipt);
             receipt["format"] = self.records.into();
         }
+        if self.starts_in_data && self.first_row_marker && !self.table.is_some_and(|t| t.header) {
+            receipt["bom_as_data"] = true.into();
+        }
     }
 }
 
 pub(crate) struct SpanSet {
     reopen: Reopen,
+    joins: RecordJoins,
     pub source: String,
     pub version: String,
     changed: Option<(i64, i64)>,
     pub count: u64,
     header: u64,
+    literal_header_marker: bool,
     bytes: u64,
     ranges: Vec<Span>,
     copy: Option<Box<[u8]>>,
@@ -139,6 +188,7 @@ impl SpanSet {
     ) -> Result<Self> {
         let mut set = Self {
             reopen: Reopen::default(),
+            joins: RecordJoins::default(),
             source: req.resource().to_owned(),
             version: input.version.clone().ok_or_else(Fault::denied)?,
             changed: if slots.is_some() {
@@ -148,6 +198,7 @@ impl SpanSet {
             },
             count: 0,
             header: 0,
+            literal_header_marker: false,
             bytes: 0,
             ranges: Vec::new(),
             copy: None,
@@ -181,17 +232,22 @@ impl SpanSet {
             None
         };
         set.reopen.records = kind;
+        set.reopen.starts_in_data = input.starts_in_data;
         if kind == Some("json") {
             set.document(req, input, &mut slots, &mut copy)?;
             return Ok(set.retain(copy_left, copy.saved));
         }
         // The record parser validates an entire logical row (including
         // quoted newlines). count=true disables projection of matched values.
+        let enc = input.encoding()?;
         let mut rows = if let Some(kind) = kind {
             set.reopen.table = Dialect::for_format(kind, req);
             // Headerless tables peek and replay row one internally.
-            let rows = if copy.active() && set.reopen.table.is_some_and(|d| d.header) {
+            let rows = if copy_left.is_some() && set.reopen.table.is_some_and(|d| d.header) {
                 let (rows, head, tail) = input.capture_record(|r| Records::new(r, kind, req))?;
+                set.literal_header_marker =
+                    set.reopen.starts_in_data && crate::delimited::starts_with_marker(head, tail);
+                set.joins.push(enc, head, tail, false);
                 copy.header = head.len() + tail.len();
                 copy.append(head, tail);
                 rows
@@ -203,7 +259,6 @@ impl SpanSet {
         } else {
             None
         };
-        let enc = input.encoding()?;
         set.reopen.encoding = Some(enc);
         let contains = req.s("contains");
         let mut lines = LineScan::new(enc, contains, None);
@@ -213,6 +268,9 @@ impl SpanSet {
         if selection.is_none() {
             let count_only = slots.is_none() && !copy.active();
             let mut hit = |start: u64, data: &[u8], _: u64, n: u64| {
+                if set.count == 0 && kind.is_none() {
+                    set.reopen.first_row_marker = Encoding::marker(data).is_some();
+                }
                 set.push(
                     Span {
                         start,
@@ -240,6 +298,15 @@ impl SpanSet {
                 };
             }
         }
+        // An uncached copy may be replayed much later. Remember the first
+        // selected record's prefix while we still have its original bytes.
+        let exporting_table = copy_left.is_some() && set.reopen.table.is_some();
+        // Keep checking even if the copy cache fills or forwarding stops.
+        let single_column = exporting_table
+            && rows
+                .as_ref()
+                .and_then(Records::header)
+                .is_some_and(|h| h.len() == 1);
         while index < window.end {
             if rows.is_none() && (index < window.start || needle.is_some()) {
                 index = lines.skip(input, index, window, None)?;
@@ -264,9 +331,18 @@ impl SpanSet {
                 }
                 Ok(Record::Item(Value::Null))
             };
-            let event = if copy.active() {
+            let first_row =
+                set.count == 0 && (exporting_table || (kind.is_none() && copy_left.is_some()));
+            let event = if copy.active() || first_row || single_column {
                 let (event, head, tail) = input.capture_record(read)?;
                 if matches!(event, Record::Item(_)) {
+                    if single_column {
+                        set.joins.push(enc, head, tail, first_row);
+                    }
+                    if first_row {
+                        set.reopen.first_row_marker =
+                            crate::delimited::starts_with_marker(head, tail);
+                    }
                     copy.append(head, tail);
                 }
                 event
@@ -317,14 +393,12 @@ impl SpanSet {
         copy: &mut Capture<'_>,
     ) -> Result<()> {
         if req.s("rows").is_some() {
-            return Err(Fault::arg(
-                "Use path for a JSON node, or query with array for a count or one matching object.",
-            ));
+            return Err(req.json_rows_error());
         }
         let doc = crate::query::document::Document::read(input)?;
         self.reopen.encoding = input.known_encoding();
         if let Some(path) = req.s("path") {
-            let (start, raw) = doc.raw_node(path)?;
+            let (start, raw) = doc.raw_node(path, req)?;
             self.push(
                 Span {
                     start: start as u64,
@@ -401,7 +475,7 @@ impl SpanSet {
         if self.version != previous.version || self.changed != previous.changed {
             return Err(Fault::conflict());
         }
-        if self.ranges.is_empty() || self.ranges != previous.ranges {
+        if self.bytes == 0 || self.ranges.is_empty() || self.ranges != previous.ranges {
             return Err(Fault::new(
                 "RANGE_MISMATCH",
                 "Expected the same nonempty source ranges. Recheck the citation.",
@@ -425,14 +499,29 @@ impl SpanSet {
 
     pub fn reopen(&self, header: Option<bool>) -> Reopen {
         let mut layout = self.reopen;
+        if layout.encoding.is_some() && (self.header == 0 || header == Some(false)) {
+            layout.starts_in_data |= self.ranges.first().is_some_and(|s| s.start != 0);
+        }
         if let Some(table) = layout.table.as_mut() {
             table.header &= header != Some(false);
         }
         layout
     }
 
+    pub fn export_size(&self, header: Option<bool>) -> Result<u64> {
+        // Only headerless tables can be reopened with bom_as_data. Refuse
+        // just the writer that would publish a different column name.
+        if header != Some(false) && self.literal_header_marker {
+            return Err(Fault::data(
+                "A literal BOM at the start of this header would be misread on reopen. Use include_header:false to export the data rows.",
+            ));
+        }
+        self.joins.check(header != Some(false))?;
+        self.size(header)
+    }
+
     pub fn size(&self, header: Option<bool>) -> Result<u64> {
-        if self.count == 0 {
+        if self.bytes == 0 {
             return Err(Fault::new(
                 "MATCH_COUNT",
                 "No selected records. No file created.",
@@ -634,7 +723,9 @@ mod tests {
             version: String::new(),
             changed: None,
             reopen: Reopen::default(),
+            joins: RecordJoins::default(),
             header: 0,
+            literal_header_marker: false,
             count: 0,
             bytes: 0,
             ranges: vec![],

@@ -88,12 +88,12 @@ fn zip_data(src: Option<&[u8]>, name: &str, content: &[u8], replace: bool) -> Re
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
     let mut found = false;
-    if let Some(bytes) = src {
-        let mut zip = archive::open_zip(bytes)?;
+    let mut previous = src.map(archive::open_zip).transpose()?;
+    if let Some(zip) = &mut previous {
         if !replace && zip.len() >= 32768 {
             return Err(Fault::limit("ZIP entry count exceeds 32768."));
         }
-        let names = archive::Names::new(&mut zip, None, Some(name))?;
+        let names = archive::Names::new(zip, None, Some(name))?;
         let mut seen = HashSet::new();
         let wanted = name.to_lowercase();
         out.set_raw_comment(zip.comment().into());
@@ -162,9 +162,8 @@ fn zip_data(src: Option<&[u8]>, name: &str, content: &[u8], replace: bool) -> Re
         out.start_file(name, default).map_err(|_| bad())?;
         out.write_all(content)?;
     }
-    let bytes = out.finish().map_err(|_| bad())?.into_inner();
     // repack reopens the result once to validate both the directory and content.
-    Ok(bytes)
+    archive::finish_zip(out, previous)
 }
 
 fn repack(
@@ -197,6 +196,15 @@ fn repack(
 fn describe(req: &Request, name: &str, receipt: &mut Value) {
     receipt["resource"] = req.resource().into();
     receipt["member"] = name.into();
+    // Keep the reviewed selector. Gzip derives its logical name from the
+    // path, so reopening a renamed copy may need a different member.
+    if let Some(output) = req
+        .s("output")
+        .and_then(archive::gzip_name)
+        .filter(|&s| s != name)
+    {
+        receipt["output_member"] = output.into();
+    }
     receipt["archive"] = if zip(req.resource()) { "zip" } else { "gzip" }.into();
     receipt["offset_basis"] = "member".into();
 }
@@ -249,6 +257,7 @@ pub(super) fn write(req: &Request, scope: &Scope, budget: Budget, name: &str) ->
                         | "from"
                         | "if_source_version"
                         | "mode"
+                        | "strategy"
                 )
         })
         || ["text", "json", "from", "base64"]
@@ -310,6 +319,11 @@ pub(super) fn write(req: &Request, scope: &Scope, budget: Budget, name: &str) ->
         if req.s("as").is_some() || crate::image::change::supported(name) && req.s("text").is_some()
         {
             return Err(invalid());
+        }
+        if old.as_ref().is_none_or(Vec::is_empty)
+            && req.s("text").is_some_and(|s| s.starts_with('\u{feff}'))
+        {
+            receipt["bom_as_data"] = true.into();
         }
         if let Some(mut existing) = old {
             if existing.len() + input.len() > MAX_DOCUMENT {

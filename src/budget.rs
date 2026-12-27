@@ -232,6 +232,21 @@ impl Budget {
             .ok_or(value)
     }
 
+    // An optional hint must not displace the error or its step/commit context.
+    pub(crate) fn try_pack_error(
+        &self,
+        value: Value,
+        err: &Fault,
+    ) -> std::result::Result<Payload, Value> {
+        self.try_pack(value).or_else(|mut v| {
+            if err.shorten(&mut v) {
+                self.try_pack(v)
+            } else {
+                Err(v)
+            }
+        })
+    }
+
     pub fn pack(&self, value: Value) -> Result<Payload> {
         self.try_pack(value).map_err(|_| Fault::budget())
     }
@@ -264,18 +279,27 @@ impl Budget {
             Ok(None) => return (None, 0),
             Err(e) => e,
         };
-        let mut v = match self.try_pack(err.response(op)) {
+        let mut v = match self.try_pack_error(err.response(op), &err) {
             Ok(body) => return (Some(body), err.exit),
             Err(v) => v,
         };
-        if let Some(detail) = v["error"].as_object_mut() {
-            detail.remove("message");
-            detail.remove("retryable");
+        // Only read-side usage errors need the extra space for a correction.
+        // Leave ordinary budget failures and write receipts on their original path.
+        let correction = matches!(op, "read" | "query" | "search")
+            && matches!(err.code, "INVALID_ARGUMENT" | "UNSUPPORTED");
+        for key in ["retryable", "message"] {
+            v["error"]
+                .as_object_mut()
+                .expect("error details")
+                .remove(key);
+            if key == "retryable" && !correction {
+                continue;
+            }
+            v = match self.try_pack(v) {
+                Ok(body) => return (Some(body), err.exit),
+                Err(v) => v,
+            };
         }
-        let mut v = match self.try_pack(v) {
-            Ok(body) => return (Some(body), err.exit),
-            Err(v) => v,
-        };
         if matches!(err.exit, 5 | 6) {
             // Partial output and uncertain commits are unsafe to replay.
             // Preserve the exit code even if no JSON at all can fit.

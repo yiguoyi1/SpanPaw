@@ -336,3 +336,62 @@ fn cardinality_conflicts_and_invalid_combinations_never_create_an_output() {
     assert_eq!(stdin["committed"], false);
     assert!(!r.join("no").exists());
 }
+
+#[test]
+fn disjoint_table_records_cannot_form_a_new_crlf_on_export() {
+    let w = workspace();
+    let d = w.path();
+    fs::write(d.join("in.csv"), b"a\rx\n\n").unwrap();
+    for selector in [["--where", "a="], ["--rows", "2"]] {
+        let mut args = vec!["write", "out.csv", "--from", "in.csv", "--include-header"];
+        args.extend(selector);
+        failed(d, &args, 3, "INVALID_DATA");
+        args.push("--dry-run");
+        failed(d, &args, 3, "INVALID_DATA");
+    }
+    // Omitting the header leaves a valid one-record table.
+    run(
+        d,
+        &["write", "blank.csv", "--from", "in.csv", "--rows", "2"],
+    );
+    assert_eq!(fs::read(d.join("blank.csv")).unwrap(), b"\n");
+    assert_eq!(
+        run(d, &["query", "blank.csv", "--no-header", "--count"])["count"],
+        1
+    );
+    fs::write(d.join("in.csv"), b"a\n1\rx\n\n").unwrap();
+    failed(
+        d,
+        &[
+            "write",
+            "out.csv",
+            "--from",
+            "in.csv",
+            "--where",
+            "a!=x",
+            "--all-matches",
+        ],
+        3,
+        "INVALID_DATA",
+    );
+    for tail in ["\"\"\n", "\r\n", "z\n"] {
+        fs::write(d.join("in.csv"), format!("a\rx\n{tail}")).unwrap();
+        run(
+            d,
+            &[
+                "write",
+                "safe.csv",
+                "--from",
+                "in.csv",
+                "--include-header",
+                "--rows",
+                "2",
+            ],
+        );
+        assert_eq!(
+            fs::read_to_string(d.join("safe.csv")).unwrap(),
+            format!("a\r{tail}")
+        );
+        fs::remove_file(d.join("safe.csv")).unwrap();
+    }
+}

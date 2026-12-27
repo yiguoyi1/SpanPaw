@@ -49,6 +49,196 @@ fn journal_path(root: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn projected_json_cannot_hide_a_completed_keyed_write() {
+    for value in [
+        r#"{"$serde_json::private::Number":"private-note"}"#.to_string(),
+        format!("{}\"private-note\"{}", "[".repeat(126), "]".repeat(126)),
+    ] {
+        let w = workspace();
+        let root = w.path();
+        setup(root);
+        let row = format!("{{\"task\":13,\"details\":{value}}}\n");
+        fs::write(root.join("files/job.jsonl"), &row).unwrap();
+        let args = [
+            "write",
+            "out.jsonl",
+            "--from",
+            "job.jsonl",
+            "--where",
+            "task=13",
+            "--report-fields",
+            "details",
+        ];
+        // Parse only the receipt. The full reply contains the user's literal
+        // number-like key or a value deeper than a default Value decoder.
+        let issued = cmd(root, &args)
+            .args([
+                "--root",
+                "files",
+                "--receipt-dir",
+                "receipts",
+                "--idempotency-key",
+                "save",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            fs::read(root.join("files/out.jsonl")).unwrap(),
+            row.as_bytes()
+        );
+        let reply = String::from_utf8(issued.stdout).unwrap();
+        assert!(issued.status.success() && reply.contains(&value), "{reply}");
+        let history = status(root, "save", &["--check", "out.jsonl"], 0);
+        assert_eq!(history["observed"]["state"], "version_matches");
+        let retry = keyed(root, &args, "save", 0);
+        assert_eq!(retry["replayed"], true);
+        assert_eq!(retry["committed"], true);
+        assert_eq!(retry["version"], history["receipt"]["version"]);
+        assert_eq!(retry["matches"], 1);
+        assert!(!fs::read_to_string(journal_path(root))
+            .unwrap()
+            .contains("private-note"));
+    }
+}
+
+#[test]
+fn ordinary_table_exports_can_be_reopened_from_the_receipt_after_a_retry() {
+    let tmp = workspace();
+    let root = tmp.path();
+    setup(root);
+    let data = "\u{feff}id;tag\rx;keep\ry;skip\r";
+    let bytes: Vec<_> = data.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    fs::write(root.join("files/in.csv"), bytes).unwrap();
+    for (name, filter, header) in [
+        ("bare.dat", &["--where", "tag=keep"][..], false),
+        ("headed.dat", &["--rows", "1", "--include-header"][..], true),
+    ] {
+        let mut args = vec!["write", name, "--from", "in.csv", "--delimiter", ";"];
+        args.extend(filter);
+        let published = keyed(root, &args, name, 0);
+        let recovered = status(root, name, &["--check", name], 0);
+        let replay = keyed(root, &args, name, 0);
+        assert_eq!(replay["replayed"], true);
+        for info in [&published, &recovered["receipt"], &replay] {
+            assert_eq!(info["format"], "csv", "{info}");
+            assert_eq!(info["encoding"], "utf-16le");
+            assert_eq!(info["delimiter"], ";");
+            assert_eq!(info["header"], header);
+            assert!(info.get("bom_as_data").is_none());
+        }
+        let mut query = vec![
+            "query",
+            name,
+            "--as",
+            replay["format"].as_str().unwrap(),
+            "--encoding",
+            replay["encoding"].as_str().unwrap(),
+            "--delimiter",
+            replay["delimiter"].as_str().unwrap(),
+        ];
+        if replay["header"] == false {
+            query.push("--no-header");
+        }
+        let actual = run(&root.join("files"), &query);
+        assert_eq!(actual["version"], published["version"]);
+        let key = if header { "tag" } else { "col2" };
+        assert_eq!(actual["items"][0]["value"][key], "keep");
+    }
+}
+
+#[test]
+fn recovery_keeps_reopen_settings_without_the_first_field_or_filename() {
+    let tmp = workspace();
+    let root = tmp.path();
+    setup(root);
+    fs::write(
+        root.join("files/private.csv"),
+        "id;n\n\u{feff}secret-field;1\n",
+    )
+    .unwrap();
+    let args = [
+        "write",
+        "out.dat",
+        "--from",
+        "private.csv",
+        "--delimiter",
+        ";",
+        "--rows",
+        "1",
+    ];
+    let published = keyed(root, &args, "copy", 0);
+    let recovered = status(root, "copy", &["--check", "out.dat"], 0);
+    let retry = keyed(root, &args, "copy", 0);
+    assert_eq!(recovered["observed"]["state"], "version_matches");
+    assert_eq!(retry["replayed"], true);
+    for info in [&recovered["receipt"], &retry] {
+        assert_eq!(info["bom_as_data"], true);
+        for field in ["version", "format", "delimiter", "header"] {
+            assert_eq!(info[field], published[field]);
+        }
+    }
+    let record = fs::read_to_string(journal_path(root)).unwrap();
+    for value in ["private.csv", "out.dat", "secret-field", "\u{feff}"] {
+        assert!(!record.contains(value));
+    }
+}
+
+#[test]
+fn non_utf8_jsonl_export_keeps_its_encoding_after_a_lost_reply() {
+    // C3 A9 is valid in either encoding, meaning 茅 in GBK but é in UTF-8.
+    for pipeline in [false, true] {
+        let tmp = workspace();
+        let root = tmp.path();
+        setup(root);
+        let row = b"{\"id\":1,\"name\":\"\xc3\xa9\"}\n";
+        fs::write(root.join("files/input.jsonl"), row).unwrap();
+        let p = json!({"steps":[
+            {"id":"pick","op":"query","resource":"input.jsonl","encoding":"gbk","where":["id=1"],"return":"ref"},
+            {"id":"save","op":"write","resource":"copy.jsonl","from_ref":"pick"}
+        ]});
+        fs::write(root.join("files/p.json"), p.to_string()).unwrap();
+        let args: &[&str] = if pipeline {
+            &["pipeline", "--file", "p.json"]
+        } else {
+            &[
+                "write",
+                "copy.jsonl",
+                "--from",
+                "input.jsonl",
+                "--encoding",
+                "gbk",
+                "--where",
+                "id=1",
+            ]
+        };
+        let first = keyed(root, args, "copy", 0);
+        let status = status(root, "copy", &["--check", "copy.jsonl"], 0);
+        let replay = keyed(root, args, "copy", 0);
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(fs::read(root.join("files/copy.jsonl")).unwrap(), row);
+        for v in [&status["receipt"], &replay] {
+            let info = if pipeline { &v["steps"]["save"] } else { v };
+            assert_eq!(info["encoding"], "gbk", "{first} {v}");
+            assert_eq!(info["version"], status["observed"]["version"]);
+            let answer = run(
+                &root.join("files"),
+                &[
+                    "query",
+                    "copy.jsonl",
+                    "--encoding",
+                    info["encoding"].as_str().unwrap(),
+                ],
+            );
+            assert_eq!(answer["items"][0]["value"]["name"], "茅");
+        }
+        let journal = fs::read_to_string(journal_path(root)).unwrap();
+        for name in ["input.jsonl", "copy.jsonl", "茅", "é"] {
+            assert!(!journal.contains(name));
+        }
+    }
+}
+
+#[test]
 fn replay_is_historical_even_after_destination_removal_and_never_recreates_it() {
     let tmp = workspace();
     let root = tmp.path();
@@ -822,4 +1012,74 @@ fn group_commit_has_one_replayable_receipt_and_review_cannot_consume_a_key() {
         fs::read_to_string(root.join("files/b")).unwrap(),
         "external"
     );
+}
+
+#[test]
+fn literal_prefix_recovery_preserves_text_interpretation_without_content() {
+    let tmp = workspace();
+    let root = tmp.path();
+    setup(root);
+    let args = [
+        "write",
+        "legacy.txt",
+        "--encoding",
+        "gbk",
+        "--text",
+        "锘考-private",
+    ];
+    let p = keyed(root, &args, "text", 0);
+    let info = status(root, "text", &["--check", "legacy.txt"], 0);
+    let retry = keyed(root, &args, "text", 0);
+    for r in [&p, &info["receipt"], &retry] {
+        assert_eq!(r["bom_as_data"], true, "{r}");
+        assert_eq!(r["encoding"], "gbk");
+    }
+    let journal = fs::read_to_string(journal_path(root)).unwrap();
+    assert!(!journal.contains("private") && !journal.contains("legacy.txt"));
+}
+
+#[test]
+fn only_an_append_to_an_empty_file_supplies_the_entire_output_encoding() {
+    let dir = workspace();
+    let root = dir.path();
+    setup(root);
+    // The GBK bytes for the first two characters happen to start with a UTF-8 marker.
+    let bytes = b"skip\r\n\xef\xbb\xbf\xbc-OK\r\n";
+    fs::write(root.join("files/source"), bytes).unwrap();
+    for (target, before) in [("empty", &b""[..]), ("mixed", &b"other\n"[..])] {
+        let file = root.join("files").join(target);
+        fs::write(&file, before).unwrap();
+        let args = [
+            "write",
+            target,
+            "--mode",
+            "append",
+            "--from",
+            "source",
+            "--lines",
+            "2",
+            "--encoding",
+            "gbk",
+        ];
+        let mut review = args.to_vec();
+        review.extend(["--root", "files", "--dry-run"]);
+        let pre = run(root, &review);
+        let mut commit = args.to_vec();
+        commit.extend(["--if-plan", pre["plan"].as_str().unwrap()]);
+        let sent = keyed(root, &commit, target, 0);
+        assert_eq!(sent["source"]["encoding"], "gbk");
+        let retry = keyed(root, &commit, target, 0);
+        let status = status(root, target, &["--check", target], 0);
+        assert_eq!(retry["replayed"], true);
+        assert_eq!(status["observed"]["state"], "version_matches");
+        assert_eq!(fs::read(&file).unwrap(), [before, &bytes[6..]].concat());
+        for facts in [&status["receipt"], &retry] {
+            if before.is_empty() {
+                assert_eq!(facts["encoding"], "gbk", "{facts}");
+                assert_eq!(facts["bom_as_data"], true);
+            } else {
+                assert!(facts.get("encoding").is_none() && facts.get("bom_as_data").is_none());
+            }
+        }
+    }
 }

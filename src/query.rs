@@ -11,7 +11,7 @@ pub(crate) mod unique;
 pub(crate) mod worksheet;
 use crate::{
     checkpoints::Layout,
-    contract::Request,
+    contract::{Op, Request},
     delimited::{Delimited, Dialect, FieldPlan},
     error::{Fault, Result},
     source::Input,
@@ -31,26 +31,38 @@ pub(crate) fn check_source(req: &Request) -> Result<()> {
     if req.s("as").is_some() {
         return Ok(());
     }
-    if crate::archive::zip_name(req.resource()) && req.member().is_none() {
-        return Err(Fault::arg(
-            "Select a ZIP member to query. List entry names with read first.",
-        ));
+    if !req.zip_workbook && crate::archive::zip_name(req.resource()) && req.member().is_none() {
+        return Err(Fault::arg("Select an exact ZIP member to query."));
     }
+    if let Some(hint) = non_record_hint(req) {
+        return Err(Fault::unsupported(hint));
+    }
+    Ok(())
+}
+
+fn non_record_hint(req: &Request) -> Option<&'static str> {
     let name = req.logical_name();
     if crate::document::is_docx(name)
         || crate::document::is_pdf(name)
         || crate::office::format(name) == Some("pptx")
     {
-        return Err(Fault::unsupported(
-            "Use search with a literal and count for document text. Query needs records.",
-        ));
+        return Some(match req.mcp {
+            None => "Use search with a literal and count for document text. Query needs records.",
+            Some(s) if s.has(Op::Search) => {
+                "Query needs records. Use io_search with contains and count:true."
+            }
+            Some(s) if s.has(Op::Read) => "Query needs records. Use io_read for document text.",
+            Some(_) => "Query needs a file with records.",
+        });
     }
     if crate::image::change::supported(name) {
-        return Err(Fault::unsupported(
-            "Use read with max_edge (--max-edge) for an image preview or ocr for text. Query needs records.",
-        ));
+        return Some(match req.mcp {
+            None => "Use read with max_edge (--max-edge) for an image preview or ocr for text. Query needs records.",
+            Some(s) if s.has(Op::Read) => "Query needs records. Use io_read with max_edge for an image preview.",
+            Some(_) => "Images have no records to query.",
+        });
     }
-    Ok(())
+    None
 }
 
 fn malformed(err: serde_json::Error, where_: &str) -> Fault {
@@ -78,20 +90,15 @@ pub(crate) fn validate_edit_source(text: &str) -> Result<()> {
     unique::syntax(bytes).map_err(|err| malformed(err, "source"))
 }
 
-/// Reject invalid predicates while planning, before any earlier step can
-/// publish. Format-specific column checks still require the actual input.
-pub(crate) fn validate_predicates(req: &Request) -> Result<()> {
-    if let Some(items) = req.args.get("where").and_then(Value::as_array) {
-        if items.is_empty() {
-            return Err(Fault::arg("Supply at least one condition with where."));
-        }
-        for test in items {
-            Condition::parse(
-                test,
-                req.args.contains_key("pointers"),
-                !matches!(req.s("as"), Some("csv" | "tsv")),
-            )?;
-        }
+/// Check syntax before execution or on an early scan limit. Whether a
+/// column actually exists still depends on the selected rows.
+pub(crate) fn validate_predicates(req: &Request, kind: Option<&str>) -> Result<()> {
+    for test in filter_values(req) {
+        Condition::parse(
+            test,
+            req.args.contains_key("pointers"),
+            !matches!(kind, Some("csv" | "tsv")),
+        )?;
     }
     Ok(())
 }
@@ -100,18 +107,21 @@ pub(crate) fn validate_pointer(pointer: &str) -> Result<()> {
     let mut chars = pointer.chars();
     if !pointer.is_empty() && chars.next() != Some('/') {
         return Err(Fault::arg(
-            "A JSON Pointer must be empty or start with '/'.",
-        ));
+            "Use a JSON Pointer like /targets/0/name, or an empty string for the root.",
+        )
+        .with_brief("Use a JSON Pointer like /targets/0/name."));
     }
     while let Some(c) = chars.next() {
         if c == '~' && !matches!(chars.next(), Some('0' | '1')) {
-            return Err(Fault::arg("Invalid JSON Pointer escape."));
+            return Err(Fault::arg(
+                "Use ~0 for '~' and ~1 for '/' inside a JSON Pointer key.",
+            ));
         }
     }
     Ok(())
 }
 
-pub fn node(input: &mut Input, pointer: &str) -> Result<Value> {
+pub fn node(input: &mut Input, pointer: &str, req: &Request) -> Result<Value> {
     validate_pointer(pointer)?;
     let (enc, mut buf) = document::load(input)?;
     enc.decode(&mut buf, 0)?;
@@ -122,7 +132,7 @@ pub fn node(input: &mut Input, pointer: &str) -> Result<Value> {
         }
     }
     let mut doc = literal::parse(&buf)
-        .map_err(|err| document::syntax_error(err, input.text_format_hint()))?;
+        .map_err(|err| document::syntax_error(err, input.text_format_hint(), req, &buf))?;
     let value = doc.pointer_mut(pointer).ok_or_else(missing)?;
     Ok(value.take())
 }
@@ -241,6 +251,14 @@ impl<'a> Decimal<'a> {
     }
 }
 
+/// JSON numbers such as 4.0 and 40e-1 denote integers. Avoid rounding
+/// a nearby fraction or an out-of-range coordinate through floating point.
+pub(crate) fn exact_u64(value: &Value) -> Option<u64> {
+    let Value::Number(n) = value else { return None };
+    n.as_u64()
+        .or_else(|| Decimal::parse(n.as_str())?.integer()?.try_into().ok())
+}
+
 #[derive(Debug, Eq, PartialEq, Hash)]
 pub(crate) enum ScalarKey {
     Null,
@@ -342,13 +360,14 @@ pub struct Records {
     columns: Option<Columns>,
     filters: Vec<Condition>,
     compiled: Option<pointer::Matcher>,
+    // A fused scan can discover an unsupported number in a later step.
+    invalid_numbers: u64,
     projection: Vec<Field>,
     pointers: bool,
     scanned: bool,
     matched: bool,
     metadata_only: bool,
     editing: bool,
-    first_only: bool,
     query: bool,
     buf: Vec<u8>,
 }
@@ -376,12 +395,27 @@ impl Records {
     pub fn new(input: &mut Input, kind: &str, req: &Request) -> Result<Self> {
         let dialect = Dialect::for_format(kind, req);
         if dialect.is_none() && kind != "jsonl" {
-            if let Some(format) = input.text_format_hint().filter(|_| kind == "text") {
-                return Err(document::unsupported_text(format));
+            if kind == "json" {
+                match req.op {
+                    Op::Read => return Err(req.json_record_view_error()),
+                    Op::Search => {
+                        return Err(Fault::unsupported(if req.mcp.is_some() {
+                            "To search the text of a JSON document, set view to lines."
+                        } else {
+                            "To search the text of a JSON document, use --view lines."
+                        }))
+                    }
+                    _ => {}
+                }
             }
-            return Err(Fault::unsupported(
-                "Records require CSV, TSV or JSONL. Use --as to specify the format.",
-            ));
+            if let Some(format) = input.text_format_hint().filter(|_| kind == "text") {
+                return Err(document::unsupported_text(format, req));
+            }
+            return Err(Fault::unsupported(if req.mcp.is_some() {
+                "Records require CSV, TSV or JSONL. Set as to specify the format."
+            } else {
+                "Records require CSV, TSV or JSONL. Use --as to specify the format."
+            }));
         }
         let pointers = req.args.contains_key("pointers");
         if pointers && dialect.is_some() {
@@ -417,9 +451,10 @@ impl Records {
                     })?
                     .ok_or_else(|| Fault::data("Missing header."))?;
                 unique_fields(&names).map_err(|_| {
-                    Fault::data(
-                        "Blank or duplicate column names. For unnamed data use --no-header.",
-                    )
+                    Fault::data(format!(
+                        "Blank or duplicate column names. {}",
+                        crate::delimited::no_header_hint(req),
+                    ))
                 })?;
                 names
             } else {
@@ -444,7 +479,7 @@ impl Records {
                 known
                     .get(key)
                     .copied()
-                    .ok_or_else(|| dialect.missing_column(hint))
+                    .ok_or_else(|| dialect.missing_column(req, hint))
             };
             let predicates: Vec<usize> = filters
                 .iter()
@@ -479,6 +514,7 @@ impl Records {
             columns,
             filters,
             compiled,
+            invalid_numbers: 0,
             projection: projection
                 .into_iter()
                 .map(|s| Field::new(s, pointers))
@@ -488,7 +524,6 @@ impl Records {
             matched: false,
             metadata_only,
             editing: req.op == crate::contract::Op::Edit,
-            first_only: req.args.contains_key("first"),
             query: matches!(
                 req.op,
                 crate::contract::Op::Query | crate::contract::Op::Edit
@@ -520,7 +555,7 @@ impl Records {
             )?;
             return Ok(!matches!(record, Record::End));
         }
-        if selected && !self.pointers && !self.first_only && self.projection.len() == 1 {
+        if selected && !self.pointers && self.projection.len() == 1 {
             let Some(line) = input.line_view(&mut self.buf)? else {
                 return Ok(false);
             };
@@ -580,7 +615,7 @@ impl Records {
         self.scanned |= selected;
         if project {
             if let Some((value, _)) = json_filter::project(line, &self.projection, false) {
-                return self.projected(value).map(Record::Item);
+                return Ok(Record::Item(self.projected(value)));
             }
         }
         // Counting JSONL objects only needs validation. Reuse the map
@@ -619,8 +654,8 @@ impl Records {
         })
     }
 
-    /// Validate field names only after an uninterrupted initial scan. Sparse
-    /// records are valid, and an unmatched projection has no sample to check.
+    /// Only a completed scan can establish that a field is missing.
+    /// A first match, like an ordinary page, may contain sparse records.
     pub fn finish(&self) -> Result<()> {
         if self.scanned {
             if let Some(test) = self.filters.iter().find(|test| !test.field.seen) {
@@ -643,16 +678,13 @@ impl Records {
             && (1..=16).contains(&self.projection.len())
     }
 
-    fn projected(&mut self, value: Value) -> Result<Value> {
+    fn projected(&mut self, value: Value) -> Value {
         self.scanned = true;
         self.matched = true;
         for field in &mut self.projection {
             field.seen |= value.get(&field.name).is_some();
         }
-        if self.first_only {
-            self.finish()?;
-        }
-        Ok(value)
+        value
     }
 
     fn apply(&mut self, mut value: Value) -> Result<Option<Value>> {
@@ -664,11 +696,13 @@ impl Records {
         }
         let mut passes = true;
         for test in &mut self.filters {
-            // Even after a failed comparison, note whether a later field exists.
-            if passes || !test.field.seen {
-                let actual = test.field.lookup(&value);
-                passes = passes && actual.is_some_and(|v| test.matches_json(v));
-            }
+            // Check every requested field even after a miss, just like a shared count.
+            passes &= match test.field.lookup(&value) {
+                Some(v) => test
+                    .matches_json(v)
+                    .ok_or_else(|| Fault::data(predicate::BAD_EXPONENT))?,
+                None => false,
+            };
         }
         if !passes {
             return Ok(None);
@@ -695,9 +729,6 @@ impl Records {
                 })
                 .collect()
         };
-        if self.first_only {
-            self.finish()?;
-        }
         Ok(Some(Value::Object(selected)))
     }
 }

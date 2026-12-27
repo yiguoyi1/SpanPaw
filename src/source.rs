@@ -60,7 +60,11 @@ pub(crate) fn named_record_format(name: &str) -> Option<&'static str> {
 
 pub(crate) fn validate_table(req: &Request, kind: &str) -> Result<()> {
     if req.table_options() && !matches!(kind, "csv" | "tsv") {
-        return Err(Fault::arg("Delimiter and no_header require CSV or TSV. Use --as csv or --as tsv for other names or stdin."));
+        return Err(Fault::arg(if req.mcp.is_some() {
+            "Delimiter and no_header require CSV or TSV. Set as to csv or tsv for other names."
+        } else {
+            "Delimiter and no_header require CSV or TSV. Use --as csv or --as tsv for other names or stdin."
+        }));
     }
     Ok(())
 }
@@ -89,6 +93,8 @@ pub struct Input {
     eof: bool,
     encoding: Option<Encoding>,
     hint: Option<Encoding>,
+    // Set only for a version-checked text selection reopened in this plan.
+    pub(crate) starts_in_data: bool,
 }
 
 /// A resolved name is used only within one request, for both view selection
@@ -217,6 +223,7 @@ impl Opened {
             eof: false,
             encoding: None,
             hint,
+            starts_in_data: false,
         }
     }
 }
@@ -239,6 +246,15 @@ impl Input {
             .version
             .as_deref()
             .map(|outer| scope::member_tag(outer, name, &bytes));
+        self.starts_in_data = false;
+        self.buffer_document(bytes);
+    }
+
+    /// Hand off an already loaded document to a parser without another file
+    /// read. Keep the current identity and the bytes already charged to Scan.
+    pub(crate) fn buffer_document(&mut self, bytes: Vec<u8>) {
+        debug_assert_eq!(self.len, Some(bytes.len() as u64));
+        debug_assert!(self.raw_start.is_none());
         self.data = bytes;
         self.pos = 0;
         self.start = 0;
@@ -275,9 +291,25 @@ impl Input {
         let file = scope.open_file(self.path.as_ref()?).ok()?;
         (scope::version(&file).ok()? == *self.version.as_ref()?).then_some(file)
     }
+
     /// Bytes already read against this input's scan allowance.
     pub(crate) fn buffered_bytes(&self) -> u64 {
         (self.end - self.start) as u64
+    }
+    /// A batch can borrow unused reply space without reading another block
+    /// or letting an invalid tail displace an otherwise valid first page.
+    pub(crate) fn can_finish_lines(&self) -> bool {
+        if self.len != Some(self.pos + self.buffered_bytes()) {
+            return false;
+        }
+        let rest = &self.data[self.start..self.end];
+        match self.encoding {
+            Some(Encoding::Utf8) => {
+                self.check_nul(rest).is_ok() && std::str::from_utf8(rest).is_ok()
+            }
+            Some(enc) => enc.decode(&mut rest.to_vec(), self.pos).is_ok(),
+            None => rest.is_empty(),
+        }
     }
     pub(crate) fn can_scan_all(&self) -> bool {
         self.len.is_some_and(|n| {
@@ -464,9 +496,12 @@ impl Input {
                 *from = 0;
             }
         }
+        // Appending to the buffer for lookahead must not replay bytes already
+        // consumed, or lose a captured record that still borrows them.
+        let start = if prefix == 0 { 0 } else { self.start };
         let max = remaining
             .min((limit - prefix) as u64)
-            .min(self.len.unwrap_or(u64::MAX) - self.pos - prefix as u64)
+            .min(self.len.unwrap_or(u64::MAX) - self.pos - (prefix - start) as u64)
             as usize;
         if self.data.len() < prefix + max {
             self.data.resize(prefix + max, 0);
@@ -485,7 +520,7 @@ impl Input {
         if n == 0 && self.len.is_some() {
             return Err(Fault::conflict());
         }
-        self.start = 0;
+        self.start = start;
         self.end = prefix + n;
         self.eof = n == 0;
         #[cfg(test)]
@@ -504,16 +539,23 @@ impl Input {
             return Err(Fault::stale());
         }
         self.fill()?;
-        // A producer may split a marker across multiple writes.
-        while matches!(
-            &self.data[self.start..self.end],
-            [0xff] | [0xfe] | [0xef] | [0xef, 0xbb]
-        ) && !self.eof
+        // A producer may split a marker across writes. A known interior
+        // prefix is already data and must not spend scan budget probing it.
+        while !self.starts_in_data
+            && matches!(
+                &self.data[self.start..self.end],
+                [0xff] | [0xfe] | [0xef] | [0xef, 0xbb]
+            )
+            && !self.eof
             && self.len != Some(self.end as u64)
         {
             self.load(self.end, self.block_size)?;
         }
-        let enc = Encoding::detect(&self.data[self.start..self.end], self.hint)?;
+        let enc = if self.starts_in_data {
+            self.hint.unwrap_or(Encoding::Utf8)
+        } else {
+            Encoding::detect(&self.data[self.start..self.end], self.hint)?
+        };
         self.encoding = Some(enc);
         Ok(enc)
     }
@@ -619,37 +661,77 @@ impl Input {
         if enc == Encoding::Utf8 {
             self.check_nul(out)?;
         }
-        enc.decode(out, offset)
+        enc.decode_at(out, offset, offset == 0 && !self.starts_in_data)
     }
     /// A line already in the input buffer needs no copy. Its decoded view
     /// omits a leading UTF-8 BOM, while capture_record retains the full bytes.
     /// The normal reader handles split records, other encodings and EOF.
     pub fn line_view<'a>(&'a mut self, scratch: &'a mut Vec<u8>) -> Result<Option<&'a [u8]>> {
+        self.view_line(scratch, None)
+    }
+
+    /// Keep the first physical line for the delimiter hint, then borrow
+    /// subsequent UTF-8 lines. Report byte offsets past a stripped BOM.
+    pub(crate) fn table_line<'a>(
+        &'a mut self,
+        scratch: &'a mut Vec<u8>,
+        in_quotes: bool,
+    ) -> Result<Option<(&'a [u8], u64)>> {
+        let offset = self.pos;
+        if offset == 0 {
+            if !self.decoded_line(scratch, true)? {
+                return Ok(None);
+            }
+            return Ok(Some((
+                scratch,
+                self.pos.saturating_sub(scratch.len() as u64),
+            )));
+        }
+        Ok(self
+            .view_line(scratch, Some(in_quotes))?
+            .map(|line| (line, offset)))
+    }
+
+    fn view_line<'a>(
+        &'a mut self,
+        scratch: &'a mut Vec<u8>,
+        table_quotes: Option<bool>,
+    ) -> Result<Option<&'a [u8]>> {
         if self.encoding()? == Encoding::Utf8 {
             if self.start == self.end {
                 self.fill()?;
             }
             let data = &self.data[self.start..self.end];
-            if let Some(lf) = memchr::memchr(b'\n', data) {
-                if lf >= MAX_RECORD {
+            let end = match table_quotes {
+                None => memchr::memchr(b'\n', data).map(|i| i + 1),
+                Some(quoted) => crate::delimited::segment_end(data, quoted),
+            };
+            if let Some(n) = end {
+                if n > MAX_RECORD {
                     return Err(record_limit(self.pos));
                 }
-                self.check_nul(&data[..=lf])?;
+                self.check_nul(&data[..n])?;
                 let start = self.start
-                    + if self.pos == 0 && data.starts_with(b"\xef\xbb\xbf") {
+                    + if self.pos == 0 && !self.starts_in_data && data.starts_with(b"\xef\xbb\xbf")
+                    {
                         3
                     } else {
                         0
                     };
-                self.advance(lf + 1);
+                self.advance(n);
                 return Ok(Some(&self.data[start..self.start]));
             }
         }
-        Ok(self.line(scratch)?.then_some(scratch.as_slice()))
+        Ok(self
+            .decoded_line(scratch, table_quotes.is_some())?
+            .then_some(scratch.as_slice()))
     }
     pub fn line(&mut self, out: &mut Vec<u8>) -> Result<bool> {
+        self.decoded_line(out, false)
+    }
+    fn decoded_line(&mut self, out: &mut Vec<u8>, allow_cr: bool) -> Result<bool> {
         let offset = self.pos;
-        if !self.raw_line(out)? {
+        if !self.read_physical(out, allow_cr)? {
             return Ok(false);
         }
         let enc = self.encoding()?;
@@ -661,6 +743,9 @@ impl Input {
     }
     /// Include the physical terminator and BOM. A transfer never re-encodes data.
     pub fn raw_line(&mut self, out: &mut Vec<u8>) -> Result<bool> {
+        self.read_physical(out, false)
+    }
+    fn read_physical(&mut self, out: &mut Vec<u8>, allow_cr: bool) -> Result<bool> {
         out.clear();
         let enc = self.encoding()?;
         let offset = self.pos;
@@ -669,14 +754,14 @@ impl Input {
             if buf.is_empty() {
                 // A leading BOM alone is not a physical line. When a line
                 // exists, raw transfers still keep the marker and terminator.
-                let marker = if offset == 0 {
+                let marker = if offset == 0 && !self.starts_in_data {
                     Encoding::marker_len(out)
                 } else {
                     0
                 };
                 return Ok(out.len() > marker);
             }
-            let end = enc.line_end(out, buf);
+            let end = enc.find_break(out, buf, allow_cr);
             let n = end.unwrap_or(buf.len());
             if out.len() + n > MAX_RECORD {
                 return Err(record_limit(offset));
@@ -684,9 +769,33 @@ impl Input {
             out.extend_from_slice(&buf[..n]);
             self.advance(n);
             if end.is_some() {
+                if allow_cr {
+                    let (cr, lf) = enc.line_breaks();
+                    if out.ends_with(cr) && self.next_is(lf)? {
+                        if out.len() + lf.len() > MAX_RECORD {
+                            return Err(record_limit(offset));
+                        }
+                        out.extend_from_slice(lf);
+                        self.advance(lf.len());
+                    }
+                }
                 return Ok(true);
             }
         }
+    }
+    /// Look ahead one code unit. Only a split UTF-16 unit needs another
+    /// byte when the current buffer still has unread data.
+    fn next_is(&mut self, unit: &[u8]) -> Result<bool> {
+        self.fill()?;
+        if self.end - self.start == 1
+            && unit.len() == 2
+            && self.data[self.start] == unit[0]
+            && !self.eof
+            && self.len != Some(self.pos + 1)
+        {
+            self.load(self.end, self.end + 1)?;
+        }
+        Ok(self.data[self.start..self.end].starts_with(unit))
     }
     /// For diagnostics only. A valid JSON document can have any name.
     pub fn text_format_hint(&self) -> Option<&'static str> {
@@ -710,6 +819,9 @@ impl Input {
     }
 
     pub fn format(&mut self, name: &str, req: &Request) -> Result<&'static str> {
+        // Apply before probing the encoding. A leading FF FE may even be
+        // two literal Windows-1252 bytes in a headerless selection.
+        self.starts_in_data |= req.args.contains_key("bom_as_data");
         let kind = self.detect_format(name, req)?;
         validate_table(req, kind)?;
         Ok(kind)
@@ -809,16 +921,16 @@ pub fn text(bytes: &[u8], at: u64) -> Result<&str> {
 
 pub fn invalid_utf8(at: u64) -> Fault {
     Fault::data(format!(
-        "Invalid UTF-8 at item {at}. Specify the encoding (e.g. --encoding gbk) or use bytes."
+        "Invalid UTF-8 at item {at}. Set encoding, e.g. gbk (CLI --encoding gbk)."
     ))
 }
 pub fn bad_text_at_byte(at: u64) -> Fault {
     Fault::data(format!(
-        "Invalid UTF-8 at byte {at}. Specify the encoding (e.g. --encoding gbk) or use bytes."
+        "Invalid UTF-8 at byte {at}. Set encoding, e.g. gbk (CLI --encoding gbk)."
     ))
 }
 fn ambiguous_text() -> Fault {
-    Fault::data("NUL in unmarked text. For UTF-16 use --encoding utf-16le or --encoding utf-16be. Otherwise specify the encoding or read bytes.")
+    Fault::data("NUL in text. Set encoding to utf-8 for literal NUL, or utf-16le/utf-16be (CLI --encoding utf-16le).")
 }
 
 #[cfg(test)]
@@ -941,6 +1053,84 @@ mod tests {
             input.bytes(MAX_DOCUMENT).unwrap_err().code,
             "VERSION_CONFLICT"
         );
+    }
+
+    #[test]
+    fn a_split_utf16_lookahead_only_needs_bytes_that_can_still_match_lf() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        for enc in [Encoding::Utf16Le, Encoding::Utf16Be] {
+            let row = enc.encode("1,2\r").unwrap();
+            for next in ["中", "\n"] {
+                let data = [row.clone(), enc.encode(next).unwrap()].concat();
+                std::fs::write(tmp.path().join("t"), &data).unwrap();
+                let scan = Scan::new(Some(row.len() as u64 + 1));
+                let mut input = Input::open(&scope, "t", scan, Some(enc)).unwrap();
+                let mut line = Vec::new();
+                let result = input.table_line(&mut line, false);
+                if next == "\n" {
+                    assert_eq!(result.unwrap_err().code, Fault::scan().code);
+                } else {
+                    assert_eq!(result.unwrap().unwrap().0, b"1,2\r");
+                    assert_eq!(input.position(), row.len() as u64);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn borrowed_table_segments_keep_quoted_cr_runs_together() {
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let data = b"id,n\r1,\"a\r\rb\r\nc\rd\"\"e\rf\"\r2,\"x\nq\rp\"\r3,z\r";
+        std::fs::write(tmp.path().join("t"), data).unwrap();
+        let mut input = Input::open(&scope, "t", Scan::new(None), None).unwrap();
+        let mut scratch = Vec::new();
+        for (quoted, segment) in [
+            (false, b"id,n\r".as_slice()),
+            (false, b"1,\"a\r\rb\r\nc\rd\"\"e\rf\"\r"),
+            (false, b"2,\"x\n"),
+            (true, b"q\rp\"\r"),
+            (false, b"3,z\r"),
+        ] {
+            let (value, offset) = input.table_line(&mut scratch, quoted).unwrap().unwrap();
+            assert_eq!(value, segment);
+            assert_eq!(offset + segment.len() as u64, input.position());
+        }
+    }
+
+    #[test]
+    fn table_terminators_survive_split_units_lookahead_and_record_replay() {
+        use crate::delimited::{Delimited, FieldPlan};
+        let tmp = workspace();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let rows = ["a,1\r\n", "b,2\r", "c,č\r", "d,4\n", "e,5\r"];
+        for enc in [Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be] {
+            let data = enc.encode(&rows.concat()).unwrap();
+            std::fs::write(tmp.path().join("table"), &data).unwrap();
+            for size in 3..=17 {
+                let limit = Scan::new(Some(data.len() as u64));
+                let mut input = Resource::resolve(&scope, "table")
+                    .unwrap()
+                    .buffered(limit.clone(), Some(enc), size)
+                    .unwrap();
+                let mut reader = Delimited::default();
+                let mut next = |src: &mut Input| {
+                    reader.visit(src, b',', FieldPlan::ALL, |r| {
+                        assert_eq!(r.width(), 2);
+                        Ok(r.get(1).to_string())
+                    })
+                };
+                assert_eq!(input.peek_first_record(&mut next).unwrap().unwrap(), "1");
+                for row in rows {
+                    let (value, head, tail) = input.capture_record(&mut next).unwrap();
+                    assert_eq!(value.unwrap(), row[2..].trim_end());
+                    assert_eq!([head, tail].concat(), enc.encode(row).unwrap());
+                }
+                assert!(input.finished());
+                assert_eq!(limit.remaining(), 0);
+            }
+        }
     }
 
     #[test]

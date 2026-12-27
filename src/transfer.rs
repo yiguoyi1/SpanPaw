@@ -243,7 +243,15 @@ impl Source {
         }
         Ok(())
     }
-    fn deliver(&mut self, req: &Request, scope: &Scope, sink: &mut Sink<'_>) -> Result<()> {
+    // A complete line selected from inside a file may begin with bytes
+    // that look like a signature only after export.
+    fn deliver(
+        &mut self,
+        req: &Request,
+        scope: &Scope,
+        sink: &mut Sink<'_>,
+        mut on_literal: impl FnMut() -> Result<()>,
+    ) -> Result<()> {
         let input = match self {
             Self::Inline(bytes) => return sink.send(bytes),
             Self::Stream(s) => s,
@@ -255,6 +263,12 @@ impl Source {
         }
         let selection = req.selection()?;
         if let Some(("lines", span)) = selection {
+            let mut send_lines = |sink: &mut Sink<'_>, data: &[u8]| {
+                if sink.written == 0 && span.start != 0 && Encoding::marker(data).is_some() {
+                    on_literal()?;
+                }
+                sink.send(data)
+            };
             let mut buf = Vec::new();
             let mut index = 0;
             // A pipe's input cap counts skipped bytes too. Preserve its
@@ -296,7 +310,7 @@ impl Source {
                     let bounded = &block[..remaining.min(block.len() as u64) as usize];
                     let (n, count) = raw_prefix(bounded, enc, span.end - index);
                     if count > 0 {
-                        sink.send(&bounded[..n])?;
+                        send_lines(sink, &bounded[..n])?;
                         input.advance(n);
                         index += count;
                         continue;
@@ -309,7 +323,7 @@ impl Source {
                     return Err(too_large());
                 }
                 if index >= span.start {
-                    sink.send(&buf)?;
+                    send_lines(sink, &buf)?;
                 }
                 index += 1;
             }
@@ -363,6 +377,23 @@ fn raw(
     let show = req.args.contains_key("receipt");
     receipt["committed"] = Value::Null;
     receipt["mode"] = "stream".into();
+    let check = |receipt: &mut Value| -> Result<()> {
+        if req.s("lines").is_some() {
+            // A pipe can reveal its encoding only after reading the BOM.
+            // Test every possible label before emitting irreversible bytes.
+            let candidates = match &req.encoding {
+                Some(hint) => std::slice::from_ref(hint),
+                None => &[Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be][..],
+            };
+            for enc in candidates {
+                receipt["source"]["encoding"] = enc.name().into();
+                ensure_budget(budget, receipt)?;
+            }
+        } else {
+            ensure_budget(budget, receipt)?;
+        }
+        Ok(())
+    };
     if show {
         // The pinned o200k tokenizer splits decimal integers into standalone
         // groups of up to three digits. Each group is one token, so the
@@ -379,20 +410,7 @@ fn raw(
         receipt["bytes_written"] = max_written
             .min(req.num("max_input_bytes").unwrap_or(u64::MAX))
             .into();
-        if req.s("lines").is_some() {
-            // A pipe can reveal its encoding only after reading the BOM.
-            // Test every possible label before emitting irreversible bytes.
-            let candidates = match &req.encoding {
-                Some(hint) => std::slice::from_ref(hint),
-                None => &[Encoding::Utf8, Encoding::Utf16Le, Encoding::Utf16Be][..],
-            };
-            for enc in candidates {
-                receipt["source"]["encoding"] = enc.name().into();
-                ensure_budget(budget, &receipt)?;
-            }
-        } else {
-            ensure_budget(budget, &receipt)?;
-        }
+        check(&mut receipt)?;
     }
     let mut stdout = io::stdout().lock();
     let mut sink = Sink {
@@ -401,7 +419,15 @@ fn raw(
         max: req.num("max_input_bytes").unwrap_or(u64::MAX),
     };
     let result = source
-        .deliver(req, scope, &mut sink)
+        .deliver(req, scope, &mut sink, || {
+            // Recheck before the first byte only if the selected line
+            // actually needs the extra field. Ordinary receipts still fit.
+            receipt["bom_as_data"] = true.into();
+            if show {
+                check(&mut receipt)?;
+            }
+            Ok(())
+        })
         .and_then(|_| sink.writer.flush().map_err(Fault::from))
         .and_then(|_| source.verify(scope));
     if let Err(e) = result {
@@ -507,6 +533,24 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     if !req.raw() && req.args.contains_key("receipt") {
         return Err(Fault::arg("--receipt is only for raw stdout."));
     }
+    let make_source = |head: &[u8], receipt: &mut Value| -> Result<_> {
+        let (encoding, bom) = text_settings(req, head)?;
+        let source = Source::new(req, scope, (encoding, bom))?;
+        if let (Some(_), Source::Inline(bytes)) = (req.s("text"), &source) {
+            if update || req.encoding.is_some() || bom {
+                receipt["encoding"] = encoding.name().into();
+            }
+            let retained = if mode == "append" { head } else { &[] };
+            if !bom
+                && Encoding::marker(retained).is_none()
+                && crate::delimited::starts_with_marker(retained, bytes)
+            {
+                receipt["bom_as_data"] = true.into();
+            }
+        }
+        receipt["source"] = source.describe(req);
+        Ok((source, encoding))
+    };
     let mut receipt = json!({"v":1,"op":"write","state":"done","mode":mode,"resource":req.resource(),"committed":true});
     if req.raw() {
         if req.s("if_source_version").is_some() || req.num("expect_bytes").is_some() {
@@ -514,35 +558,30 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
                 "Raw output cannot enforce expected length or source version.",
             ));
         }
-        let source = Source::new(req, scope, text_settings(req, &[])?)?;
-        receipt["source"] = source.describe(req);
+        let (source, _) = make_source(&[], &mut receipt)?;
         return raw(req, scope, budget, source, receipt);
     }
     let mut dst = publish::Destination::open(req, scope, update)?;
     if directory {
         return dst.directory(receipt, budget);
     }
-    let settings = if update && req.s("text").is_some() {
+    let mut prefix = [0u8; 3];
+    let head = if update && req.s("text").is_some() {
         let (file, len) = dst.original()?;
-        let mut prefix = [0u8; 3];
         let head = &mut prefix[..len.min(3) as usize];
         file.read_exact(head)?;
-        text_settings(req, head)?
+        &*head
     } else {
-        text_settings(req, &[])?
+        &[][..]
     };
-    if req.s("text").is_some() && (update || req.encoding.is_some() || settings.1) {
-        receipt["encoding"] = settings.0.name().into();
-    }
-    let mut source = Source::new(req, scope, settings)?;
-    receipt["source"] = source.describe(req);
+    let (mut source, encoding) = make_source(head, &mut receipt)?;
     receipt["bytes_written"] = 0.into();
     receipt["version"] = Value::Null;
     ensure_budget(budget, &receipt)?;
     let input_size = source.transfer_len(req)?;
     let mut unchanged = None;
     let mut out = if mode == "append" {
-        dst.append_stage(input_size, req.s("text").map(|_| settings.0))?
+        dst.append_stage(input_size, req.s("text").map(|_| encoding))?
     } else if let (Some(size), "replace", false) = (input_size, mode, dst.plan()) {
         // Reject an impossible contract before comparing two large files.
         dst.check_size(size)?;
@@ -580,7 +619,12 @@ pub fn write(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
             staged.writer.flush()?;
             sink.written = staged.written;
         } else {
-            source.deliver(req, scope, &mut sink)?;
+            source.deliver(req, scope, &mut sink, || {
+                if mode != "append" || dst.original_stamp()?.len == 0 {
+                    receipt["bom_as_data"] = true.into();
+                }
+                Ok(())
+            })?;
             sink.writer.flush()?;
         }
         sink.written

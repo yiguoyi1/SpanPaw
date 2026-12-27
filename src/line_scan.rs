@@ -134,27 +134,35 @@ impl<'a> LineScan<'a> {
                 }
             }
             let base = input.position();
+            let file_start = base == 0 && !input.starts_in_data;
             let data = input.scan_block()?;
             if data.is_empty() {
                 break;
             }
             let data = &data[..data.len().min(crate::source::SCAN_BLOCK)];
+            // Input::encoding has already assembled any split UTF-8 marker.
+            // Skip it for matching only. Ranges still own the original bytes.
+            let marker = if file_start {
+                Encoding::marker_len(data)
+            } else {
+                0
+            };
             let (used, rows) = checked_prefix(data, u64::MAX, true, allow_nul);
             if used > 0 {
                 let hits = match &mut output {
                     Collect::Count(total) => {
-                        let n = matched_lines(&data[..used], base, needle);
+                        let n = matched_lines(&data[marker..used], needle);
                         **total += n;
                         n
                     }
                     Collect::Counts(terms, totals) => {
                         for (finder, n) in terms.iter().zip(totals.iter_mut()) {
-                            *n += matched_lines(&data[..used], base, finder);
+                            *n += matched_lines(&data[marker..used], finder);
                         }
                         0
                     }
                     Collect::Ranges(emit) => {
-                        matching_runs(&data[..used], base, index, needle, emit)?
+                        matching_runs(&data[..used], marker, base, index, needle, emit)?
                     }
                 };
                 // Many hits in the first block rule out a long empty prefix.
@@ -171,11 +179,6 @@ impl<'a> LineScan<'a> {
                 }
                 index += 1;
                 input.check_nul(&split)?;
-                let marker = if base == 0 {
-                    Encoding::marker_len(&split)
-                } else {
-                    0
-                };
                 let line = crate::source::strip_eol(&split[marker..]);
                 crate::source::text(line, index)?;
                 match &mut output {
@@ -257,12 +260,7 @@ impl<'a> LineScan<'a> {
 
 /// Counting only needs the end of a matching line. No search for its
 /// start, gap row numbers, range collection or callbacks per hit.
-fn matched_lines(data: &[u8], base: u64, needle: &Finder<'_>) -> u64 {
-    let mut rest = &data[if base == 0 {
-        Encoding::marker_len(data)
-    } else {
-        0
-    }..];
+fn matched_lines(mut rest: &[u8], needle: &Finder<'_>) -> u64 {
     let mut hits = 0;
     while let Some(at) = needle.find(rest) {
         let tail = &rest[at + needle.needle().len()..];
@@ -276,16 +274,12 @@ fn matched_lines(data: &[u8], base: u64, needle: &Finder<'_>) -> u64 {
 /// before looking for another occurrence. A needle cannot cross a newline.
 fn matching_runs(
     data: &[u8],
+    mut from: usize,
     base: u64,
     index: u64,
     needle: &Finder<'_>,
     emit: &mut impl FnMut(u64, &[u8], u64, u64) -> Result<()>,
 ) -> Result<u64> {
-    let mut from = if base == 0 {
-        Encoding::marker_len(data)
-    } else {
-        0
-    };
     let (mut at, mut first, mut hits) = (0, 0, 0);
     let mut row = index + 1;
     let mut first_row = row;
@@ -530,6 +524,15 @@ mod tests {
         assert_eq!(rows, 5);
         assert_eq!(scanned, 7);
         assert!(input.finished());
+
+        // The same bytes can be a whole file or the interior of an export.
+        for (starts_in_data, markers) in [(false, 0), (true, 1)] {
+            let mut input = Input::open(&scope, "input", Scan::new(None), None).unwrap();
+            input.starts_in_data = starts_in_data;
+            let totals = counts(&mut input, &["\u{feff}", "match"]).unwrap();
+            assert_eq!(totals, Some(vec![markers, 5]));
+            assert!(input.finished());
+        }
     }
 
     #[test]
@@ -539,8 +542,8 @@ mod tests {
         let raw = "\u{feff}aaba\nabaaba\r\nababa\n\nother\u{feff}x\n".repeat(70);
         for key in ["a", "b", "aba", "aa", "ababa", "other", "X", "\u{feff}"] {
             let needle = Finder::new(key.as_bytes());
-            for (base, text) in [(0, raw.trim_start_matches('\u{feff}')), (31, raw.as_str())] {
-                let got = matched_lines(raw.as_bytes(), base, &needle);
+            for text in [raw.trim_start_matches('\u{feff}'), raw.as_str()] {
+                let got = matched_lines(text.as_bytes(), &needle);
                 let want = text.lines().filter(|line| line.contains(key)).count();
                 assert_eq!(got, want as u64);
             }

@@ -80,6 +80,16 @@ pub fn directory(scope: &Scope, p: &Path, cap: Option<u64>) -> Result<(Vec<Entry
     Ok((names, scope::tag(hash.finalize())))
 }
 
+// Batch items share one budget. Fit each schema before batch::normalize
+// strips v and op, so earlier fields don't spend the margin for later files.
+fn envelope(req: &Request) -> Value {
+    if !req.batch_item && req.args.contains_key("compact") {
+        json!({"v":1,"state":"done"})
+    } else {
+        json!({"v":1,"op":"inspect","state":"done","resource":req.resource()})
+    }
+}
+
 pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     let hints = req.args.contains_key("edit_hints");
     if hints && (!scope.allow_edit || !scope.surface.has(crate::contract::Op::Edit)) {
@@ -89,7 +99,7 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     if hints && name == "-" {
         return Err(Fault::arg("Edit hints require a local file."));
     }
-    let mut out = json!({"v":1,"op":"inspect","state":"done","resource":name,"version":null,"size_bytes":null});
+    let mut out = envelope(req);
     let resource = Resource::resolve(scope, name)?;
     if let Some(path) = resource.directory() {
         if hints
@@ -112,6 +122,7 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
             }
         }
         out["kind"] = "directory".into();
+        out["size_bytes"] = Value::Null;
         out["views"] = json!(["entries"]);
         out["capabilities"] = json!(caps);
         out["version"] = version.into();
@@ -137,12 +148,21 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
     if hints && req.member().is_some() {
         out["archive_version"] = json!(input.version);
     }
-    crate::archive::select(req, &mut input)?;
+    let resolved = if req.s("sheet").is_some() {
+        crate::archive::select_document(req, &mut input, None)?
+    } else {
+        None
+    };
+    if resolved.is_none() {
+        crate::archive::select(req, &mut input)?;
+    }
+    let req = resolved.as_ref().unwrap_or(req);
     req.describe_member(&mut out);
     let name = req.logical_name();
     let kind = input.format(name, req)?;
     if req.args.contains_key("fields") {
-        let workbook = crate::office::format(name) == Some("xlsx") && req.s("as").is_none();
+        let workbook = req.zip_workbook
+            || (crate::office::format(name) == Some("xlsx") && req.s("as").is_none());
         if req.s("sheet").is_some() && !workbook {
             return Err(Fault::arg("Use sheet with XLSX."));
         }
@@ -195,10 +215,7 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
             } else {
                 views.push("slides");
             }
-        } else if req.member().is_none()
-            && crate::archive::zip_name(name)
-            && (sample.starts_with(b"PK\x03\x04") || sample.starts_with(b"PK\x05\x06"))
-        {
+        } else if req.member().is_none() && crate::archive::looks_like_zip(name, sample) {
             out["format"] = "zip".into();
             views.push("entries");
         } else if req.member().is_none()
@@ -227,8 +244,14 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
         capabilities::file(req, scope, &input, &mut out);
     }
     if hints {
-        out["edit_hint"] = if input.in_write_root(scope) {
-            edit_hint(req, &out)
+        let selectors =
+            capabilities::edit_selectors(req, out["format"].as_str().unwrap_or("binary"));
+        out["edit_hint"] = if req.args.contains_key("bom_as_data") {
+            json!({"next":"Editing cannot apply bom_as_data. Keep this setting when reading the first field."})
+        } else if selectors.is_empty() {
+            json!({"next":"No format-specific edit template for this file type and name. Keep the original unchanged."})
+        } else if input.in_write_root(scope) {
+            edit_hint(req, &out, selectors)
         } else {
             json!({"next":"Preview an edited copy with output under write_root. Leave the original unchanged.",
             "write_root": scope.write_root()?})
@@ -240,7 +263,7 @@ pub fn inspect(req: &Request, scope: &Scope, budget: Budget) -> Result<Value> {
 
 // A template, not a claim that a protected file, font or range is editable.
 // The caller chooses the target and values. Never supply a commit token.
-fn edit_hint(req: &Request, info: &Value) -> Value {
+fn edit_hint(req: &Request, info: &Value, selectors: &[&str]) -> Value {
     let (mut example,note)=match info["format"].as_str().unwrap_or("") {
         "docx"=>(json!({"paragraphs":"1","text":"<text>"}),"One body paragraph. For a literal use old/new. Tables count by paragraph."),
         "pptx"=>(json!({"slides":"1","old":"<source>","new":"<text>"}),"Literal slide text. Check the rendered layout."),
@@ -254,6 +277,12 @@ fn edit_hint(req: &Request, info: &Value) -> Value {
         _=>(json!({"old":"<source>","new":"<text>"}),"One match by default. Limit old/new or replace to lines. Preview all_matches only for intentional replace-all.")
     };
     example["resource"] = req.resource().into();
+    if selectors.contains(&"as") {
+        example["as"] = info["format"].clone();
+    }
+    if let Some(enc) = req.encoding.filter(|_| info.get("encoding").is_some()) {
+        example["encoding"] = enc.name().into();
+    }
     if let Some(member) = req.member() {
         example["member"] = member.into();
     }

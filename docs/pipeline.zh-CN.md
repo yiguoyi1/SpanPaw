@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.9.9](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 JSON 计划用 CLI 的 `pipeline --file PLAN.json` 或 `pipeline --stdin`。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
@@ -62,7 +62,7 @@ $hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e c
 $hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
 ```
 
-**两次 CLI 调用，零次写入。** 搜索给出文件、行号和各自的版本。`--from-search -` 从标准输入读这份结果，也能用 `--from-search hits.json` 读取授权根目录下的 UTF-8 文件。用同一份可信报告和同一个 `--root`，不要把外部提供的路径清单视为写入授权。非 ASCII 路径要使用保留 UTF-8 的管道或文件。
+**两次 CLI 调用，零次写入。** 搜索给出文件、行号和各自的版本。v0.9.9 用 `--encoding gbk` 搜索时，报告会带上 `encoding:"gbk"`。预览和批准时都要保留该字段。旧报告缺少指定编码时请重新搜索。`--from-search -` 从标准输入读这份结果，也能用 `--from-search hits.json` 读取授权根目录下的 UTF-8 文件。用同一份可信报告和同一个 `--root`，不要把外部提供的路径清单视为写入授权。非 ASCII 路径要使用保留 UTF-8 的管道或文件。
 
 1. 只接受普通或 `--compact` 的目录搜索页，需要 `state:done`、`next:null` 和逐文件版本。推荐 `--locations`。不要用 `--first`、`--packed`、计数、残缺分片或 `partial`、`more` 页。**只处理传入的行**。续页带有 `continued:true`，即使 `state:done` 也会被拒绝。旧版或经手工修改的报告可能缺少标记，请保留新搜索的原始回复。需要全部命中时，请从头一次搜全，必要时调整 `--limit`、`--max-bytes` 或缩小范围。
 2. 按路径首次出现的顺序生成 `file1`、`file2` 等步骤。每份文件最多 64 个不重复的原文行号，共最多 16 份文件。输入和展开后的计划各不超过 1 MiB。逐文件 `version` 传给 `if_version`。不会重新遍历目录，也不会自动加入后来出现的文件。
@@ -146,6 +146,8 @@ python -B tools/check_proof.py .\spanpaw.exe
 
 [check-citation.json](../examples/check-citation.json) 第 10 步读第 21 行时带上 `"return":"ref","expect_same_ranges":"event"`。前面的 `event` 已经按字段选中请求 20。两个引用必须指向同一路径、同一版本，且非空数据字节区间完全相同。单独复制的表头不计入。两条相邻记录即使文字相同，仍然有不同的位置。数量相同也不能通过位置核对。错位时在 `save` 前报 `RANGE_MISMATCH`。第 12 步仍会核对输出字节。
 
+在 v0.9.9 中，`read` 用 `"return":"ref"` 引用字节时，范围必须有长度。`0:0` 这类空区间会在第一步执行前返回 `INVALID_ARGUMENT`。独立读取空区间和 `edit` 的定点插入仍可使用。
+
 检查目标路径，在一份新解压的便携包中运行 `pipeline --file examples/check-citation.json`。需要[断线恢复](recovery.zh-CN.md)时，给整份已审批请求一个操作键。即使只选择返回最后一项，也能核对已提交步骤。重发只返回历史，不会续跑剩余步骤。
 
 ```powershell
@@ -162,6 +164,8 @@ spanpaw pipeline --file examples/overlapping-counts.json
 ```
 
 应得到 `completed=3`、`committed=[]`，三个结果的 `exact` 都为真，文件版本相同，计数依次是 **6、2、1**。请求 20 同时属于这三组。后两步用 `if_version_ref` 指定第一步的源版本。MCP 使用同一根目录并启用 `--tools query,pipeline`，把计划本身传给 `io_pipeline` 即可。
+
+计划顶层的 `"return":["failed","recent","web"]` 选出这三组结果。省略它，三步仍然执行，成功后只返回末步 `web` 的结果。
 
 ### v0.9.6 怎样读取一份计划
 
@@ -189,7 +193,7 @@ spanpaw pipeline --file examples/overlapping-counts.json --compact
 | --- | --- | --- |
 | XLSX `query` 或 `search` | 匹配的数据行或含匹配单元格的行，每行最多一次 | `sheet` 默认第一张可见表，留意 `sheets_not_scanned`。公式只读缓存值 |
 | PDF、DOCX、PPTX `search` | 含匹配文本的页、正文段落、幻灯片 | `text_only:true`。查看 `pages_without_text` 或 `slides_without_text`，不包含 OCR |
-| ZIP `search` | 匹配的成员名 | 在步骤中指定 `member` 才会查询成员内容。gzip 可按文件名自动选择内容 |
+| ZIP `search` | 匹配的成员名 | 查询内容要指定 `member`，即使包里只有一份 PDF 或工作簿。gzip 可按文件名自动选择内容 |
 | 成员 `query` 或 `search` | 解压后按该格式计数 | 保存 `member`、`version` 和 `view`。解压后的坐标只对成员有效 |
 
 这些逻辑选区只支持计数。`return:"ref"` 需要原始文件的字节位置。要看实际内容和位置，单独调用 `query` 或 `search`。要复制容器的原始片段，用 `read` 的 `bytes`。即使 `exact:true`，没有文字的扫描页也可能有图片证据。已知提取缺失或文件名解码不确定导致计数不完整时，计划以 `INCOMPLETE_EXTRACTION` 停止。用独立 `search` 查看范围和缺失项。
@@ -265,7 +269,7 @@ spanpaw pipeline --file examples/preview-edits.json
 - `query` 用 `array:"/targets"` 定位嵌套数组。顶层数组可省略 `array`，无扩展名时可加 `as:"json"`。`count:true` 允许零个或多个匹配。`return:"ref"` 要求恰好一个对象，否则返回 `MATCH_COUNT`。整个数组用 `read` 选择，不能把多个对象直接拼成一个 JSON 文档。普通 JSON 文件上限 32 MiB，每个参与查询的对象上限 8 MiB。
 - 同一文件的多处修改可放进一个 `edit` 步骤的 `edits` 数组。字面替换和行操作可以混用，JSON 指针和字节范围各自成组。普通批次最多 64 项，纯字节范围最多 4,096 项，MCP 内联编辑值合计最多 64 KiB。所有坐标以原件为准，重叠会失败。一次提交只暂存一份完整结果。已有的不同步骤不会被自动合并。
 - 确认授权和预览后，提交时移除 `dry_run`、`show_changes`，加上审核过的 `if_plan`。保留目标、修改列表和备份路径。后续重新打开目标或备份时，执行器分别核对 `version` 和 `backup_version`。没有变化时既不换文件也不创建备份。
-- 在 v0.9.0 中，只做字面替换的 `edit` 步骤可以把 `edits` 简写成 `"replace":[["原文","新文"],["甲","乙"]]`。每个原文在原件中必须恰好出现一次。`compact:true` 可缩短回执。预览和提交仍分开运行。要做 `verify` 回读，请直接调用编辑命令。会话内 `reuse` 仅限直接调用 `io_edit`。流水线步骤不接受这两个参数。
+- 只做字面替换的 `edit` 步骤可以把 `edits` 简写成 `"replace":[["原文","新文"],["甲","乙"]]`。每个原文在原件中必须恰好出现一次。`compact:true` 可缩短回执。预览和提交仍分开运行。从 v0.9.6 起，可在提交的 `edit` 步骤里同时传 `if_plan` 和 `verify:true`，完整回读写入结果。MCP 的 `reuse` 可用于 `io_edit`，从 v0.9.8 起也能用于 `io_pipeline` 的[组预览与批准](#group-reuse)。组内复用要把 `reuse` 放在请求顶层，单个步骤不接受它。
 
 ### 如何减少重复读写
 
@@ -321,7 +325,19 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 选择步骤的 `expect_count` 接受非负整数或前面某个选择的 ID。读操作可通过 `if_version` 指定版本，或通过 `if_version_ref` 指向同一路径的先前步骤。对新写出的同名路径，默认核对最近的输出版本，文件比较的两边都检查。版本包括文件身份、长度和修改时间。使用片段引用时，平台能提供额外的变更时间就一并检查。元数据检查不能证明内容完全一致。核验的是读取时的内容，其他进程之后仍可修改文件。
 
+**复查时沿用原路径。** 修改 `data/a.csv` 后，可用 `data/a.csv` 或 `./data/a.csv` 复查。在 Windows 上，若 `data/A.csv` 实际指向同一份输出或备份，v0.9.9 会在写入前拒绝这种读法，避免漏掉版本核验和表头设置。
+
 **编码和表头会跟随输出版本。** 例如分号分隔的 UTF-16 表格去掉表头后，副本也失去了开头的 BOM。直接跟在同一计划里的 `query` 仍能按 UTF-16、分号和无表头模式读取，用 `col1`、`col2` 指定列。显式参数优先。单独重开文件时需要自己提供这些信息。任意字节片段不推断编码。导出只复制所选字节，不补 BOM 或末行换行。
+
+**再次打开无表头副本（v0.9.9）。** 去掉表头后，首字段里的 `U+FEFF` 可能出现在文件开头。同一计划重读核验过的输出版本时会自动保留这个字符。若要在新计划中读取，请在原计划的 `return` 中列出 `write` 步骤 ID。若写出结果给出 `bom_as_data:true`，在新计划的 `query` 或带 `rows` 的 `read` 步骤中设置 `no_header:true` 和 `bom_as_data:true`。将 `if_version` 设为写出结果的 `version`，将 `format` 填入 `as`，沿用 `delimiter` 和 `encoding`（省略时为 UTF-8）。单靠副本开头的字节无法判断原意，请保留回执或保留原表头。
+
+**纯文本**按行导出或编辑后，同一计划内的搜索和按行读取会跟随核验过的输出版本沿用编码。新露出的标记状字节属于结果正文，备份按原件解释。若回执有 `bom_as_data:true`，可在计划外调用 `read FILE --full --as text --bom-as-data`，沿用回执里的编码，读取后核对版本。`full` 只用于单独读取。
+
+从日志截取的片段若以 UTF-8 BOM 开头，再按 JSON 或 JSONL 读取时，计数和逐条读取都将它视作文件标记。导出字节保持原样。
+
+对于无表头的表格，同一计划中省略 `bom_as_data` 会沿用已核验输出的解释方式，显式传 `false` 则为当前步骤恢复 BOM 检测。如果用 `no_header:false` 把第一行当作表头，而列名开头的真实字符会被新进程误读为 BOM，`write` 会在导出该表头前返回 `INVALID_DATA`。只需数据行时可用 `include_header:false`。此前已提交的步骤仍保留。
+
+导出单列 CSV/TSV 时，若拼接后会把单独的 CR 和空记录的 LF 合为 CRLF，`write` 在创建目标前返回 `INVALID_DATA`。每个写入步骤按自己的表头选项检查。此前已提交的步骤仍保留。
 
 **复查无表头文件时**，`if_version_ref` 可以引用中间的 `inspect` 或 `query`。v0.9.6 会同时检查写出时的版本，保留分隔符、编码和表头设置。用 `where` 编辑记录时，目标及备份也会沿用编辑使用的格式。需要主动把第一行当表头时，在 JSON 步骤中设 `no_header:false`。如果旧版本曾把无表头副本重复计数，请按实际行数复查。
 
@@ -367,13 +383,15 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 {"state":"partial","failed":"check","completed":2,"committed":["save"],"error":{"code":"MATCH_COUNT"}}
 ```
 
+在 v0.9.9 中，假设 `save` 已经提交，后续步骤失败。将 `save` 列入 `return` 后，失败回执会在预算允许时给出 `steps.save.version`，方便核对已写入的文件。重读所需的编码和表格设置也会尽量保留在 `steps.save` 中。预算紧张时优先保留版本和核验结果。整组编辑默认返回每一步。`steps.save.verified:true` 表示当时已回读核验，缺少该字段时不能推断核验成功。
+
 先核对 `committed`、`failed`、`error.code` 和可能存在的 `backup`。极小预算下可能只保留这些关键信息，并用 `STEP_FAILED` 表示后续步骤失败。CLI 退出码 5 表示未完成，6 表示发布或验证未确认。如果是 `VERIFY_FAILED`，文件已经发布，该步也在 `committed` 中，同时有 `verified:false`。遇到 `unknown` 要先检查失败目标及备份，不能据已提交列表推断失败目标没有写入。不要直接重跑整份计划。版本冲突后重新读取，确认内容和授权再处理。受控写入仍无法阻止外部进程在最后检查和重命名之间竞争。
 
 ## 边界
 
 - 计划最多 16 步，CLI 输入最多 1 MiB，MCP 整个请求帧最多 1 MiB。拒绝重复键、未知操作、嵌套计划和未来引用。没有任意命令、循环、脚本、网络资源或跨文件事务。
 - `max_bytes` 默认 8,192，最高 16 MiB。可选 `max_tokens` 按 `o200k_base` 计算整份回执及换行。写入前会为后续结果和失败回执留空间，未知长度按保守上界估算。过小预算可能在写入前被拒绝。CLI 同名选项只能收紧限制。
-- **执行前拒绝。** 能由参数判定的错误会在写入前被拒绝，例如把分隔符选项传给 JSONL，或要求从原始行引用补出表头。预算允许时，`completed:0` 和 `committed:[]` 表示没有步骤执行。缺少列、损坏的输入或外部改动仍可能在执行时才暴露，重试前查看已提交列表。
+- **执行前拒绝。** 执行前会检查已知的参数冲突，例如把分隔符选项传给 JSONL，或要求从原始行引用补出表头。v0.9.9 还会预检整行范围重叠和同位置插入。行内文字替换是否重叠仍需读取原文才能确定。预算允许时，预检拒绝的计划会返回 `completed:0` 和 `committed:[]`。v0.9.9 还会在写入前拒绝空白的 CSV 或 TSV 编辑列名和用于 ZIP 成员名的 UTF-16 编码，并核对已知的记录格式。比如 CSV 导出后即使改用 `.data` 后缀，仍要按文本比较。步骤 ID 有效且唯一时，`failed` 会标出出错步骤，批量审批选项与单步编辑选项冲突时也一样。例如 `failed` 为 `filter` 且报错提及 `where`，检查该步是否传入了条件数组。计划整体出错、ID 无效或重复、预算过小时，可能没有 `failed`。缺少列、损坏的输入或外部改动仍可能在执行时才暴露，重试前查看已提交列表。
 - `max_scan_bytes` 默认 1 GiB，最高 16 GiB。选择、复制和比较共享上限，包括预读。编辑预留一遍完整原件用于计算暂存结果，提交时再读一遍校验原件，备份在同一遍写出。文本、记录或 JSON 定位另算一遍，文本再算最多 3 字节的编码探测。已给字节范围时不计定位扫描，仅 `show_changes` 计入前 8 处各最多 96 字节的原文。这个预算衡量逻辑读取量。[共读计数](#shared-counts)也按步骤分别扣除。
 - `max_ranges` 默认累计 262,144 个合并后的区间，最高 1,048,576。每个区间是两个 64 位偏移量，向量容量、解析缓冲和暂存文件另计。行和逻辑记录沿用 8 MiB 解析上限。超限停止，避免把不完整的选择当成全部命中。
 - [性能复验](benchmarks.md#pipeline)同时计算请求和回复开销。对只有一次筛选的任务，先考虑直接命令。需要模型判断的中间步骤应保留给模型。

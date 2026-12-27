@@ -84,7 +84,7 @@ impl Sheets {
         scan: &Scan,
         budget: Budget,
     ) -> Result<()> {
-        if budget.pack_done(&pending).is_ok() {
+        if pending.pack(budget).is_ok() {
             return Ok(());
         }
         // A budget that cannot even contain the rest of the envelope must
@@ -97,7 +97,7 @@ impl Sheets {
                 .expect("selected")
                 .to_mut()["sheet"] = "".into();
         }
-        budget.pack_done(&pending)?;
+        pending.pack(budget)?;
         for step in candidates() {
             let name = self.name(step, scope, scan).map_err(|_| Fault::budget())?;
             pending
@@ -106,7 +106,7 @@ impl Sheets {
                 .expect("selected")
                 .to_mut()["sheet"] = name.into();
         }
-        budget.pack_done(&pending).map(|_| ())
+        pending.pack(budget).map(|_| ())
     }
 
     pub(super) fn restore(&self, step: &Step, input: &mut Input, scope: &Scope) -> Result<()> {

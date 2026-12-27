@@ -100,17 +100,68 @@ enum Entry {
     Absent,
 }
 
+// Lexical equality for version and selection bindings. A leading ./ must not break
+// version pinning. Keep case and leave all authorization to Scope.
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
+    fn parts(s: &str) -> impl Iterator<Item = Component<'_>> {
+        Path::new(s)
+            .components()
+            .filter(|c| *c != Component::CurDir)
+    }
+    parts(a).eq(parts(b))
+}
+
+#[cfg(windows)]
+fn equal_windows_names(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+    if a.is_ascii() && b.is_ascii() {
+        return a.eq_ignore_ascii_case(b);
+    }
+    let a: Vec<_> = a.encode_wide().collect();
+    let b: Vec<_> = b.encode_wide().collect();
+    // SAFETY: both UTF-16 slices live through the call. Input lengths are
+    // bounded by the request size. Ordinal comparison does not expand ß to SS.
+    unsafe {
+        CompareStringOrdinal(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32, 1)
+            == CSTR_EQUAL
+    }
+}
+
+#[cfg(windows)]
+fn case_sensitive(dir: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{
+            FileCaseSensitiveInfo, GetFileInformationByHandleEx, FILE_CASE_SENSITIVE_INFO,
+        },
+        System::SystemServices::FILE_CS_FLAG_CASE_SENSITIVE_DIR,
+    };
+    let mut info = FILE_CASE_SENSITIVE_INFO::default();
+    // SAFETY: the open directory handle, output class, type and size agree.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            dir.as_raw_handle(),
+            FileCaseSensitiveInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    };
+    // Older filesystems may not expose the flag. Reject an ambiguous pair.
+    ok != 0 && info.Flags & FILE_CS_FLAG_CASE_SENSITIVE_DIR != 0
+}
+
 fn check_local(name: &str) -> Result<()> {
     if name.contains("://") {
         return Err(Fault::unsupported("Remote resources are disabled."));
     }
-    if name.is_empty()
-        || name.contains('\0')
-        || name.starts_with(r"\\")
-        || name.starts_with("//")
-        || name.split(['\\', '/']).any(|part| part == "..")
-    {
+    if name.is_empty() || name.contains('\0') || name.starts_with(r"\\") || name.starts_with("//") {
         return Err(Fault::denied());
+    }
+    if name.split(['\\', '/']).any(|part| part == "..") {
+        let mut err = Fault::denied();
+        err.message = "Use a local path without '..' components.".into();
+        return Err(err);
     }
     #[cfg(windows)]
     {
@@ -524,6 +575,35 @@ impl Scope {
             self.check(&path)?;
         }
         Ok((path, entry))
+    }
+    /// A rejection-only check for an output and another planned path.
+    /// Never use it to grant access or to bind a version reference.
+    pub(crate) fn output_conflict(&self, a: &str, b: &str) -> Result<bool> {
+        if same_path(a, b) {
+            return Ok(true);
+        }
+        #[cfg(windows)]
+        {
+            let (Some(x), Some(y)) = (Path::new(a).file_name(), Path::new(b).file_name()) else {
+                return Ok(false);
+            };
+            // Only candidate aliases need to open their authorized parents.
+            if equal_windows_names(x, y) {
+                let (_, left, _) = self.destination(a)?;
+                // The second leaf need not exist, and may be a read outside
+                // the write grant. Compare only the two live parent directories.
+                let parent = Path::new(b)
+                    .parent()
+                    .and_then(Path::to_str)
+                    .ok_or_else(Fault::denied)?;
+                let (dir, _) = self.walk(if parent.is_empty() { "." } else { parent }, false)?;
+                let right = self.open_dir(&dir)?;
+                return Ok(
+                    identity(&left)? == identity(&right)? && (x == y || !case_sensitive(&left))
+                );
+            }
+        }
+        Ok(false)
     }
     /// Keep the parent that proved containment. Its live canonical path must
     /// be within the (possibly narrower) canonical write grant. The presence

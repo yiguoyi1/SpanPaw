@@ -1,6 +1,8 @@
 """Cross-check SpanPaw counts, locations, continuation files and byte exports.
 
-Uses only the Python standard library. All inputs and outputs are disposable.
+Optional development check using Python 3.9+ and its standard library.
+SpanPaw parses CSV and TSV in Rust without invoking this script.
+All inputs and outputs are disposable.
 """
 
 from __future__ import annotations
@@ -38,6 +40,10 @@ def fixtures(kind, seed, size, separator=None, no_header=False, codec="utf-8"):
         note = "x" * pad + text
         ending = "\r\n" if rng.randrange(2) else "\n"
         if kind in ("csv", "tsv"):
+            # Exercise all three terminators together on the --dialects path.
+            if no_header or separator:
+                ending = ("\r", "\r\n", "\n")[(i - 1) % 3]
+                note += "\rinside"
             buf = io.StringIO(newline="")
             # Force quoting for embedded CR, LF and delimiters even if the
             # record itself happens to use an LF terminator.
@@ -203,8 +209,15 @@ def check(binary, directory, kind, codec, bom, seed, size, separator=None, no_he
                  "--expect-bytes", str(len(expected)), "--max-input-bytes", str(len(expected)))
     require(report["matches"] == len(parts) and report["committed"], report)
     require((directory / "exact").read_bytes() == expected, (codec, kind, "wrong bytes"))
+    if no_header or separator:
+        for receipt in (copied, report):
+            require(receipt["format"] == kind and receipt["header"] is False and
+                    receipt["delimiter"] == counter["delimiter"] and
+                    receipt.get("encoding", "utf-8") == codec, receipt)
     if header:
-        cli("write", "with-header", *branch, "--all-matches", "--include-header")
+        full = cli("write", "with-header", *branch, "--all-matches", "--include-header")
+        if separator:
+            require(full["header"] is True and full["delimiter"] == separator, full)
         require((directory / "with-header").read_bytes() == initial + expected, "Header drift")
     with (directory / src).open("ab") as file:
         file.write("\n".encode(codec))
@@ -222,7 +235,7 @@ def main():
     parser.add_argument("--temp-dir", type=Path)
     parser.add_argument("--seed", type=int, default=71)
     parser.add_argument("--dialects", action="store_true",
-                        help="Also verify headerless rows and custom separators")
+                        help="Also verify headerless rows, custom separators and mixed line endings")
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--rows", type=int, default=55)
     args = parser.parse_args()

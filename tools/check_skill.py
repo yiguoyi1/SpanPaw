@@ -44,8 +44,10 @@ def check(ws, skill):
     grants = "inspect,read,query,search,diff,write,edit,pipeline,status"
     with tempfile.TemporaryDirectory(prefix="spanpaw-receipts-", dir=ws.root.parent) as receipts:
         flags = ("--write-root", "out", "--allow-edit", "--receipt-dir", receipts, "--tools", grants)
-        with structured_session(ws.binary, ws.root, *flags) as session:
-            report = replay(ws, skill, session, fixtures, out)
+        with structured_session(ws.binary, ws.root, *flags) as session, structured_session(
+            ws.binary, ws.root, "--tools", "inspect,query,pipeline"
+        ) as worksheet:
+            report = replay(ws, skill, session, worksheet, fixtures, out)
         # The same grants in a fresh process must recover the commit even though the file now exists.
         specs = list(examples(skill))
         write, = [args for tool, args in specs if tool == "io_write" and args.get("idempotency_key")]
@@ -60,11 +62,16 @@ def check(ws, skill):
         return {**report, "reconnected": True}
 
 
-def replay(ws, skill, session, fixtures, out):
+def replay(ws, skill, session, worksheet, fixtures, out):
     values, results = {}, []
 
     def call(tool, args):
-        reply = session(tool, args)
+        # Run the three worksheet examples with their documented read-only grants.
+        limited = (args.get("resource") == "traffic.xlsx" and (args.get("fields") or args.get("packed"))
+                   or tool == "io_pipeline" and any(s.get("resource") == "traffic.xlsx" for s in args["steps"]))
+        if limited:
+            assert tool in {"io_inspect", "io_query", "io_pipeline"}, f"{tool} outside worksheet grants"
+        reply = (worksheet if limited else session)(tool, args)
         assert reply.get("state") in {"done", "more"}, (tool, args, reply)
         return reply
 
@@ -160,7 +167,7 @@ def replay(ws, skill, session, fixtures, out):
     log = find("io_read", resource="build.log", packed=True)
     assert log["first_line"] == 2 and log["state"] == "done"
     assert log["items"] == (ws.root / "build.log").read_text("utf8").splitlines()[1:4]
-    packed = find("io_query", packed=True)
+    packed = find("io_query", resource="traffic.jsonl", packed=True)
     assert packed["columns"] == ["row", "value"]
     assert packed["value_fields"] == ["request", "/http/status", "service"]
     assert packed["items"][0] == [1, [0, 503, "api"]]
@@ -188,9 +195,9 @@ def replay(ws, skill, session, fixtures, out):
     book = find("io_inspect", resource="traffic.xlsx", capabilities=True)
     assert book["sheet"] == "Requests" and book["sheets_not_scanned"] == 1
     assert book["fields"]["status"] == ["number"] and "query" in book["operations"]
-    assert book["packed_views"]["read"] == ["records"]
+    assert book["packed_views"] == {"query": ["records"]}
     assert book["operations"]["pipeline"]["query"] == ["count", "sheet"]
-    packed_book = find("io_read", resource="traffic.xlsx", packed=True)
+    packed_book = find("io_query", resource="traffic.xlsx", packed=True)
     assert packed_book["columns"] == ["row", "value"]
     assert packed_book["items"] == [[22, {"request": 20, "service": "web", "status": 503, "source_line": 21}]]
     sheet_counts = find("io_pipeline", compact=True)

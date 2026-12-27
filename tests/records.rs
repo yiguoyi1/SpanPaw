@@ -245,3 +245,31 @@ fn delimited_quote_boundaries_are_independent_of_io_buffer_size() {
     );
     assert_eq!(full["items"][1]["value"]["b"], "single");
 }
+
+#[test]
+fn typed_filter_guidance_matches_the_record_format_on_the_first_attempt() {
+    let d = workspace();
+    let p = d.path();
+    for file in ["jobs.csv", "jobs.tsv", "jobs.jsonl"] {
+        let text = if file.ends_with(".jsonl") {
+            r#"{"status":"failed"}"#
+        } else {
+            "status\nfailed\n"
+        };
+        fs::write(p.join(file), text).unwrap();
+        for cond in ["status===failed", "status!==failed"] {
+            let err = decode(
+                &cmd(p, &["query", file, "--where", cond, "--count"])
+                    .output()
+                    .unwrap(),
+                2,
+            );
+            let message = err["error"]["message"].as_str().unwrap();
+            if file.ends_with(".jsonl") {
+                assert!(message.contains("Quote JSON strings"), "{err}");
+            } else {
+                assert!(message.contains("Use = or !="), "{err}");
+            }
+        }
+    }
+}

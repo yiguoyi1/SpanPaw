@@ -11,7 +11,8 @@ use super::{
 };
 use crate::{
     budget::Payload,
-    contract::{Request, Span},
+    contract::{Op, Request, Span},
+    document::DocumentReply,
     error::{Fault, Result},
     page::{At, Item, Page, Pos},
     query::{contains_scalar, worksheet::Plan},
@@ -20,6 +21,93 @@ use cells::{column, Cell, Rect, Row};
 use memchr::memmem::Finder;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashSet};
+
+// Split a pasted citation before binding the cursor. Physical workbook XML
+// and edits keep their existing, strict A1 grammar.
+pub(crate) fn normalize_cells(args: &mut Map<String, Value>) -> Result<()> {
+    let Some(raw) = args.get("cells").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    if !raw.contains(['!', '$']) {
+        // Reject invalid coordinates before a scan cap can mask them.
+        Rect::parse(Some(raw))?;
+        return Ok(());
+    }
+    let (sheet, range) = match raw.rsplit_once('!') {
+        Some((prefix, range)) => (Some(sheet_qualifier(prefix)?), range),
+        None => (None, raw),
+    };
+    let invalid = || Fault::arg("Use one Excel cell or range, e.g. Requests!C22 or A1:D8.");
+    // Two maximum-width references such as $XFD$1048576, separated by ':'.
+    if range.len() > 25 {
+        return Err(invalid());
+    }
+    let mut plain = String::with_capacity(range.len());
+    for (i, address) in range.split(':').enumerate() {
+        if i > 1 {
+            return Err(invalid());
+        }
+        if i == 1 {
+            plain.push(':');
+        }
+        let address = address.strip_prefix('$').unwrap_or(address);
+        let n = address.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (col, row) = address.split_at(n);
+        let row = row.strip_prefix('$').unwrap_or(row);
+        // A row marker must precede a digit. Never join A$B1 into AB1.
+        if col.is_empty() || !row.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            return Err(invalid());
+        }
+        plain.push_str(col);
+        plain.push_str(row);
+    }
+    Rect::parse(Some(&plain))?;
+    if let Some(sheet) = sheet {
+        if args
+            .get("sheet")
+            .is_some_and(|v| v.as_str() != Some(sheet.as_str()))
+        {
+            return Err(Fault::arg(
+                "Conflicting sheet names. Set sheet and remove the NAME! prefix from cells.",
+            ));
+        }
+        args.insert("sheet".into(), sheet.into());
+    }
+    args.insert("cells".into(), plain.into());
+    Ok(())
+}
+
+fn sheet_qualifier(prefix: &str) -> Result<String> {
+    let invalid = || Fault::arg("Use one local sheet name, e.g. 'Quarter 1'!A1.");
+    if prefix.len() > 2 * super::MAX_SHEET_NAME + 2 {
+        return Err(invalid());
+    }
+    let name = if let Some(quoted) = prefix.strip_prefix('\'') {
+        let quoted = quoted.strip_suffix('\'').ok_or_else(invalid)?;
+        let mut name = String::with_capacity(quoted.len());
+        let mut chars = quoted.chars();
+        while let Some(c) = chars.next() {
+            if c == '\'' && chars.next() != Some('\'') {
+                return Err(invalid());
+            }
+            name.push(c);
+        }
+        name
+    } else {
+        if prefix.contains(['!', '\'']) {
+            return Err(invalid());
+        }
+        prefix.to_owned()
+    };
+    if name.len() > super::MAX_SHEET_NAME
+        || name.trim().is_empty()
+        || name.contains([':', '\\', '/', '?', '*', '[', ']'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(invalid());
+    }
+    Ok(name)
+}
 
 struct Sheet {
     name: String,
@@ -34,7 +122,7 @@ impl Sheet {
     fn worksheet(&self) -> Result<()> {
         if self.chart {
             return Err(Fault::unsupported(
-                "A chart sheet has no cells. Select a worksheet from --view sheets.",
+                "A chart sheet has no cells. Select a data worksheet.",
             ));
         }
         Ok(())
@@ -141,27 +229,51 @@ impl Book {
             }))
         })
     }
-    fn select(self, pkg: &mut Package, req: &Request) -> Result<Selection> {
+    fn select(mut self, pkg: &mut Package, req: &Request) -> Result<Selection> {
         let sheet_count = self.sheets.len();
         let default_name = self
             .sheets
             .iter()
             .find(|s| s.default_data())
             .map(|s| s.name.clone());
-        let sheet = self
+        let index = self
             .sheets
-            .into_iter()
-            .find(|s| match req.s("sheet") {
+            .iter()
+            .position(|s| match req.s("sheet") {
                 Some(name) => s.name == name,
                 None => s.default_data(),
             })
             .ok_or_else(|| {
-                Fault::new(
-                    "NOT_FOUND",
-                    "No matching worksheet. Use the sheets view to list names.",
-                    3,
-                )
+                let message = match req.mcp {
+                    Some(s) if !s.has(Op::Read) => {
+                        "No matching worksheet. Check the exact sheet name."
+                    }
+                    // Keep the established batch message. Its size affects
+                    // field discovery for every subsequent workbook.
+                    _ if req.batch_item => {
+                        "No matching worksheet. Use the sheets view to list names."
+                    }
+                    // A qualified cell and an explicit sheet normalize to the same request.
+                    Some(_) if req.s("cells").is_some() => "Check sheet/cells. io_read view=sheets",
+                    Some(_) => "Unknown sheet. Use io_read with view sheets.",
+                    None => "Check sheet via read FILE --view sheets.",
+                };
+                let err = Fault::new("NOT_FOUND", message, 3);
+                if !req.batch_item
+                    && matches!(req.op, Op::Read | Op::Query | Op::Search | Op::Inspect)
+                {
+                    err.choices(
+                        "sheet",
+                        self.sheets
+                            .iter()
+                            .filter(|s| s.default_data())
+                            .map(|s| s.name.as_str()),
+                    )
+                } else {
+                    err
+                }
             })?;
+        let sheet = self.sheets.swap_remove(index);
         sheet.worksheet()?;
         let shared = match self.strings {
             Some(path) => cells::strings(&pkg.part(&path)?)?,
@@ -242,10 +354,11 @@ fn validate_columns(row: &Row, known: &[bool]) -> Result<()> {
     Ok(())
 }
 impl Table {
-    fn header(&self) -> Result<Vec<(u16, &str)>> {
+    fn header(&self, last: u64) -> Result<Vec<(u16, &str)>> {
         let first = self.rows.first().ok_or_else(invalid_header)?;
         let header = Header::parse(first)?;
-        for row in self.rows.iter().skip(1) {
+        // A cached table can include rows beyond this request.
+        for row in self.rows.iter().skip(1).take_while(|r| r.number <= last) {
             validate_columns(row, &header.known)?;
         }
         Ok(header.names)
@@ -323,7 +436,7 @@ pub(super) fn fields(
     req: &Request,
 ) -> Result<Schema> {
     let table = load_table(cache, data, req, Rect::ALL)?;
-    let names = table.header()?;
+    let names = table.header(Rect::ALL.last)?;
     let mut types = vec![BTreeSet::new(); usize::from(names.last().ok_or_else(bad)?.0) + 1];
     for c in table.rows.iter().skip(1).flat_map(|r| &r.cells) {
         types[usize::from(c.col)].insert(match c.value {
@@ -381,20 +494,27 @@ pub(super) fn read(
     mut page: Page,
     view: &str,
     span: Span,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     if view == "sheets" {
-        return Book::open(&mut Package::new(data)?)?.list(page);
+        return Book::open(&mut Package::new(data)?)?
+            .list(page)
+            .map(DocumentReply::Items);
     }
     let mut rect = Rect::parse(req.s("cells"))?;
     // A record range still needs the header. Nothing after its physical
     // last row can alter a value within the requested range.
     rect.last = rect.last.min(span.end);
-    if req.aggregate() || req.args.contains_key("first") && page.resume.is_none() {
-        return aggregate::read(cache, data, req, page, view, span, rect);
+    if req.aggregate() || req.args.contains_key("first") {
+        let Some(pos) = page.resume else {
+            return aggregate::read(cache, data, req, page, view, span, rect);
+        };
+        // Only a fragment of this one match can follow --first. Do not
+        // decode or validate later rows just because the reply was split.
+        rect.last = rect.last.min(pos.index.saturating_add(1));
     }
     let table = load_table(cache, data, req, rect)?;
     let plan = if view == "records" {
-        Some(Plan::new(req, &table.header()?)?)
+        Some(Plan::new(req, &table.header(rect.last)?)?)
     } else {
         None
     };
@@ -425,9 +545,9 @@ pub(super) fn read(
                 || needle
                     .as_ref()
                     .is_some_and(|n| !cells.iter().any(|c| contains_scalar(&c.value, n)))
-                || plan
+                || !plan
                     .as_ref()
-                    .is_some_and(|p| !p.matches(|col| row.get(col)))
+                    .map_or(Ok(true), |p| p.matches(|col| row.get(col)))?
             {
                 continue;
             }
@@ -442,5 +562,6 @@ pub(super) fn read(
         }
         Ok(None)
     };
-    page.collect(next)
+    let hits = page.gather(next)?;
+    DocumentReply::window(req, page, hits, None)
 }

@@ -234,6 +234,57 @@ def verify_log_example(exe, root):
     return {"delta": [delta["start"], delta["end"]], "preview": [change["start"], change["end"]]}
 
 
+def verify_first_calls(exe, root):
+    """Replay the actual first-call table with only the three cited fixtures and read access."""
+    manual = (ROOT / "docs/agent-use.md").read_text("utf8")
+    section = manual.split("## 第一次调用 · First call", 1)[-1].split("\n## ", 1)[0]
+    entries = re.findall(r"\x60(io_\w+)\x60 · \x60(\{.*?\})\x60", section)
+    archive = "examples/incident.zip"
+    expected = [
+        ("io_read", {"resource": "examples/settings.json", "path": "/targets/0/name"}),
+        ("io_query", {"resource": "examples/settings.json", "array": "/targets", "count": True}),
+        ("io_query", {"resource": "examples/jobs.csv", "where": ["status=failed"], "select": ["job", "code"]}),
+        ("io_read", {"resource": archive, "cells": "Requests!C22"}),
+        ("io_read", {"resource": archive, "slides": "3"}),
+        ("io_query", {"resource": archive, "sheet": "Requests", "where": ["service=web", "status>=500"],
+                      "select": ["request", "status"]}),
+        ("io_search", {"resource": archive, "view": "pages", "contains": "web", "count": True}),
+    ]
+    check([(name, compact(json.loads(raw))) for name, raw in entries] ==
+          [(name, compact(args)) for name, args in expected], "Unexpected first-call examples or arguments")
+    samples = root / "examples"
+    samples.mkdir(parents=True)
+    for name in ("settings.json", "jobs.csv", "incident.zip"):
+        shutil.copyfile(ROOT / "examples" / name, samples / name)
+    calls = [("tools/call", {"name": name, "arguments": args}) for name, args in expected]
+    replies = rpc(exe, root, ["--tools", "read,query,search"], *calls)
+    check(all(not r["isError"] and r["structuredContent"]["state"] == "done" for r in replies),
+          "A documented first call failed or required continuation")
+    node, count, rows, cell, slide, failures, pages = [r["structuredContent"] for r in replies]
+    check(node["items"] == [{"at": {"path": "/targets/0/name"}, "value": "desktop"}]
+          and count["exact"] and count["count"] == 2, "Check the JSON value and array examples")
+    check(rows["items"] == [{"at": {"row": 2}, "value": {"job": "build-cli", "code": "E0308"}}],
+          "Check the selected CSV columns")
+    check(cell == cli(exe, root, "read", archive, "--cells", "Requests!C22")
+          and cell["member"] == "reports/traffic.xlsx" and cell["sheet"] == "Requests"
+          and cell["items"] == [{"at": {"row": 22}, "value": {"C": 503}}],
+          "The CLI and MCP cell examples must agree on provenance and value")
+    check(slide["member"] == "reports/incident.pptx" and slide["items"][0]["at"]["slide"] == 3
+          and "Request 20" in slide["items"][0]["value"], "Check the ZIP slide citation")
+    check(failures == cli(exe, root, "query", archive, "--sheet", "Requests", "--where", "service=web",
+                          "--where", "status>=500", "--select", "request,status")
+          and failures["version"] == cell["version"] and failures["member"] == cell["member"]
+          and failures["sheet"] == cell["sheet"]
+          and failures["items"] == [{"at": {"row": 22}, "value": {"request": 20, "status": 503}}],
+          "Filter, cell and source version must agree")
+    names = cli(exe, root, "search", archive, "-e", "web", "--count", "--compact")
+    check(names["names_only"] and names["count"] == 0 and names["exact"]
+          and pages == cli(exe, root, "search", archive, "--view", "pages", "-e", "web", "--count")
+          and pages["member"] == "reports/incident.pdf" and pages["count"] == 2 and pages["exact"]
+          and not pages.get("names_only"), "Keep ZIP names separate from PDF text")
+    return len(replies)
+
+
 def verify_short_calls(exe, root):
     """Replay the development recipes on disposable copies of the bundled samples."""
     samples = root / "examples"
@@ -800,7 +851,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--tokens", action="store_true", help="Recount using tiktoken")
     actions.add_argument("--measure", action="store_true", help="Print interface snapshot only, needs tiktoken")
-    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.8, v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
+    actions.add_argument("--published", action="store_true", help="Check shared examples with v0.9.9, v0.9.8, v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1")
     args = parser.parse_args()
     exe = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="spanpaw-start-", dir=args.temp_dir) as tmp:
@@ -811,7 +862,7 @@ def main():
               "Unexpected version")
         snapshot = None
         if args.published:
-            check(version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.8, v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
+            check(version in {"0.9.9", "0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0", "0.8.0", "0.7.1"}, "Use v0.9.9, v0.9.8, v0.9.7, v0.9.6, v0.9.5, v0.9.0, v0.8.0 or v0.7.1 for --published")
         else:
             recorded, snapshot = interfaces(exe, root, version, args.tokens or args.measure)
             if args.measure:
@@ -825,12 +876,13 @@ def main():
         check_pages(snapshot)
         if snapshot:
             check_costs(snapshot)
+            report["first_calls"] = verify_first_calls(exe, root / "first-calls")
             report["repository"] = verify_repository(exe, snapshot)
             report["selection"] = verify_selection(exe, root)
             report["walkthrough"] = verify_edit_walkthrough(exe, root)
-        if snapshot or version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0"}:
+        if snapshot or version in {"0.9.9", "0.9.8", "0.9.7", "0.9.6", "0.9.5", "0.9.0"}:
             report["short_calls"] = verify_short_calls(exe, root)
-        if snapshot or version in {"0.9.8", "0.9.7", "0.9.6", "0.9.5"}:
+        if snapshot or version in {"0.9.9", "0.9.8", "0.9.7", "0.9.6", "0.9.5"}:
             report["log"] = verify_log_example(exe, root)
         print(json.dumps({"version": version, "verified": report}, sort_keys=True))
 

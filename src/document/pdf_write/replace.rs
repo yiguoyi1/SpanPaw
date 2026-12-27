@@ -44,7 +44,9 @@ fn encode(
     let id = name(b"Encoding").ok();
     let convert = |text: &str| -> Result<Vec<u8>> {
         match (&encoding, kind, id) {
-            (_, b"Type0", Some(b"UniGB-UCS2-H")) if base == b"STSong-Light" => gb_bytes(text),
+            (_, b"Type0", Some(b"UniGB-UCS2-H")) if base == b"STSong-Light" => {
+                gb_bytes(text).ok_or_else(unsupported)
+            }
             (
                 Encoding::OneByteEncoding(_),
                 b"Type1",

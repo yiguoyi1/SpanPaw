@@ -2,7 +2,7 @@
 //! constructing and then discarding a JSON object for every source row.
 use super::{unique_fields, Condition};
 use crate::{
-    contract::Request,
+    contract::{Op, Request},
     error::{Fault, Result},
 };
 use serde_json::Value;
@@ -19,10 +19,18 @@ impl<'a> Plan<'a> {
             .map(|&(i, name)| (name, i))
             .collect::<HashMap<_, _>>();
         let index = |name: &str| {
-            known
-                .get(name)
-                .copied()
-                .ok_or_else(|| Fault::arg("Unknown worksheet column. Inspect fields first."))
+            known.get(name).copied().ok_or_else(|| {
+                let hint = match (req.mcp, req.member().is_some()) {
+                    (Some(s), _) if !s.has(Op::Inspect) => {
+                        return Fault::arg("Unknown worksheet column. Check the header.")
+                    }
+                    (None, true) => "Keep --sheet/--member for inspect FILE --fields.",
+                    (Some(_), true) => "Keep sheet/member for io_inspect fields:true.",
+                    (None, false) => "Check columns with inspect FILE --fields. Keep --sheet.",
+                    (Some(_), false) => "Check columns with io_inspect fields:true. Keep sheet.",
+                };
+                Fault::arg(hint).with_brief("Unknown worksheet column.")
+            })
         };
         let filters = req
             .args
@@ -63,10 +71,17 @@ impl<'a> Plan<'a> {
         }
         Ok(Self { filters, output })
     }
-    pub fn matches<'b>(&self, cell: impl Fn(u16) -> Option<&'b Value>) -> bool {
-        self.filters
-            .iter()
-            .all(|(i, test)| cell(*i).is_some_and(|v| test.matches_json(v)))
+    pub fn matches<'b>(&self, cell: impl Fn(u16) -> Option<&'b Value>) -> Result<bool> {
+        for (i, test) in &self.filters {
+            let Some(v) = cell(*i) else { return Ok(false) };
+            if !test
+                .matches_json(v)
+                .ok_or_else(|| Fault::data(super::predicate::BAD_EXPONENT))?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
     pub fn key(&self, col: u16) -> Option<&'a str> {
         self.output[usize::from(col)]

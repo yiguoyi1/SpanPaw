@@ -38,9 +38,13 @@ pub(in crate::transfer) fn append(req: &Request, scope: &Scope, budget: Budget) 
     {
         return Err(Fault::arg("Direct append needs if_version and inline UTF-8 text or base64. Use staged for a plan, backup, conversion or file source."));
     }
+    // Direct appends bypass repacking. Base64 input also bypasses
+    // format inference for ordinary byte copies.
     if transfer::structured::write_format(req)?.is_some()
+        || req.s("base64").is_some() && transfer::structured::non_native(req.resource())
         || crate::image::change::supported(req.resource())
         || crate::archive::zip_name(req.resource())
+        || crate::archive::gzip_name(req.resource()).is_some()
     {
         return Err(Fault::arg(
             "Use a regular log or byte file for direct append.",
@@ -79,6 +83,9 @@ pub(in crate::transfer) fn append(req: &Request, scope: &Scope, budget: Budget) 
         "bytes_written":data.len(), "committed":changed, "changed":changed,
         "range_verified":changed
     });
+    if start == 0 && req.s("text").is_some_and(|s| s.starts_with('\u{feff}')) {
+        receipt["bom_as_data"] = true.into();
+    }
     transfer::ensure_budget(budget, &receipt)?;
     if !changed {
         dst.check()?;

@@ -11,15 +11,16 @@ next	从书签继续。MCP 用原调用的 cursor	Resume a bookmark. In MCP pass
 pipeline	复用片段、核验导出、合并计数或一起审批多文件修改	Reuse ranges, verify exports, combine counts or review edits across files
 status	查询操作键的历史回执，按需核对目标或备份（v0.9.7）	Look up a receipt by key and optionally check a target or backup (v0.9.7)
 mcp	以指定权限启动本地服务或打印客户端配置	Serve local tools under explicit grants or print client settings
-help	查看具体命令。用 help --agent 获取速查	Inspect one command or use help --agent for the short reference
+help	用 help --agent 速查，追加命令名或参数名可单独查询	Use help --agent for examples. Append a command and optionally one flag
 @	发现与读取	Discover and read
 root	限制本地路径范围。MCP 启动时必填	Restrict local paths. Required when starting MCP
 as	显式指定格式。query 只接受 csv、tsv、jsonl、json	Override detection. Query accepts csv, tsv, jsonl or json
 encoding	指定文本编码。无 BOM 的 UTF-16 需要指定字节序	Set text encoding. Give the byte order for BOM-less UTF-16
 delimiter	CSV 或 TSV 的单字符分隔符	Single-character CSV or TSV delimiter
 no-header	把第一行当作数据，字段名从 col1 开始	Treat row one as data. Columns start at col1
-member	选一个 ZIP 成员或 gzip 名称，位置相对于解压内容	Select one ZIP or gzip member. Offsets refer to expanded content
-sheet	按工作表名选择。默认读取第一张可见数据表	Choose a sheet by name. Reads default to the first visible worksheet
+bom-as-data	按回执保留正文开头的 BOM 字节。表格配 no_header，纯文本用 read --full --as text	Preserve literal BOM bytes per receipt. Use no_header for tables or read --full --as text for plain text
+member	ZIP 成员或 gzip 名称。write 指定目标成员。读取和编辑成员时，偏移从解压内容起算	ZIP entry or gzip name. For write, this selects the destination. Read and edit offsets use the expanded data
+sheet	工作表名。默认读第一张可见表。直接查询 ZIP 内唯一工作簿可用 --sheet	Worksheet name. Defaults to the first visible sheet. Use --sheet to query a single workbook in a ZIP
 fields	发现列名、JSON 路径和类型。核对覆盖范围	Discover column names, JSON paths and types. Check coverage
 sample-rows	JSONL 字段发现抽样 1–1000 行，默认 32	Sample 1–1000 JSONL rows to discover fields. Default 32
 capabilities	按格式和当前授权列出候选操作与限制	List candidate operations and limits for this format and tool access
@@ -36,14 +37,14 @@ rows	按记录号选择。表头、嵌入换行和工作表行号会影响位置
 pages	按 PDF 页选择，页码从 1 起	PDF pages starting at 1
 paragraphs	按 Word 正文段落选择，段号从 1 起	Word body paragraphs starting at 1
 slides	按演示顺序选择幻灯片，从 1 起	Slides in presentation order, starting at 1
-cells	Excel 单元格或矩形区域，例如 C22 或 A22:D22	Excel cell or rectangle, e.g. C22 or A22:D22
+cells	读取、搜索支持 Requests!C22 或 A1:D8。编辑时用 A1 范围，表名单独传入	Read or search Requests!C22 or A1:D8. For edits use an A1 range and pass the sheet separately
 path	用 JSON Pointer 定位值。键名里的斜杠写成 ~1	Select a value by JSON Pointer. Escape a slash inside a key as ~1
 array	指向要筛选的对象数组，默认根数组	Pointer to an array of objects. Defaults to the root array
 pointers	将 JSON 字段名按指针解释，点号仍是字面字符	Interpret JSON field selectors as pointers. Dots stay literal
-contains	查找字面文本。search 可简写为 -e	Match literal text. In search, -e is the short form
+contains	字面查找。搜索词用 -e 或 --contains 指定。ZIP 默认只搜成员名，names_only 为 true	Literal text. Use -e or --contains for search. ZIP searches default to entry names (names_only)
 glob	用 -g 递归搜索一个目录内的文本文件。模式用 / 分隔，跳过点开头的条目、链接和本地忽略项	Use -g to search text files under one directory. Use / in patterns. Skip dot entries, links and local ignores
-where	筛选条件同时成立。JSON 的 === 区分值类型	Combine conditions with AND. JSON === includes the value type
-select	仅返回指定字段。CLI 用逗号分隔，MCP 传数组	Return selected fields. Use commas in CLI and an array in MCP
+where	所有条件须同时成立。=== 和 !== 在 JSON、JSONL 和 XLSX 查询中区分类型。io_query 接受单条字符串或条件数组	All conditions must hold. === and !== check types in JSON, JSONL and XLSX queries. io_query accepts one string or an array
+select	指定列。CLI 用逗号分隔，MCP 用列名数组。保留列名中的空格	Select columns. Use commas in the CLI and an array of exact names in MCP. Spaces are significant
 count	只统计命中行或记录。同一行多次出现只计一次。先核对 exact	Count matching lines or records once each. Check exact before reporting a total
 count-by	按出现次数排名。核对 missing 和 other	Rank values by frequency. Check missing and other
 first	首个匹配即返回，不能证明唯一	Stop at the first match. This does not prove uniqueness
@@ -54,7 +55,7 @@ context	用 -C 取每个命中前后各 1–50 行，按原文顺序返回。可
 offsets	可用时附原文区间，行和记录包含结束符	Include source spans where available. Lines and records include terminators
 locations	只要位置，省略值	Return positions without values
 packed	顺序读行从 first_line 起逐行返回字符串。搜索、记录、反向或带偏移时按 columns 返回数组。字节 diff 按绝对偏移合并稀疏差异	Forward lines start at first_line. Hits, records, reverse and offsets use arrays in columns order. Byte diffs group sparse changes by absolute offset
-compact	保留定位和续读信息，流水线计数可用 source_ref 共用来源说明	Keep positions and continuation. Pipeline counts may share metadata via source_ref
+compact	保留位置与续读信息。inspect 保留版本。流水线计数可用 source_ref 共用来源说明	Keep positions and continuation. Inspect keeps versions. Pipeline counts may share metadata via source_ref
 limit	限制每页条数或显示组数。默认值取决于操作	Cap page items or displayed groups. Defaults depend on the operation
 max-bytes	限制单份 JSON 回复的 UTF-8 字节，包含末尾换行	Cap UTF-8 bytes of one JSON reply, including the final newline
 max-tokens	按 o200k_base 限制一份回复。协议封装另计	Limit one reply using o200k_base. Protocol framing costs extra
@@ -73,7 +74,7 @@ text	按字面值提供文本，包括字符串单元格	Supply text, including 
 json	JSON 源文本，可表示数字、矩阵或图片操作。MCP 传字符串	JSON source for typed values, matrices or image operations. Send a string in MCP
 base64	提供标准带填充 Base64 编码的原始字节	Provide raw bytes as standard padded Base64
 bom	新建或替换文本文件时添加 Unicode 字节序标记	Add a byte order mark when creating or replacing text
-field	配合 where 修改 CSV 或 TSV 中的指定列	Change one named CSV or TSV column with where
+field	配合 where 修改 CSV 或 TSV 的一列，列名不可全为空白	Change one CSV or TSV column with where. Use a nonblank name
 replace	重复传入 1–64 对 OLD NEW，默认每对在每份原文中恰好命中一处，不能重叠。MCP 传二元数组列表	Pass 1–64 OLD NEW pairs. Each matches once per original by default. No overlap. Use a list of pairs over MCP
 old	指定非空原文，默认只允许一处	Require a nonempty literal, unique by default
 new	替换 old 的内容。空字符串移除匹配文本	Replace old. An empty string removes the match
@@ -91,7 +92,7 @@ verify	与 if-plan 一起使用，重新打开完整结果并核对字节。另�
 if-version	要求被改文件仍符合已知版本	Require the expected version of the file being changed
 if-source-version	复制前核对来源版本，防止复用过期位置	Guard a copy against stale source positions
 expect-bytes	要求最终字节数与预期一致	Require the expected final byte count
-expect-matches	限定匹配总数，默认要求唯一	Require an exact match count. Defaults to one
+expect-matches	限定匹配总数，默认为 1。编辑接受 1 至 4,096，筛选导出可在扫描限制内指定更大的正数	Require an exact match count, default 1. Edit accepts 1–4,096. Filtered export accepts any positive count within its scan limits
 backup	修改前把原件保存在未占用的路径	Preserve the original at an unused backup path
 max-input-bytes	限制写入输入或编码后的修改内容，区别于回执上限	Limit incoming data or encoded edits separately from the reply
 @	断线与重试（v0.9.7）	Recovery and retries (v0.9.7)
@@ -113,4 +114,4 @@ client	选择配置格式，支持 codex、vscode、claude	Choose the config for
 @	帮助	Help
 help	显示所选命令的完整帮助	Show full help for the selected command
 version	打印当前程序版本	Print the executable version
-agent	只在 help 后使用，打印适合 Agent 的短示例	Use after help for the short agent reference
+agent	放在 help 后。help --agent query --where 只查筛选语法	Use after help. Try help --agent query --where for filters

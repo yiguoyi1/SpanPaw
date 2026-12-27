@@ -218,6 +218,33 @@ fn line_body(value: Option<&str>, eol: &str, ending: &str) -> String {
     out
 }
 
+// Sort whole-line anchors in consumption order (pop from the end). Literal
+// selectors only use lines to scope a search, so their hits need file bytes.
+pub(super) fn line_selections<'a>(actions: &[Action<'a>]) -> Result<Vec<(Span, LineChange<'a>)>> {
+    let mut lines: Vec<_> = actions
+        .iter()
+        .filter_map(|action| match action {
+            Action::Lines(span, body) => Some((*span, *body)),
+            _ => None,
+        })
+        .collect();
+    lines.sort_unstable_by_key(|(span, _)| std::cmp::Reverse(span.start));
+    for pair in lines.windows(2) {
+        let (right, next) = pair[0];
+        let (left, prev) = pair[1];
+        // Inserting after the left range and editing at the beginning of
+        // the next one would give both byte patches the same start.
+        if left.end > right.start
+            || left.end == right.start
+                && matches!(prev, LineChange::After(_))
+                && !matches!(next, LineChange::After(_))
+        {
+            return Err(overlap_error());
+        }
+    }
+    Ok(lines)
+}
+
 struct Lines<'a> {
     selections: Vec<(Span, LineChange<'a>)>,
     index: u64,
@@ -335,21 +362,52 @@ fn complete(block: &[u8], enc: Encoding) -> usize {
     }
 }
 
+// Deleting a prefix can expose a marker. Separate edits can also form one
+// across a splice. Only inspect the first three result bytes, never the body.
+fn literal_prefix(file: &mut (impl Read + Seek), len: u64, patches: &Patches) -> Result<bool> {
+    if patches.items.first().is_none_or(|p| p.range.start >= 3) {
+        return Ok(false);
+    }
+    let mut head = [0; 3];
+    let mut used = 0;
+    let mut at = 0;
+    let spans = patches
+        .items
+        .iter()
+        .map(|p| (p.range.start, p.range.end, p.data.as_ref()));
+    for (start, end, data) in spans.chain(std::iter::once((len, len, &[][..]))) {
+        let keep = (start - at).min((head.len() - used) as u64) as usize;
+        if keep != 0 {
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut head[used..used + keep])?;
+            used += keep;
+        }
+        let n = data.len().min(head.len() - used);
+        head[used..used + n].copy_from_slice(&data[..n]);
+        used += n;
+        if used == head.len() {
+            break;
+        }
+        at = end;
+    }
+    Ok(Encoding::marker(&head[..used]).is_some())
+}
+
 pub(super) fn locate(
     file: &mut (impl Read + Seek),
     len: u64,
     hint: Option<Encoding>,
     actions: &[Action],
     patches: &mut Patches,
-) -> Result<Encoding> {
+) -> Result<(Encoding, bool)> {
     let mut header = [0u8; 3];
     let prefix = &mut header[..len.min(3) as usize];
     file.read_exact(prefix)?;
     let enc = Encoding::detect(prefix, hint)?;
-    let mut pos = Encoding::marker_len(prefix) as u64;
-    file.seek(SeekFrom::Start(pos))?;
+    let marker = Encoding::marker_len(prefix);
+    let mut pos = marker as u64;
     let mut lines = Lines {
-        selections: Vec::new(),
+        selections: line_selections(actions)?,
         index: 0,
         start: None,
         eol: "\n",
@@ -361,7 +419,7 @@ pub(super) fn locate(
     let mut overlap = 0;
     for (i, action) in actions.iter().enumerate() {
         match action {
-            Action::Lines(span, body) => lines.selections.push((*span, *body)),
+            Action::Lines(..) => continue,
             Action::Literal {
                 old,
                 new,
@@ -384,16 +442,6 @@ pub(super) fn locate(
             _ => unreachable!(),
         }
     }
-    lines
-        .selections
-        .sort_by_key(|(span, _)| std::cmp::Reverse(span.start));
-    if lines
-        .selections
-        .windows(2)
-        .any(|w| w[1].0.end > w[0].0.start)
-    {
-        return Err(overlap_error());
-    }
     // Amortize setup over many needles and a large file. The packed
     // implementation returns None on unsupported CPUs.
     let mut filter = if len >= 512 * 1024 && literals.len() >= 32 {
@@ -413,7 +461,9 @@ pub(super) fn locate(
     let mut starts = Vec::new();
     let window = (4 * source::BLOCK).max(2 * overlap);
     let mut buf = Vec::new();
-    let mut pending = Vec::new();
+    // Feed the probe into the first window. This avoids a rewind and
+    // leaves the three-byte scan allowance for a possible splice check.
+    let mut pending = prefix[marker..].to_vec();
     let mut tail = String::new();
     let mut first = true;
     while pos < len {
@@ -514,7 +564,8 @@ pub(super) fn locate(
         }
     }
     patches.sort(len)?;
-    Ok(enc)
+    let literal = marker == 0 && literal_prefix(file, len, patches)?;
+    Ok((enc, literal))
 }
 
 #[cfg(test)]

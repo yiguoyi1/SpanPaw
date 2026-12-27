@@ -9,7 +9,11 @@ use crate::{
 };
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use sha2::{Digest, Sha256};
-use std::{collections::VecDeque, ops::Range, path::Path};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 const MAX_FILES: usize = 4096;
 const MAX_ENTRIES: usize = 50_000;
@@ -45,6 +49,7 @@ struct Inventory<'a> {
     scope: &'a Scope,
     scan: &'a Scan,
     include: Gitignore,
+    bookmark: Option<(PathBuf, String)>,
     rules: Vec<Gitignore>,
     entries: usize,
     names: usize,
@@ -68,6 +73,33 @@ fn glob(root: &Path, pattern: &str) -> Result<Gitignore> {
     builder.allow_unclosed_class(false);
     builder.add_line(None, pattern).map_err(|_| invalid())?;
     builder.build().map_err(|_| invalid())
+}
+
+// A bookmark must not become a new input to its own cursor. Compare real
+// parents (also for different path casing on Windows), then use the same
+// spelling as the traversal so the existing glob and ignore rules apply.
+fn bookmark(scope: &Scope, req: &Request, dir: &Path) -> Result<Option<(PathBuf, String)>> {
+    let Some(name) = req.s("save_next") else {
+        return Ok(None);
+    };
+    let path = scope.resolve(name, true)?;
+    let parent = path.parent().ok_or_else(Fault::denied)?.canonicalize()?;
+    let root = dir.canonicalize()?;
+    let file = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(Fault::denied)?;
+    if (file.eq_ignore_ascii_case(".ignore") || file.eq_ignore_ascii_case(".gitignore"))
+        && (parent.starts_with(&root) || root.starts_with(&parent))
+    {
+        return Err(Fault::arg(
+            "Do not save a search bookmark as an ignore file.",
+        ));
+    }
+    Ok(parent
+        .strip_prefix(root)
+        .ok()
+        .map(|relative| (dir.join(relative), file.to_owned())))
 }
 
 impl Inventory<'_> {
@@ -109,6 +141,13 @@ impl Inventory<'_> {
         Ok(())
     }
 
+    fn ignore_if_present(&mut self, dir: &Path, name: &str) -> Result<()> {
+        match self.ignore(dir, name) {
+            Err(err) if err.code == "NOT_FOUND" => Ok(()),
+            result => result,
+        }
+    }
+
     fn ignored(&self, path: &Path, is_dir: bool) -> bool {
         self.rules
             .iter()
@@ -116,6 +155,10 @@ impl Inventory<'_> {
             .map(|set| set.matched(path, is_dir))
             .find(|m| !m.is_none())
             .is_some_and(|m| m.is_ignore())
+    }
+
+    fn selected(&self, path: &Path, is_dir: bool) -> bool {
+        (is_dir || self.include.matched(path, false).is_ignore()) && !self.ignored(path, is_dir)
     }
 
     // A request for "src" rooted at the repository inherits the repository's
@@ -135,10 +178,7 @@ impl Inventory<'_> {
         }
         for (parent, child) in chain.into_iter().rev() {
             for file in [".gitignore", ".ignore"] {
-                match self.ignore(parent, file) {
-                    Err(err) if err.code == "NOT_FOUND" => (),
-                    result => result?,
-                }
+                self.ignore_if_present(parent, file)?;
             }
             if self.ignored(child, true) {
                 return Ok(false);
@@ -155,6 +195,16 @@ impl Inventory<'_> {
             return Err(limit());
         }
         let (entries, _) = inspect::directory(self.scope, dir, None)?;
+        // Count the future entry only if we actually visit its parent. Even a
+        // hidden or excluded name consumes listing capacity on the next page.
+        let bookmark = self
+            .bookmark
+            .take_if(|(parent, _)| parent.as_path() == dir)
+            .map(|(_, name)| name);
+        if let Some(name) = &bookmark {
+            self.entries += 1;
+            self.names += name.len();
+        }
         self.entries += entries.len();
         self.names += entries.iter().map(|e| e.name.len()).sum::<usize>();
         if self.entries > MAX_ENTRIES || self.names > MAX_NAMES {
@@ -167,7 +217,18 @@ impl Inventory<'_> {
                     return Err(Fault::denied());
                 }
                 self.ignore(dir, name)?;
+            } else if entries.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
+                // As for ancestors, let the filesystem decide whether the
+                // conventional name opens this differently spelled entry.
+                self.ignore_if_present(dir, name)?;
             }
+        }
+        if bookmark
+            .is_some_and(|name| !name.starts_with('.') && self.selected(&dir.join(name), false))
+        {
+            return Err(Fault::arg(
+                "Save the bookmark outside the search or use a name the glob excludes.",
+            ));
         }
         for entry in entries {
             let is_dir = entry.kind == "directory";
@@ -175,10 +236,7 @@ impl Inventory<'_> {
                 continue;
             }
             let path = dir.join(&entry.name);
-            if !is_dir && !self.include.matched(&path, false).is_ignore() {
-                continue;
-            }
-            if self.ignored(&path, is_dir) {
+            if !self.selected(&path, is_dir) {
                 continue;
             }
             if is_dir {
@@ -259,10 +317,15 @@ pub(super) fn build(
     pattern: &str,
     scan: &Scan,
 ) -> Result<Manifest> {
+    // Match ancestor patterns against the spelling a walk from the granted
+    // root would see. Directory access still goes through Scope.
+    #[cfg(windows)]
+    let dir: &Path = &dir.canonicalize()?;
     let mut inv = Inventory {
         scope,
         scan,
         include: glob(dir, pattern)?,
+        bookmark: bookmark(scope, req, dir)?,
         rules: Vec::new(),
         entries: 0,
         names: 0,
@@ -379,7 +442,8 @@ fn probe(
         let (handle, count) = if count {
             let mut input = handle.buffered(Scan::new(None), req.encoding, BLOCK);
             let mut total = 0;
-            super::count_file(&mut input, req, &needle, &mut total)?;
+            super::count_file(&mut input, req, &needle, &mut total)
+                .map_err(|e| e.at_tree_file(name))?;
             input.verify(scope)?;
             (None, Some(total))
         } else {
@@ -423,6 +487,40 @@ pub(super) fn fill(scope: &Scope, files: &mut [Source]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tree_bookmarks_must_fit_the_next_directory_listing() {
+        use crate::contract::Op;
+        let tmp = tempfile::tempdir().unwrap();
+        let scope = Scope::open(tmp.path(), false, None).unwrap();
+        let dir = scope.resolve(".", false).unwrap();
+        let scan = Scan::new(None);
+        for file in ["next.sp", ".下一页"] {
+            let args =
+                serde_json::json!({"resource":".","glob":"*.rs","contains":"hit","save_next":file});
+            let req = Request::parse(Op::Search, args.as_object().unwrap().clone(), false).unwrap();
+            // Model the total already visited without creating 50,000 files per test.
+            let list = |entries, names| {
+                Inventory {
+                    scope: &scope,
+                    scan: &scan,
+                    include: glob(&dir, "*.rs").unwrap(),
+                    bookmark: bookmark(&scope, &req, &dir).unwrap(),
+                    entries,
+                    names,
+                    rules: Vec::new(),
+                    rule_bytes: 0,
+                    rule_count: 0,
+                    files: Vec::new(),
+                }
+                .directory(&dir, 0)
+            };
+            let fits = MAX_NAMES - file.len();
+            list(MAX_ENTRIES - 1, fits).unwrap();
+            assert_eq!(list(MAX_ENTRIES, fits).unwrap_err().code, "INPUT_LIMIT");
+            assert_eq!(list(0, fits + 1).unwrap_err().code, "INPUT_LIMIT");
+        }
+    }
+
     #[test]
     fn fresh_and_resumed_pages_reuse_the_active_input_window() {
         use crate::{

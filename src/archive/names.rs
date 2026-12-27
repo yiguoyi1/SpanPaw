@@ -1,7 +1,7 @@
 //! ZIP file names have a separate encoding from the member payload.
 //! Keep the ZIP crate's index (including its Unicode extra-field checks)
 //! and override only legacy, non-ASCII names. Never use them as OS paths.
-use super::{bad, missing};
+use super::bad;
 use crate::{
     encoding::Encoding,
     error::{Fault, Result},
@@ -39,9 +39,6 @@ impl Names {
         hint: Option<Encoding>,
         wanted: Option<&str>,
     ) -> Result<Self> {
-        if hint.is_some_and(Encoding::is_wide) {
-            return Err(Fault::arg("ZIP names support utf-8, gbk, gb18030 and windows-1252. Select a member for UTF-16 content."));
-        }
         let mut names = Self::default();
         for i in 0..zip.len() {
             if zip.name_for_index(i).ok_or_else(bad)?.is_ascii() {
@@ -110,7 +107,7 @@ impl Names {
     pub fn encoding(&self, i: usize) -> Option<&'static str> {
         self.legacy.get(&i).map(|v| v.1)
     }
-    pub fn index(&self, zip: &Package<'_>, name: &str) -> Result<usize> {
+    pub fn index(&self, zip: &Package<'_>, name: &str) -> Option<usize> {
         self.legacy
             .iter()
             .find_map(|(&i, (s, _))| (s == name).then_some(i))
@@ -118,6 +115,5 @@ impl Names {
                 zip.index_for_name(name)
                     .filter(|i| !self.legacy.contains_key(i))
             })
-            .ok_or_else(missing)
     }
 }

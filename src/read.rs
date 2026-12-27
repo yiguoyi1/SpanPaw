@@ -8,6 +8,7 @@ use crate::{
     budget::{Budget, Payload},
     checkpoints::{Checkpoints, Layout},
     contract::{Op, Request, Span},
+    document::DocumentReply,
     error::{Fault, Result},
     inspect,
     line_scan::LineScan,
@@ -24,6 +25,16 @@ pub fn read(req: &Request, scope: &Scope, budget: Budget) -> Result<Payload> {
 }
 
 fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> Result<Payload> {
+    prepare(req, scope, budget, budget, scan)?.pack()
+}
+
+pub(crate) fn prepare(
+    req: &Request,
+    scope: &Scope,
+    budget: Budget,
+    window_budget: Budget,
+    scan: Scan,
+) -> Result<DocumentReply> {
     let selection = req.selection()?;
     let requested = selection.map(|s| s.0).or(req.s("view"));
     let span = selection.map_or(Span::ALL, |s| s.1);
@@ -34,9 +45,8 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
         let dir = resource
             .directory()
             .ok_or_else(|| Fault::arg("Use glob with one directory."))?;
-        return tree::search(req, scope, dir, pattern, scan, budget);
+        return tree::search(req, scope, dir, pattern, scan, budget).map(DocumentReply::Items);
     }
-    let office = crate::office::view(req, requested)?;
     if let Some(path) = resource.directory() {
         if req.s("since").is_some() {
             return Err(Fault::arg("Since requires a regular file."));
@@ -62,16 +72,23 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
             return Err(Fault::arg("Reverse requires a file."));
         }
         if req.offsets() {
-            return Err(Fault::arg("Directory entries have no source byte range."));
+            return Err(Fault::arg(match (req.op, req.mcp) {
+                (Op::Search, None) => "Use --glob to select text files in this directory.",
+                (Op::Search, Some(_)) => "Set glob to select text files in this directory.",
+                _ => "Directory entries have no source byte range.",
+            }));
         }
         if !matches!(req.op, Op::Read | Op::Sample)
             || requested.is_some_and(|v| v != "entries")
             || req.s("as").is_some()
             || req.encoding.is_some()
         {
-            return Err(Fault::unsupported(
-                "For recursive text search, add --glob (e.g. *.rs). Use read to list directory entries.",
-            ));
+            return Err(Fault::unsupported(match req.mcp {
+                None => "For recursive text search, add --glob (e.g. *.rs). Use read to list directory entries.",
+                Some(s) if s.has(Op::Search) => "Use io_search with glob and contains for directory contents.",
+                Some(s) if s.has(Op::Read) => "Use io_read with view entries to list this directory.",
+                Some(_) => "Set resource to a file inside the directory.",
+            }));
         }
         let (entries, version) = inspect::directory(scope, path, cap)?;
         let page = Page::new(req, budget, "entries", Some(&version), None)?;
@@ -79,65 +96,108 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
         if i > entries.len() as u64 {
             return Err(Fault::stale());
         }
-        return page.collect(|| {
-            let Some(item) = entries.get(i as usize) else {
-                return Ok(None);
-            };
-            let pos = Pos {
-                index: i,
-                ..Default::default()
-            };
-            i += 1;
-            let relative = scope.relative(&path.join(&item.name))?;
-            Ok(Some((
-                pos,
-                json!({"at":{"entry":i},"kind":item.kind,"name":item.name,"path":relative}),
-            )))
-        });
+        return page
+            .collect(|| {
+                let Some(item) = entries.get(i as usize) else {
+                    return Ok(None);
+                };
+                let pos = Pos {
+                    index: i,
+                    ..Default::default()
+                };
+                i += 1;
+                let relative = scope.relative(&path.join(&item.name))?;
+                Ok(Some((
+                    pos,
+                    json!({"at":{"entry":i},"kind":item.kind,"name":item.name,"path":relative}),
+                )))
+            })
+            .map(DocumentReply::Items);
     }
     if req.op == Op::Diff && (name == "-" || req.s("other") == Some("-")) {
         return Err(Fault::unsupported("Diff needs two seekable files."));
+    }
+    if req.op == Op::Search && requested == Some("entries") && req.member().is_some() {
+        return Err(Fault::arg(
+            "Search entry names on the archive. Omit the entries view to search a member.",
+        ));
+    }
+    // Resolve logical views before either member lookup can spend the scan cap.
+    let office = crate::office::view(req, requested)?;
+    let document = crate::document::view(req, requested);
+    if document.is_some() && !req.args.contains_key("full") && !req.args.contains_key("ocr") {
+        crate::document::validate(req)?;
     }
     let mut input = resource.open(scan.clone(), req.encoding)?;
     let mut points = None;
     let mut visit = None;
     let counting = req.aggregate();
     let mut count_dialect = None;
-    let outcome = (|| -> Result<Payload> {
+    let mut selection_complete = false;
+    let mut zip_lines = false;
+    let outcome = (|| -> Result<DocumentReply> {
+        // Both implicit and explicit member selection can exhaust the scan.
+        let resolved = crate::archive::select_document(req, &mut input, requested)?;
+        let req = resolved.as_ref().unwrap_or(req);
         if let Some(mark) = req.s("since") {
-            return since::read(req, &mut input, budget, &scan, mark);
-        }
-        crate::archive::select(req, &mut input)?;
-        if req.args.contains_key("full") {
-            return full::read(req, &mut input, budget);
-        }
-        if req.args.contains_key("ocr") {
-            return crate::ocr::read(&scope.extraction, req, &mut input, span, budget);
-        }
-        if requested == Some("image") {
-            return crate::image::read(&scope.extraction, req, &mut input, budget);
-        }
-        if crate::archive::listing(req, requested) {
-            return crate::archive::list(req, &mut input, budget)?.pack();
+            return since::read(req, &mut input, budget, &scan, mark).map(DocumentReply::Items);
         }
         if req.op == Op::Query {
-            query::check_source(req)?;
+            query::check_source(req)
+                .map_err(|err| crate::archive::member_error(req, &mut input, err))?;
+        }
+        if resolved.is_none() {
+            crate::archive::select(req, &mut input)?;
+        }
+        selection_complete = true;
+        if req.args.contains_key("full") {
+            return full::read(req, &mut input, budget).map(DocumentReply::Items);
+        }
+        if req.args.contains_key("ocr") {
+            return crate::ocr::read(&scope.extraction, req, &mut input, span, budget)
+                .map(DocumentReply::Items);
+        }
+        if requested == Some("image") {
+            return crate::image::read(&scope.extraction, req, &mut input, budget)
+                .map(DocumentReply::Items);
+        }
+        if crate::archive::listing(req, requested) {
+            return crate::archive::list(req, &mut input, window_budget);
         }
         if let Some(view) = office {
-            return crate::office::read(&scope.extraction, req, &mut input, budget, view, span)?
-                .pack();
+            return crate::office::read(
+                &scope.extraction,
+                req,
+                &mut input,
+                window_budget,
+                view,
+                span,
+            );
         }
-        if let Some(view) = crate::document::view(req, requested) {
-            return crate::document::read(&scope.extraction, req, &mut input, budget, view, span)?
-                .pack();
+        if let Some(view) = document {
+            return crate::document::read(
+                &scope.extraction,
+                req,
+                &mut input,
+                window_budget,
+                view,
+                span,
+            );
         }
         if req.args.contains_key("reverse") {
             let page = Page::new(req, budget, "lines", input.version.as_deref(), None)?;
-            return reverse::read(req, &page, &input);
+            return reverse::read(req, &page, &input).map(DocumentReply::Items);
         }
+        // Remember the signature before a long first line can refill the buffer.
+        // The line reader consumes this same block under the existing scan cap.
+        zip_lines = requested == Some("lines")
+            && matches!(req.op, Op::Read | Op::Sample | Op::Search)
+            && req.member().is_none()
+            && crate::archive::zip_name(name)
+            && crate::archive::zip_signature(input.fill()?);
         if req.num("context").is_some() {
             let page = Page::new(req, budget, "lines", input.version.as_deref(), None)?;
-            return context::forward(req, &page, &mut input);
+            return context::forward(req, &page, &mut input).map(DocumentReply::Items);
         }
         let result = if req.op == Op::Diff {
             let mut right = Input::open(
@@ -219,15 +279,19 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
                         let layout = records.as_ref().map_or(Layout::Lines, Records::layout);
                         points = scope.checkpoints.take(&mut input, layout)?;
                     }
-                    items(
+                    let window = (view == "lines"
+                        && (window_budget.bytes != budget.bytes
+                            || window_budget.tokens != budget.tokens))
+                        .then_some(window_budget);
+                    return items(
                         req,
-                        &page,
+                        (page, window),
                         &mut input,
                         span,
                         records,
                         points.as_mut(),
                         (cap.is_none() && !scope.batch_worker).then_some(scope),
-                    )?
+                    );
                 }
                 "node" => {
                     let pointer = req.s("path").unwrap_or_default();
@@ -240,43 +304,76 @@ fn read_with_scan(req: &Request, scope: &Scope, budget: Budget, scan: Scan) -> R
                         if req.offsets() {
                             return Ok(Some((
                                 Pos::default(),
-                                query::document::located_node(&mut input, pointer)?,
+                                query::document::located_node(&mut input, pointer, req)
+                                    .map_err(|e| req.json_lookup_error(e))?,
                             )));
                         }
-                        let value = query::node(&mut input, pointer)?;
+                        let value = query::node(&mut input, pointer, req)
+                            .map_err(|e| req.json_lookup_error(e))?;
                         let mut item = json!({"at":{"path":pointer}});
                         item["value"] = value;
                         Ok(Some((Pos::default(), item)))
                     })?
                 }
                 _ => {
-                    return Err(Fault::unsupported(
-                        "Unsupported view. Inspect the available views.",
-                    ))
+                    return Err(Fault::unsupported(match req.mcp {
+                        None => "Unsupported view. Inspect the available views.",
+                        Some(s) if s.has(Op::Inspect) => "Unsupported view. Check io_inspect.",
+                        Some(_) => "Unsupported view. Omit view to use the default.",
+                    }))
                 }
             }
         };
-        Ok(result)
+        Ok(DocumentReply::Items(result))
     })();
     let result = match outcome {
+        Err(e) if zip_lines && e.code == "INVALID_DATA" => {
+            return Err(Fault::data(if req.mcp.is_some() {
+                "ZIP data. Omit lines for entry names or set member for file content."
+            } else {
+                "ZIP data. List entries with read FILE or select a file with --member."
+            }));
+        }
+        Err(e) if selection_complete && e.code == "INVALID_DATA" => {
+            return Err(req.document_view_error(requested, e));
+        }
         // A format probe or a delimited header can exhaust a scan cap
         // before the page iterator ever sees a complete data row.
-        Err(e) if e.code == "SCAN_LIMIT" && counting => {
-            let view = requested.unwrap_or(if crate::archive::listing(req, requested) {
-                "entries"
-            } else if req.op == Op::Query {
-                "records"
-            } else {
-                "lines"
-            });
-            Page::new(req, budget, view, input.version.as_deref(), None)?
-                .partial_count(req.group_field(), count_dialect)?
+        Err(e) if e.code == "SCAN_LIMIT" => {
+            // Only check syntax separately on an early scan failure. The
+            // normal reader parses each predicate once against its records.
+            if req.op == Op::Query {
+                let kind = req
+                    .s("as")
+                    .or_else(|| source::named_record_format(req.logical_name()));
+                query::validate_predicates(req, kind)?;
+            }
+            if !counting {
+                return Err(e);
+            }
+            // Only report the requested scope. A ZIP entry may not yet be known.
+            let view = match requested.or(office).or(document) {
+                Some(view) => view,
+                None if req.op == Op::Query => "records",
+                None if crate::archive::listing(req, None) => "entries",
+                None => "lines",
+            };
+            // Before member selection completes the input still carries the
+            // outer version, which can guard an edit to any sibling.
+            let version = input.version.as_deref().filter(|_| selection_complete);
+            let mut page = Page::new(req, budget, view, version, None)?;
+            if view == "entries" && req.op == Op::Search {
+                page.annotate(json!({"names_only":true}));
+            }
+            DocumentReply::Items(page.partial_count(req.group_field(), count_dialect)?)
         }
         other => other?,
     };
     input.verify(scope)?;
-    if let (Some(cache), Some(visit)) = (&scope.arrays, visit) {
-        cache.finish(&input, visit, &result)?;
+    if let (Some(cache), Some(visit), DocumentReply::Items(payload)) =
+        (&scope.arrays, visit, &result)
+    {
+        cache.finish(&input, visit, payload)?;
     }
     if let Some(points) = points {
         scope.checkpoints.remember(points);
@@ -354,13 +451,13 @@ fn snippet(
 
 fn items(
     req: &Request,
-    page: &Page,
+    (page, window): (Page, Option<Budget>),
     input: &mut Input,
     span: Span,
     mut records: Option<Records>,
     mut points: Option<&mut Checkpoints>,
     parallel: Option<&Scope>,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     let mut index = 0;
     if let Some(pos) = page.resume {
         if pos.index < span.start
@@ -379,22 +476,24 @@ fn items(
         let rows = records
             .as_mut()
             .ok_or_else(|| Fault::arg("Grouping requires records."))?;
-        return page.grouped(|groups| {
-            if index == 0 && span.start == 0 && span.end == u64::MAX && parallel.is_some() {
-                index = rows.jsonl_groups(input, field, groups)?;
-            }
-            if index < span.end {
-                index += 1;
-                if rows.tally(input, index, index > span.start, field, groups)? {
-                    if let Some(hints) = points.as_deref_mut() {
-                        hints.record(index, input.position());
-                    }
-                    return Ok(true);
+        return page
+            .grouped(|groups| {
+                if index == 0 && span.start == 0 && span.end == u64::MAX && parallel.is_some() {
+                    index = rows.jsonl_groups(input, field, groups)?;
                 }
-            }
-            rows.finish()?;
-            Ok(false)
-        });
+                if index < span.end {
+                    index += 1;
+                    if rows.tally(input, index, index > span.start, field, groups)? {
+                        if let Some(hints) = points.as_deref_mut() {
+                            hints.record(index, input.position());
+                        }
+                        return Ok(true);
+                    }
+                }
+                rows.finish()?;
+                Ok(false)
+            })
+            .map(DocumentReply::Items);
     }
     let mut buf = Vec::new();
     let mut scan = None;
@@ -424,7 +523,8 @@ fn items(
         index = lines.count_prefix(input, points.as_deref_mut(), &mut counted)?;
         scan = Some(lines);
     }
-    let mut next = || {
+    let initial = page.resume.is_none();
+    let mut next = |input: &mut Input| {
         while index < span.end {
             if records.is_none() && (index < span.start || needle.is_some()) {
                 let enc = input.encoding()?;
@@ -453,6 +553,9 @@ fn items(
                     Record::Skip => continue,
                     Record::Item(value) => value,
                 };
+                if index == span.end && initial && req.args.contains_key("first") {
+                    records.finish()?;
+                }
                 let at = if offsets {
                     At::RecordRange {
                         row: index,
@@ -528,7 +631,7 @@ fn items(
                 )));
             }
         }
-        if page.resume.is_none() {
+        if initial {
             if let Some(records) = records.as_ref() {
                 records.finish()?;
             }
@@ -536,10 +639,23 @@ fn items(
         Ok(None)
     };
     if req.counting() {
-        page.count_after(counted, || next().map(|item| item.is_some()))
-    } else {
-        page.collect(next)
+        return page
+            .count_after(counted, || next(input).map(|item| item.is_some()))
+            .map(DocumentReply::Items);
     }
+    let Some(window) = window else {
+        return page.collect(|| next(input)).map(DocumentReply::Items);
+    };
+    // The first hit can be far into a log. Only consider extra hits if
+    // the remaining lines are already buffered and safe to decode.
+    let mut first = Some(next(input)?);
+    let page = if req.args.contains_key("first") || input.can_finish_lines() {
+        page.with_budget(window)
+    } else {
+        page
+    };
+    let hits = page.gather(|| first.take().map_or_else(|| next(input), Ok))?;
+    DocumentReply::window(req, page, hits, None)
 }
 
 fn diff(

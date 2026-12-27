@@ -106,9 +106,16 @@ impl Counts {
                 || req.op != first.op
                 || !same_path(first.resource(), req.resource())
                 || first.encoding != req.encoding
-                || ["as", "delimiter", "no_header", "pointers", "array"]
-                    .iter()
-                    .any(|k| first.args.get(*k) != req.args.get(*k))
+                || [
+                    "as",
+                    "delimiter",
+                    "no_header",
+                    "bom_as_data",
+                    "pointers",
+                    "array",
+                ]
+                .iter()
+                .any(|k| first.args.get(*k) != req.args.get(*k))
                 || size.saturating_mul(requests.len() as u64 + 1) > allowance
             {
                 break;

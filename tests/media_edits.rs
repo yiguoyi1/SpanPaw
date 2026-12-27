@@ -273,6 +273,184 @@ fn zip_add_replace_and_edit_one_member() {
 }
 
 #[test]
+fn direct_append_cannot_bypass_gzip_handling() {
+    let dir = workspace();
+    let p = dir.path();
+    let name = "app.log.GZ";
+    let created = run(p, &["write", name, "--text", "ready"]);
+    let original = fs::read(p.join(name)).unwrap();
+    for (option, payload) in [("--text", "done"), ("--base64", "ZG9uZQ==")] {
+        let args = [
+            "write",
+            name,
+            "--mode",
+            "append",
+            "--if-version",
+            created["version"].as_str().unwrap(),
+            "--strategy",
+            "direct",
+            option,
+            payload,
+        ];
+        let reply = decode(&cmd(p, &args).output().unwrap(), 2);
+        assert_eq!(reply["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(reply["committed"], false);
+        assert_eq!(fs::read(p.join(name)).unwrap(), original);
+    }
+}
+
+#[test]
+fn direct_base64_respects_non_native_document_names() {
+    let dir = workspace();
+    let p = dir.path();
+    for name in ["book.xlsm", "old.doc", "notes.odt"] {
+        fs::write(p.join(name), b"original").unwrap();
+        let info = run(p, &["read", name, "--bytes", "0:1"]);
+        reject(
+            p,
+            &[
+                "write",
+                name,
+                "--mode",
+                "append",
+                "--strategy",
+                "direct",
+                "--if-version",
+                info["version"].as_str().unwrap(),
+                "--base64",
+                "IQ==",
+            ],
+        );
+        assert_eq!(fs::read(p.join(name)).unwrap(), b"original");
+    }
+}
+
+#[test]
+fn explicit_staging_preserves_document_and_archive_append_rules() {
+    let dir = workspace();
+    let p = dir.path();
+    for name in ["a.log.gz", "a.docx", "a.xlsx", "a.pptx", "a.pdf", "a.zip"] {
+        let (first, second) = if name == "a.zip" {
+            (&["--member", "a.txt"][..], &["--member", "b.txt"][..])
+        } else {
+            (&[][..], &[][..])
+        };
+        let init = run(
+            p,
+            &[&["write", name, "--text", "ready"][..], first].concat(),
+        );
+        let version = init["version"].as_str().unwrap();
+        let args = [
+            &[
+                "write",
+                name,
+                "--mode",
+                "append",
+                "--strategy",
+                "staged",
+                "--if-version",
+                version,
+                "--text",
+                "done",
+            ][..],
+            second,
+        ]
+        .concat();
+        let preview = run(p, &[&args[..], &["--dry-run"]].concat());
+        let receipt = run(
+            p,
+            &[&args[..], &["--if-plan", preview["plan"].as_str().unwrap()]].concat(),
+        );
+        assert_eq!(receipt["committed"], true, "{receipt}");
+        if name == "a.zip" {
+            assert_eq!(member(p, name, "a.txt"), b"ready");
+            assert_eq!(member(p, name, "b.txt"), b"done");
+        } else {
+            let result = run(p, &["search", name, "--contains", "done", "--count"]);
+            assert_eq!(result["count"], 1, "{result}");
+        }
+    }
+}
+
+#[test]
+fn gzip_copy_names_both_the_reviewed_input_and_the_reopen_target() {
+    let dir = workspace();
+    let p = dir.path();
+    run(p, &["write", "source.txt.gz", "--text", "ready"]);
+    let args = [
+        "edit",
+        "source.txt.gz",
+        "--member",
+        "source.txt",
+        "--old",
+        "ready",
+        "--new",
+        "done",
+        "--output",
+        "result.txt.gz",
+        "--compact",
+    ];
+    let preview = run(p, &[&args[..], &["--dry-run"]].concat());
+    let receipt = run(
+        p,
+        &[
+            &args[..],
+            &["--if-plan", preview["plan"].as_str().unwrap(), "--verify"],
+        ]
+        .concat(),
+    );
+    for record in [&preview, &receipt] {
+        assert_eq!(record["member"], "source.txt");
+        assert_eq!(record["output_member"], "result.txt");
+    }
+    let read = run(
+        p,
+        &[
+            "read",
+            receipt["resource"].as_str().unwrap(),
+            "--member",
+            receipt["output_member"].as_str().unwrap(),
+            "--lines",
+            "1",
+        ],
+    );
+    assert_eq!(read["items"][0]["value"], "done");
+    assert_eq!(
+        run(p, &["read", "source.txt.gz"])["items"][0]["value"],
+        "ready"
+    );
+}
+
+#[test]
+fn gzip_append_does_not_confuse_equal_compressed_size_with_equal_contents() {
+    let d = workspace();
+    let p = d.path();
+    let original = run(p, &["write", "a.txt.gz", "--text", "AAAAA"]);
+    let result = run(
+        p,
+        &[
+            "write",
+            "a.txt.gz",
+            "--mode",
+            "append",
+            "--text",
+            "A",
+            "--if-version",
+            original["version"].as_str().unwrap(),
+        ],
+    );
+    let mut body = String::new();
+    let file = fs::File::open(p.join("a.txt.gz")).unwrap();
+    flate2::read::MultiGzDecoder::new(file)
+        .read_to_string(&mut body)
+        .unwrap();
+    assert_eq!(body, "AAAAAA", "{result}");
+    assert_eq!(result["committed"], true);
+    assert_eq!(result["changed"], true);
+    assert_eq!(result["member_bytes"], 6);
+}
+
+#[test]
 fn gzip_text_record_and_stream_write_round_trip() {
     let dir = workspace();
     let p = dir.path();
@@ -672,6 +850,88 @@ fn json_stdin_handles_native_recipes_bom_and_shell_newlines() {
         let out = pipe(p, &["write", "bad.xlsx", "--json", "-"], &input);
         assert!(!out.status.success());
         assert!(!p.join("bad.xlsx").exists());
+    }
+}
+
+#[test]
+fn zip_rewrite_preserves_existing_entry_origins_and_directory_types() {
+    use std::io::Write;
+    use zip::{write::FullFileOptions, ZipArchive, ZipWriter};
+    let dir = workspace();
+    let root = dir.path();
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = || FullFileOptions::default().with_file_comment("目录 PK\u{1}\u{2}");
+    writer.add_directory("scripts/", opts()).unwrap();
+    writer.start_file("scripts/a.sh", opts()).unwrap();
+    writer.write_all(b"unchanged").unwrap();
+    writer.start_file("readme", opts()).unwrap();
+    writer.write_all(b"old").unwrap();
+    let mut data = writer.finish().unwrap().into_inner();
+    let offsets = |raw: &[u8]| {
+        let mut zip = ZipArchive::new(Cursor::new(raw)).unwrap();
+        (0..zip.len())
+            .map(|i| zip.by_index_raw(i).unwrap().central_header_start() as usize)
+            .collect::<Vec<_>>()
+    };
+    // Use a Unix directory and script, plus a DOS text file, on any host.
+    let attributes = [(3u8, 0o40750u16, 16u8), (3, 0o100751, 0), (0, 0o100640, 32)];
+    for (start, (system, mode, flag)) in offsets(&data).into_iter().zip(attributes) {
+        data[start + 5] = system;
+        data[start + 38] = flag;
+        data[start + 40..start + 42].copy_from_slice(&mode.to_le_bytes());
+    }
+    fs::write(root.join("source.zip"), &data).unwrap();
+    run(
+        root,
+        &[
+            "edit",
+            "source.zip",
+            "--member",
+            "readme",
+            "--old",
+            "old",
+            "--new",
+            "new body",
+            "--output",
+            "edited.zip",
+        ],
+    );
+    let v = run(root, &["inspect", "source.zip"])["version"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    run(
+        root,
+        &[
+            "write",
+            "source.zip",
+            "--member",
+            "extra.txt",
+            "--mode",
+            "append",
+            "--text",
+            "new",
+            "--if-version",
+            &v,
+        ],
+    );
+    for (name, count) in [("edited.zip", 3), ("source.zip", 4)] {
+        let bytes = fs::read(root.join(name)).unwrap();
+        let at = offsets(&bytes);
+        assert_eq!(at.len(), count);
+        for (start, (system, mode, flag)) in at.into_iter().zip(attributes) {
+            assert_eq!(bytes[start + 5], system);
+            assert_eq!(&bytes[start + 40..start + 42], &mode.to_le_bytes());
+            assert_eq!(bytes[start + 38], flag);
+        }
+        let mut zip = ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let mut script = String::new();
+        zip.by_name("scripts/a.sh")
+            .unwrap()
+            .read_to_string(&mut script)
+            .unwrap();
+        assert_eq!(script, "unchanged");
+        assert!(zip.by_name("scripts/").unwrap().is_dir());
     }
 }
 

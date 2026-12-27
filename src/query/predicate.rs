@@ -3,6 +3,9 @@ use super::{validate_pointer, Decimal};
 use crate::error::{Fault, Result};
 use serde_json::Value;
 
+pub(super) const BAD_EXPONENT: &str =
+    "Unsupported decimal exponent in numeric comparison. Use a signed 32-bit exponent.";
+
 #[derive(Clone)]
 pub(super) struct Field {
     pub name: String,
@@ -93,7 +96,7 @@ fn ordered(op: &str, cmp: std::cmp::Ordering) -> bool {
 }
 
 impl Condition {
-    pub fn parse(v: &Value, pointers: bool, jsonl: bool) -> Result<Self> {
+    pub fn parse(v: &Value, pointers: bool, typed_values: bool) -> Result<Self> {
         let invalid =
             || Fault::arg("Expected FIELD OP VALUE with =, ==, !=, <, <=, >, >= or JSON ===, !==.");
         let typed_error = || Fault::arg("Use a JSON scalar with === or !==. Quote JSON strings.");
@@ -105,7 +108,8 @@ impl Condition {
                 .find(|op| tail.starts_with(op))
                 .ok_or_else(invalid)?;
             let text = tail[op.len()..].trim();
-            let value = if matches!(op, "===" | "!==") {
+            // Delimited tables reject typed operators regardless of the RHS.
+            let value = if typed_values && matches!(op, "===" | "!==") {
                 super::json_value(text.as_bytes(), "condition").map_err(|_| typed_error())?
             } else {
                 Value::String(text.to_owned())
@@ -143,9 +147,9 @@ impl Condition {
                 expected: decimal(scalar(&rhs).ok_or_else(invalid)?)?,
             },
             "===" | "!==" => {
-                if !jsonl {
+                if !typed_values {
                     return Err(Fault::arg(
-                        "=== and !== require JSONL or JSON arrays. Use = or != for text.",
+                        "CSV and TSV compare text. Use = or != instead of === or !==.",
                     ));
                 }
                 let s = scalar(&rhs).ok_or_else(typed_error)?;
@@ -169,30 +173,35 @@ impl Condition {
         })
     }
 
-    pub fn matches_json(&self, value: &Value) -> bool {
+    /// None means that a JSON number cannot be compared exactly. Propagate
+    /// it before applying negation. Ordinary nonnumeric text is still a miss.
+    pub fn matches_json(&self, value: &Value) -> Option<bool> {
         let Some(text) = scalar(value) else {
-            return false;
+            return Some(false);
         };
-        if let Comparison::Typed {
-            expected,
-            number,
-            negated,
-        } = &self.comparison
-        {
-            let equal = match (value, number) {
-                (Value::Number(actual), Some(target)) => {
-                    Decimal::parse(actual.as_str()).is_some_and(|d| d.compare(target).is_eq())
-                }
-                _ => value == expected,
-            };
-            equal != *negated
-        } else {
-            self.matches_text(text)
-        }
+        Some(match &self.comparison {
+            Comparison::Typed {
+                expected,
+                number,
+                negated,
+            } => {
+                let equal = match (value, number) {
+                    (Value::Number(_), Some(target)) => {
+                        Decimal::parse(text)?.compare(target).is_eq()
+                    }
+                    _ => value == expected,
+                };
+                equal != *negated
+            }
+            Comparison::Ordered { op, expected } if value.is_number() => {
+                ordered(op, Decimal::parse(text)?.compare(expected))
+            }
+            _ => self.matches_text(text),
+        })
     }
 
-    pub(super) fn matches_integer(&self, value: i128) -> bool {
-        match (&self.comparison, self.integer) {
+    pub(super) fn matches_integer(&self, value: i128) -> Option<bool> {
+        Some(match (&self.comparison, self.integer) {
             (Comparison::Text { negated, .. }, n) => (Some(value) == n) != *negated,
             (Comparison::Ordered { op, .. }, Some(n)) => ordered(op, value.cmp(&n)),
             (
@@ -206,8 +215,8 @@ impl Condition {
             (Comparison::Typed { negated, .. }, Some(n)) => (value == n) != *negated,
             // Fractions, exponents and operands outside i128 keep exact
             // decimal semantics. No conversion goes through binary64.
-            _ => self.matches_json(&Value::from(value)),
-        }
+            _ => return self.matches_json(&Value::from(value)),
+        })
     }
 
     pub(super) fn matches_string(&self, value: &str) -> bool {

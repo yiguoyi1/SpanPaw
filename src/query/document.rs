@@ -6,7 +6,7 @@ mod targets;
 use super::{json_filter, json_value, validate_pointer, Records};
 use crate::{
     budget::Payload,
-    contract::{Request, Span},
+    contract::{Op, Request, Span},
     encoding::Encoding,
     error::{Fault, Result},
     page::{At, Item, Page, Pos},
@@ -30,15 +30,94 @@ pub(super) fn load(input: &mut Input) -> Result<(Encoding, Vec<u8>)> {
     Ok((enc, bytes))
 }
 
-pub(crate) fn unsupported_text(format: &str) -> Fault {
-    Fault::unsupported(format!("Structured {format} is unsupported. Use read --lines or search. Document paths require strict JSON."))
+fn text_hint(req: &Request) -> &'static str {
+    match req.mcp {
+        None => " Use read --lines or search.",
+        Some(s) if s.has(Op::Read) => " Use io_read with lines.",
+        Some(s) if s.has(Op::Search) => " Use io_search with contains.",
+        Some(_) => "",
+    }
 }
 
-pub(super) fn syntax_error(error: serde_json::Error, hint: Option<&str>) -> Fault {
-    if let Some(format) = hint {
-        return unsupported_text(format);
+pub(crate) fn unsupported_text(format: &str, req: &Request) -> Fault {
+    Fault::unsupported(format!(
+        "Structured {format} is unsupported. Document paths require strict JSON.{}",
+        text_hint(req)
+    ))
+}
+
+pub(super) fn syntax_error(
+    error: serde_json::Error,
+    hint: Option<&str>,
+    req: &Request,
+    bytes: &[u8],
+) -> Fault {
+    if matches!(req.op, Op::Read | Op::Query)
+        && req.member().is_none()
+        && crate::archive::looks_like_zip(req.resource(), bytes)
+    {
+        return Fault::data(match req.mcp {
+            None => "Expected JSON. List ZIP entries with read, then select one with --member.",
+            Some(s) if s.has(Op::Read) => {
+                "Expected JSON. List ZIP entries with io_read, then set member."
+            }
+            Some(_) => "Expected JSON. Set member to the exact ZIP entry name.",
+        })
+        .with_brief(if req.mcp.is_some() {
+            "Select a ZIP member."
+        } else {
+            "Select a ZIP entry with --member."
+        });
     }
-    Fault::data(format!("Expected strict JSON at line {}, column {}. For comments or trailing commas, use read --lines or search.", error.line(),error.column()))
+    // An explicit JSON selection may be valid under an unusual suffix.
+    // Offer document-specific recovery only after JSON actually failed.
+    if req.op == Op::Read && req.s("path").is_some() {
+        let view = crate::document::view(req, None)
+            .or_else(|| crate::office::view(req, None).ok().flatten());
+        if let Some(view) = view {
+            return Fault::data(if req.mcp.is_some() {
+                format!("Expected JSON. Omit path and set view to {view}.")
+            } else {
+                format!("Expected JSON. Replace --path with --view {view}.")
+            });
+        }
+    }
+    if req.op == Op::Query && req.s("array").is_some() {
+        if crate::office::format(req.logical_name()) == Some("xlsx") {
+            return Fault::data(if req.mcp.is_some() {
+                "Expected JSON. Omit array to query XLSX rows."
+            } else {
+                "Expected JSON. Omit --array to query XLSX rows."
+            });
+        }
+        if let Some(help) = super::non_record_hint(req) {
+            return Fault::data(help);
+        }
+    }
+    if let Some(format) = hint {
+        return unsupported_text(format, req);
+    }
+    let help = if req.op == Op::Query
+        && req.s("array").is_some()
+        && matches!(
+            source::named_record_format(req.logical_name()),
+            Some("csv" | "tsv" | "jsonl")
+        ) {
+        if req.mcp.is_some() {
+            " Omit array for CSV, TSV or JSONL."
+        } else {
+            " Omit --array for CSV, TSV or JSONL."
+        }
+    } else if req.mcp.is_some() {
+        text_hint(req)
+    } else {
+        " For comments or trailing commas, use read --lines or search."
+    };
+    Fault::data(format!(
+        "Expected strict JSON at line {}, column {}.{help}",
+        error.line(),
+        error.column()
+    ))
 }
 
 fn invalid(error: serde_json::Error) -> Fault {
@@ -211,7 +290,7 @@ impl Document {
             hint: input.text_format_hint(),
         })
     }
-    fn select(&self, path: &str, unique: bool) -> Result<Node<'_>> {
+    fn select(&self, path: &str, unique: bool, req: &Request) -> Result<Node<'_>> {
         validate_pointer(path)?;
         let bytes = self.wide.as_deref().unwrap_or(&self.raw[self.bom..]);
         // IgnoredAny skips checks such as surrogate pairing and depth.
@@ -220,10 +299,11 @@ impl Document {
         let text = if let Some(t) = eligible {
             t
         } else {
-            super::literal::parse(bytes).map_err(|err| syntax_error(err, self.hint))?;
+            super::literal::parse(bytes).map_err(|err| syntax_error(err, self.hint, req, bytes))?;
             source::text(bytes, 0)?
         };
-        serde_json::from_str::<IgnoredAny>(text).map_err(|err| syntax_error(err, self.hint))?;
+        serde_json::from_str::<IgnoredAny>(text)
+            .map_err(|err| syntax_error(err, self.hint, req, bytes))?;
         let selected = select_text(text, path, unique)?;
         // Each selected value is a subslice of text. Convert the prefix once,
         // then advance through array elements without recounting previous text.
@@ -234,20 +314,17 @@ impl Document {
             start: self.bom + byte_len(self.enc, &text[..prefix]),
         })
     }
-    pub fn raw_node(&self, path: &str) -> Result<(usize, &[u8])> {
-        let node = self.select(path, false)?;
+    pub fn raw_node(&self, path: &str, req: &Request) -> Result<(usize, &[u8])> {
+        let node = self.select(path, false, req)?;
         let end = node.start + byte_len(self.enc, node.text);
         Ok((node.start, &self.raw[node.start..end]))
     }
     pub fn rows<'a>(&'a self, input: &mut Input, req: &Request) -> Result<Rows<'a>> {
-        let node = self.select(
-            req.s("array").unwrap_or_default(),
-            req.op == crate::contract::Op::Edit,
-        )?;
+        let node = self
+            .select(req.s("array").unwrap_or_default(), req.op == Op::Edit, req)
+            .map_err(|e| req.json_lookup_error(e))?;
         if !node.text.starts_with('[') {
-            return Err(Fault::data(
-                "Expected an array of objects. Use --array /path to select one.",
-            ));
+            return Err(req.array_required());
         }
         Ok(Rows {
             eligible: node.eligible,
@@ -261,9 +338,9 @@ impl Document {
     }
 }
 
-pub fn located_node(input: &mut Input, path: &str) -> Result<Value> {
+pub fn located_node(input: &mut Input, path: &str, req: &Request) -> Result<Value> {
     let doc = Document::read(input)?;
-    let node = doc.select(path, false)?;
+    let node = doc.select(path, false, req)?;
     let end = node.start + byte_len(doc.enc, node.text);
     let mut item = json!({"at":{"path":path,"start":node.start,"end":end}});
     item["value"] = json_value(node.text.as_bytes(), "node")?;
@@ -378,7 +455,7 @@ impl<'a> Rows<'a> {
         groups: &mut crate::page::Histogram,
     ) -> Result<bool> {
         let probe = |bytes: &'a [u8], rows: &mut Records| {
-            if rows.pointers || rows.first_only || rows.projection.len() != 1 {
+            if rows.pointers || rows.projection.len() != 1 {
                 return None;
             }
             json_filter::array_group(
@@ -456,7 +533,7 @@ fn matched(records: &mut Records, text: &str, decision: Option<Decision>) -> Res
     }
     records.scanned = true;
     match decision {
-        Some(Decision::Projection(value)) => return records.projected(value).map(Some),
+        Some(Decision::Projection(value)) => return Ok(Some(records.projected(value))),
         Some(Decision::Filter(false)) => return Ok(None),
         Some(Decision::Filter(true)) if records.metadata_only => return Ok(Some(Value::Null)),
         None if records.metadata_only && records.filters.is_empty() => {
@@ -534,6 +611,9 @@ pub fn query(
             }
             return Ok(None);
         };
+        if row == span.end && page.resume.is_none() && req.args.contains_key("first") {
+            rows.finish()?;
+        }
         Ok(Some(item(req, row, start, end, value)))
     };
     if req.counting() {

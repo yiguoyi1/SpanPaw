@@ -24,6 +24,7 @@ pub(crate) fn arguments(cmd: Command) -> Command {
 pub(crate) fn command() -> Command {
     Command::new("status")
         .about("Look up a local operation receipt without repeating it")
+        .after_help(crate::cli_help::STATUS)
         .defer(|cmd| {
             cmd.arg(Arg::new("idempotency_key").value_name("KEY").required(true))
                 .arg(directory().required(true))
@@ -34,12 +35,14 @@ pub(crate) fn command() -> Command {
                     Arg::new("max_bytes")
                         .long("max-bytes")
                         .value_name("N")
+                        .help("UTF-8 response cap including the final LF (default 8192)")
                         .value_parser(clap::value_parser!(u64)),
                 )
                 .arg(
                     Arg::new("max_tokens")
                         .long("max-tokens")
                         .value_name("N")
+                        .help("Optional response token cap (o200k_base)")
                         .value_parser(clap::value_parser!(u64)),
                 )
         })

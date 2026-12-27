@@ -4,6 +4,7 @@ use super::{cells, invalid_header, validate_columns, Book, Header, Package, Plan
 use crate::{
     budget::Payload,
     contract::{Request, Span},
+    document::DocumentReply,
     error::Result,
     extraction::Cache,
     page::{Histogram, Item, Page, Pos},
@@ -64,7 +65,7 @@ pub(super) fn read(
     view: &str,
     span: Span,
     rect: Rect,
-) -> Result<Payload> {
+) -> Result<DocumentReply> {
     let records = view == "records";
     let first = req.args.contains_key("first");
     let reduce = || reduce(data, &[req], records, span, rect);
@@ -72,35 +73,38 @@ pub(super) fn read(
     if first {
         let (metadata, mut selection) = reduce()?;
         page.annotate(metadata);
-        return page.collect(|| Ok(selection.first.take()));
+        let hits = page.gather(|| Ok(selection.first.take()))?;
+        return DocumentReply::window(req, page, hits, None);
     }
-    cache.with::<Option<Stored>, _>(data, |slot| {
-        // Source equality and scan limits have already been checked. Include
-        // the effective view, which Request::binding deliberately omits.
-        // Apply the caller's current byte/token/limit policy on every call.
-        let key = if slot.is_some() {
-            req.binding()
-        } else {
-            Vec::new()
-        };
-        if let Some(Some(memo)) = slot.as_deref() {
-            if memo.key == key && memo.records == records {
-                return memo.render(page);
+    cache
+        .with::<Option<Stored>, _>(data, |slot| {
+            // Source equality and scan limits have already been checked. Include
+            // the effective view, which Request::binding deliberately omits.
+            // Apply the caller's current byte/token/limit policy on every call.
+            let key = if slot.is_some() {
+                req.binding()
+            } else {
+                Vec::new()
+            };
+            if let Some(Some(memo)) = slot.as_deref() {
+                if memo.key == key && memo.records == records {
+                    return memo.render(page);
+                }
             }
-        }
-        let (metadata, result) = reduce()?;
-        let memo = Stored {
-            key,
-            records,
-            counts: result.counts,
-            metadata,
-        };
-        let result = memo.render(page)?;
-        if let Some(slot) = slot {
-            *slot = Some(memo);
-        }
-        Ok(result)
-    })
+            let (metadata, result) = reduce()?;
+            let memo = Stored {
+                key,
+                records,
+                counts: result.counts,
+                metadata,
+            };
+            let result = memo.render(page)?;
+            if let Some(slot) = slot {
+                *slot = Some(memo);
+            }
+            Ok(result)
+        })
+        .map(DocumentReply::Items)
 }
 
 /// Only counts on the same sheet and view can be grouped. Resolve column
@@ -197,8 +201,11 @@ fn scan(
             return Ok(false);
         }
         for (i, filter) in &other_plans {
-            if filter.matches(|col| row.get(col)) {
-                *result.additional[*i].as_mut().expect("valid filter") += 1;
+            if let Ok(total) = &mut result.additional[*i] {
+                match filter.matches(|col| row.get(col)) {
+                    Ok(hit) => *total += u64::from(hit),
+                    Err(err) => result.additional[*i] = Err(err),
+                }
             }
         }
         for (finder, total) in other_needles.iter().zip(&mut result.additional) {
@@ -209,9 +216,9 @@ fn scan(
         if needle
             .as_ref()
             .is_some_and(|n| !row.cells.iter().any(|c| contains_scalar(&c.value, n)))
-            || plan
+            || !plan
                 .as_ref()
-                .is_some_and(|p| !p.matches(|col| row.get(col)))
+                .map_or(Ok(true), |p| p.matches(|col| row.get(col)))?
         {
             return Ok(false);
         }

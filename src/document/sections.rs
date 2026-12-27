@@ -182,7 +182,7 @@ pub(crate) fn read<S: Sections>(
             }
             math.annotate(&mut page, "math_omissions", "slides");
             forms.annotate(&mut page, "form_omissions", "pages");
-            page.finish(result).map(DocumentReply::Items)
+            DocumentReply::window(req, page, result, None)
         })
     }))
     .map_err(|_| Fault::data("Cannot decode PDF or slide text."))?

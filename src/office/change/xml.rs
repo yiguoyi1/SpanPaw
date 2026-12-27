@@ -1,6 +1,8 @@
 //! Locate XML elements without normalizing unrelated text or attributes.
 use super::bad;
+use crate::document::word::TablePart;
 use crate::error::{Fault, Result};
+use crate::office::{Alternatives, MC};
 use crate::source::MAX_DOCUMENT;
 use quick_xml::{
     events::{BytesStart, Event},
@@ -34,16 +36,48 @@ pub(in crate::office) fn esc(value: &str) -> Result<String> {
     Ok(quick_xml::escape::escape(value).into_owned())
 }
 pub(in crate::office) struct Tag<'a> {
-    raw: BytesStart<'a>,
+    pub(in crate::office) raw: BytesStart<'a>,
     ns: &'static str,
     pub start: usize,
     pub body: usize,
     pub empty: bool,
     scoped: bool,
+    pub(super) table: TablePart,
 }
 impl Tag<'_> {
     pub fn is(&self, ns: &str, local: &str) -> bool {
         self.ns == ns && self.raw.local_name().as_ref() == local.as_bytes()
+    }
+    // On/off elements default to on when val is missing. Only one explicit
+    // value in the element's own namespace can authorize an edit.
+    pub fn explicitly_off(&self, resolver: &NamespaceResolver) -> Result<bool> {
+        let ns = resolver.resolve_element(self.raw.name()).0;
+        let mut off = false;
+        for attr in self.raw.attributes() {
+            let attr = attr.map_err(|_| bad())?;
+            let (binding, local) = resolver.resolve_attribute(attr.key);
+            if local.as_ref() == b"val" {
+                if off || binding != ns {
+                    return Ok(false);
+                }
+                let value = attr
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .map_err(|_| bad())?;
+                if !matches!(value.as_ref(), "0" | "off" | "false") {
+                    return Ok(false);
+                }
+                off = true;
+            }
+        }
+        Ok(off)
+    }
+    pub fn word_prefix(&self) -> Result<&str> {
+        if self.ns != W {
+            return Err(Fault::unsupported(
+                "A new Word paragraph needs a Word parent element.",
+            ));
+        }
+        self.prefix()
     }
     pub fn local(&self) -> &[u8] {
         let name = &self.raw[..self.raw.name().as_ref().len()];
@@ -99,6 +133,7 @@ fn kind(ns: ResolveResult<'_>) -> Result<&'static str> {
         ResolveResult::Unknown(_) => return Err(bad()),
     };
     Ok(match uri {
+        MC => MC,
         W | "http://purl.oclc.org/ooxml/wordprocessingml/main" => W,
         X | "http://purl.oclc.org/ooxml/spreadsheetml/main" => X,
         P | "http://purl.oclc.org/ooxml/presentationml/main" => P,
@@ -113,6 +148,16 @@ pub(in crate::office) fn visit(
     xml: &[u8],
     mut f: impl FnMut(&[Tag], &Tag, usize, usize) -> Result<()>,
 ) -> Result<()> {
+    visit_parts(xml, false, |parents, tag, close, end, _| {
+        f(parents, tag, close, end)
+    })
+}
+
+pub(in crate::office) fn visit_parts(
+    xml: &[u8],
+    select_text: bool,
+    mut f: impl FnMut(&[Tag], &Tag, usize, usize, &NamespaceResolver) -> Result<()>,
+) -> Result<()> {
     let text = std::str::from_utf8(xml)
         .map_err(|_| Fault::unsupported("Editing requires UTF-8 Office XML."))?;
     validate(text)?;
@@ -123,8 +168,10 @@ pub(in crate::office) fn visit(
     };
     let mut reader = Reader::from_reader(&xml[offset..]);
     let mut resolver = NamespaceResolver::default();
-    let mut stack = Vec::new();
+    let mut stack: Vec<Tag<'_>> = Vec::new();
     let mut seen = false;
+    let mut alternatives = Alternatives::default();
+    let mut skip = 0;
     loop {
         let start = offset + reader.buffer_position() as usize;
         let ev = reader.read_event().map_err(|_| bad())?;
@@ -141,7 +188,32 @@ pub(in crate::office) fn visit(
                     resolver.push(&raw).map_err(|_| bad())?;
                 }
                 let ns = kind(resolver.resolve_element(raw.name()).0)?;
+                let depth = stack.len() + 1;
+                let mut table = TablePart::Other;
+                if select_text && skip == 0 {
+                    let parent = stack.last().map_or(TablePart::Other, |t| t.table);
+                    let local = raw.local_name();
+                    let key = local.as_ref();
+                    if ns == W {
+                        table = parent.child(depth, key);
+                        match table {
+                            TablePart::Deleted(owner) => skip = owner,
+                            TablePart::Guarded(owner) => stack[owner - 1].table = table,
+                            _ => {}
+                        }
+                    } else if ns == MC
+                        && matches!(key, b"AlternateContent" | b"Choice" | b"Fallback")
+                    {
+                        // Even an empty Choice consumes the first branch.
+                        if alternatives.include(depth, key)? {
+                            table = parent;
+                        } else if !empty {
+                            skip = depth;
+                        }
+                    }
+                }
                 let tag = Tag {
+                    table,
                     raw,
                     ns,
                     start,
@@ -150,7 +222,12 @@ pub(in crate::office) fn visit(
                     scoped,
                 };
                 if empty {
-                    f(&stack, &tag, end, end)?;
+                    if skip == 0 {
+                        f(&stack, &tag, end, end, &resolver)?;
+                    }
+                    if ns == MC {
+                        alternatives.close(depth);
+                    }
                     if scoped {
                         resolver.pop();
                     }
@@ -160,7 +237,15 @@ pub(in crate::office) fn visit(
             }
             Event::End(_) => {
                 let tag = stack.pop().ok_or_else(bad)?;
-                f(&stack, &tag, start, end)?;
+                let depth = stack.len() + 1;
+                if skip == 0 {
+                    f(&stack, &tag, start, end, &resolver)?;
+                } else if skip == depth {
+                    skip = 0;
+                }
+                if tag.ns == MC {
+                    alternatives.close(depth);
+                }
                 if tag.scoped {
                     resolver.pop();
                 }

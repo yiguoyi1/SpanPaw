@@ -33,7 +33,6 @@ pub(super) fn describe(req: &Request, view: &str, base: &mut Value) -> Result<bo
         "lines" if reverse => "from_end",
         "lines" | "tree" => "line",
         "records" => "row",
-        "cells"|"sheets" => return Err(Fault::arg("Use view records (--view records) with packed for XLSX rows. Omit cells or omit packed.")),
         _ => return Err(Fault::arg("Use packed with lines or records.")),
     };
     // Reverse lines always carry byte bounds. Workbook rows have a logical

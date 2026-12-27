@@ -14,6 +14,483 @@ fn call(r: &Path, op: &str, args: Value) -> Value {
 }
 
 #[test]
+fn zip_count_details_cannot_displace_another_file_in_either_order() {
+    let root = Path::new(".");
+    let zip = "examples/incident.zip";
+    let pdf = "examples/incident.pdf";
+    for files in [[pdf, zip], [zip, pdf]] {
+        let args = [
+            "search",
+            files[0],
+            files[1],
+            "-e",
+            "web",
+            "--count",
+            "--compact",
+        ];
+        let full = run(root, &args);
+        let zi = usize::from(files[0] != zip);
+        let mut required = full.clone();
+        let entry = required["items"][zi].as_object_mut().unwrap();
+        assert_eq!(entry.remove("format").unwrap(), "zip");
+        assert_eq!(entry.remove("entries").unwrap(), 5);
+        assert_eq!(entry["names_only"], true);
+        assert_eq!(entry["exact"], true);
+        assert_eq!(entry["count"], 0);
+        assert_eq!(required["items"][1 - zi]["count"], 2);
+        let min = required.to_string().len() + 1;
+        let tokens = tiktoken_rs::o200k_base_singleton()
+            .encode_ordinary(&format!("{required}\n"))
+            .len()
+            .to_string();
+        for bytes in [400, min, 386, 390, 394, 401, 404, 405] {
+            let mut a = args.to_vec();
+            let cap = bytes.to_string();
+            a.extend(["--max-bytes", &cap]);
+            if bytes == min {
+                a.extend(["--max-tokens", &tokens]);
+            }
+            let got = run(root, &a);
+            assert!(got == required || got == full, "{bytes}: {got}");
+            assert!(got.to_string().len() < bytes);
+            let reply = call(
+                root,
+                "search",
+                json!({"resource":files,"contains":"web","count":true,"compact":true,"max_bytes":bytes}),
+            );
+            assert_eq!(reply["structuredContent"], got);
+        }
+        let mut tight = args.to_vec();
+        tight.extend(["--max-bytes", "360"]);
+        let partial = decode(&cmd(root, &tight).output().unwrap(), 5);
+        assert_eq!(partial["state"], "partial", "{partial}");
+        // When the PDF's own error is shorter than its share, the caller
+        // still gets the optional entry total on the later ZIP count.
+        if zi == 1 {
+            required["items"][zi]["entries"] = 5.into();
+        }
+        assert_eq!(partial["items"][zi], required["items"][zi]);
+        assert_eq!(
+            partial["items"][1 - zi]["error"]["code"],
+            "BUDGET_TOO_SMALL"
+        );
+    }
+}
+
+#[test]
+fn zip_search_budget_goes_to_later_hits_before_listing_details() {
+    let root = Path::new("examples");
+    for (file, locations, bytes) in [("incident.docx", false, 400), ("incident.pdf", true, 370)] {
+        let mut args = vec!["search", "incident.zip", file, "-e", "web"];
+        if locations {
+            args.push("--locations");
+        }
+        let full = run(root, &args);
+        let listing = &full["items"][0];
+        assert_eq!(listing["format"], "zip");
+        assert_eq!(listing["entries"], 5);
+        assert_eq!(listing["names_only"], true);
+        let expected = if locations {
+            json!([{"at":{"page":1}},{"at":{"page":2}}])
+        } else {
+            json!([{"at":{"paragraph":14},"value":"web"}])
+        };
+        assert_eq!(full["items"][1]["items"], expected);
+        let mut lean = full.clone();
+        let meta = lean["items"][0].as_object_mut().unwrap();
+        meta.remove("format");
+        meta.remove("entries");
+        let enc = tiktoken_rs::o200k_base_singleton();
+        let tokens = enc.encode_ordinary(&format!("{lean}\n")).len() + 5;
+        for (flag, key, limit) in [
+            ("--max-bytes", "max_bytes", bytes),
+            ("--max-tokens", "max_tokens", tokens),
+        ] {
+            let mut limited = args.clone();
+            let cap = limit.to_string();
+            limited.extend([flag, &cap]);
+            let out = cmd(root, &limited).output().unwrap();
+            let got = decode(&out, 0);
+            if flag == "--max-bytes" {
+                assert!(out.stdout.len() <= limit);
+            } else {
+                assert!(
+                    enc.encode_ordinary(std::str::from_utf8(&out.stdout).unwrap())
+                        .len()
+                        <= limit
+                );
+            }
+            let mut plain = got.clone();
+            let fields = plain["items"][0].as_object_mut().unwrap();
+            fields.remove("format");
+            fields.remove("entries");
+            assert_eq!(plain, lean);
+            let mcp = call(
+                root,
+                "search",
+                json!({"resource":["incident.zip",file],
+                "contains":"web","locations":locations,(key):limit}),
+            );
+            assert_eq!(mcp["structuredContent"], got);
+        }
+    }
+}
+
+#[test]
+fn a_short_zip_name_search_also_leaves_room_for_an_earlier_document() {
+    let root = Path::new("examples");
+    let files = ["incident.docx", "incident.zip"];
+    let mut args = vec!["search", files[0], files[1], "-e", "web"];
+    let full = run(root, &args);
+    args.extend(["--max-bytes", "400"]);
+    let short = run(root, &args);
+    assert_eq!(short["items"][0], full["items"][0]);
+    assert_eq!(short["items"][0]["items"][0]["at"]["paragraph"], 14);
+    assert_eq!(short["items"][1]["names_only"], true);
+    assert_eq!(short["items"][1]["items"], json!([]));
+    assert_eq!(short["items"][1]["version"], full["items"][1]["version"]);
+    let mcp = call(
+        root,
+        "search",
+        json!({"resource":files,"contains":"web","max_bytes":400}),
+    );
+    assert_eq!(mcp["structuredContent"], short);
+}
+
+#[test]
+fn either_side_of_a_mixed_search_can_use_the_other_files_spare_room() {
+    let root = Path::new("examples");
+    let zip = "incident.zip";
+    let doc = "incident.docx";
+    for files in [[zip, doc], [doc, zip]] {
+        for needle in ["reports", "web"] {
+            let args = ["search", files[0], files[1], "-e", needle];
+            let full = run(root, &args);
+            let zi = usize::from(files[0] != zip);
+            let hits = full["items"][zi]["items"].as_array().unwrap();
+            assert_eq!(hits.len(), if needle == "reports" { 4 } else { 0 });
+            let wire = format!("{full}\n");
+            let bytes = wire.len();
+            let tokens = tiktoken_rs::o200k_base_singleton()
+                .encode_ordinary(&wire)
+                .len();
+            let mut capped = args.to_vec();
+            let (b, t) = (bytes.to_string(), tokens.to_string());
+            capped.extend(["--max-bytes", &b, "--max-tokens", &t]);
+            let output = cmd(root, &capped).output().unwrap();
+            assert_eq!(decode(&output, 0), full);
+            assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), wire);
+            let mcp = call(
+                root,
+                "search",
+                json!({"resource":files,"contains":needle,"max_bytes":bytes,"max_tokens":tokens}),
+            );
+            assert_eq!(mcp["structuredContent"], full);
+        }
+    }
+}
+
+#[test]
+fn a_short_zip_listing_leaves_room_for_text_hits_in_either_order() {
+    let root = Path::new("examples");
+    let log = "traffic.jsonl";
+    let zip = "incident.zip";
+    for files in [[log, zip], [zip, log]] {
+        let args = ["search", files[0], files[1], "-e", "web", "--locations"];
+        let full = run(root, &args);
+        let li = usize::from(files[0] != log);
+        assert_eq!(full["items"][li]["items"].as_array().unwrap().len(), 4);
+        assert_eq!(full["items"][1 - li]["names_only"], true);
+        let wire = format!("{full}\n");
+        let bytes = wire.len();
+        let tokens = tiktoken_rs::o200k_base_singleton()
+            .encode_ordinary(&wire)
+            .len();
+        let (b, t) = (bytes.to_string(), tokens.to_string());
+        for cap in [
+            vec!["--max-bytes", &b],
+            vec!["--max-tokens", &t],
+            vec!["--max-bytes", &b, "--max-tokens", &t],
+        ] {
+            let mut limited = args.to_vec();
+            limited.extend(cap);
+            let out = cmd(root, &limited).output().unwrap();
+            assert_eq!(decode(&out, 0), full);
+            assert_eq!(out.stdout, wire.as_bytes());
+        }
+        let mcp = call(
+            root,
+            "search",
+            json!({"resource":files,"contains":"web","locations":true,"max_bytes":bytes,"max_tokens":tokens}),
+        );
+        assert_eq!(mcp["structuredContent"], full);
+    }
+}
+
+#[test]
+fn a_mixed_search_does_not_move_an_invalid_tail_into_the_first_page() {
+    let w = workspace();
+    let root = w.path();
+    fs::copy("examples/incident.zip", root.join("incident.zip")).unwrap();
+    for bad in [b'\0', 0xff] {
+        let mut log = b"hit-0123456789\n".repeat(4);
+        log.extend_from_slice(&[b'h', b'i', b't', b'-', bad, b'\n']);
+        fs::write(root.join("invalid.log"), &log).unwrap();
+        let args = [
+            "search",
+            "invalid.log",
+            "incident.zip",
+            "-e",
+            "hit",
+            "--max-bytes",
+            "500",
+        ];
+        let page = decode(&cmd(root, &args).output().unwrap(), 5);
+        let child = &page["items"][0];
+        assert_eq!(child["state"], "more", "{page}");
+        assert_eq!(child["items"][0]["at"]["line"], 1);
+        let next = child["next"].as_str().unwrap();
+        let resume = cmd(
+            root,
+            &["search", "invalid.log", "-e", "hit", "--cursor", next],
+        )
+        .output()
+        .unwrap();
+        assert_eq!(decode(&resume, 3)["error"]["code"], "INVALID_DATA");
+    }
+}
+
+#[test]
+fn mixed_search_can_share_only_the_remaining_buffer_after_a_long_prefix() {
+    let w = workspace();
+    let root = w.path();
+    fs::copy("examples/incident.zip", root.join("incident.zip")).unwrap();
+    for wide in [false, true] {
+        let log = format!("{}{}", "x\n".repeat(34000), "hit-0123456789\n".repeat(6));
+        let bytes = if wide {
+            "\u{feff}"
+                .encode_utf16()
+                .chain(log.encode_utf16())
+                .flat_map(u16::to_le_bytes)
+                .collect()
+        } else {
+            log.into_bytes()
+        };
+        fs::write(root.join("long.log"), bytes).unwrap();
+        let mut args = vec![
+            "search",
+            "long.log",
+            "incident.zip",
+            "-e",
+            "hit",
+            "--locations",
+        ];
+        let full = run(root, &args);
+        assert_eq!(full["items"][0]["items"].as_array().unwrap().len(), 6);
+        let limit = (full.to_string().len() + 1).to_string();
+        args.extend(["--max-bytes", &limit]);
+        assert_eq!(run(root, &args), full);
+    }
+}
+
+#[test]
+fn empty_text_results_can_cost_less_than_the_budget_errors_they_replace() {
+    let root = Path::new("examples");
+    for files in [
+        ["incident.zip", "traffic.jsonl", "build.log"],
+        ["traffic.jsonl", "incident.zip", "build.log"],
+        ["traffic.jsonl", "build.log", "incident.zip"],
+    ] {
+        let mut args = vec![
+            "search",
+            files[0],
+            files[1],
+            files[2],
+            "-e",
+            "never-matches",
+            "--compact",
+        ];
+        let mut expected = run(root, &args);
+        let zip = expected["items"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| v["names_only"] == true)
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        zip.remove("entries");
+        zip.remove("format");
+        let limit = (expected.to_string().len() + 1).to_string();
+        args.extend(["--max-bytes", &limit]);
+        assert_eq!(run(root, &args), expected);
+    }
+}
+
+#[test]
+fn an_optional_text_expansion_cannot_displace_a_document_hit() {
+    let root = Path::new("examples");
+    let files = ["build.log", "incident.pptx", "incident.zip"];
+    let out = cmd(
+        root,
+        &[
+            "search",
+            files[0],
+            files[1],
+            files[2],
+            "-e",
+            ".",
+            "--compact",
+            "--locations",
+            "--max-bytes",
+            "476",
+        ],
+    )
+    .output()
+    .unwrap();
+    let partial = decode(&out, 5);
+    assert!(out.stdout.len() <= 476);
+    assert_eq!(partial["items"][1]["items"], json!([{"at":{"slide":3}}]));
+    let mcp = call(
+        root,
+        "search",
+        json!({"resource":files,"contains":".","locations":true,"compact":true,"max_bytes":476}),
+    );
+    assert_eq!(mcp["structuredContent"], partial);
+}
+
+#[test]
+fn equal_rounded_shares_do_not_mean_the_first_zip_fits() {
+    let root = Path::new("examples");
+    // One byte beyond a half share can still leave an identical rounded
+    // share for the short document. Test the same edge with a token cap.
+    for (file, needle, flag) in [
+        ("incident.pdf", "log", "--max-bytes"),
+        ("build.log", "web", "--max-tokens"),
+    ] {
+        let args = ["search", "incident.zip", file, "-e", needle, "--compact"];
+        let full = run(root, &args);
+        let cap = if flag == "--max-bytes" {
+            509
+        } else {
+            tiktoken_rs::o200k_base_singleton()
+                .encode_ordinary(&format!("{full}\n"))
+                .len()
+        }
+        .to_string();
+        let mut limited = args.to_vec();
+        limited.extend([flag, &cap]);
+        assert_eq!(run(root, &limited), full);
+    }
+}
+
+#[test]
+fn a_zip_budget_error_keeps_the_slide_hit_in_either_order() {
+    let root = Path::new("examples");
+    let (zip, ppt) = ("incident.zip", "incident.pptx");
+    for paths in [[zip, ppt], [ppt, zip]] {
+        let zi = usize::from(paths[0] != zip);
+        let args = [
+            "search",
+            paths[0],
+            paths[1],
+            "-e",
+            "xlsx",
+            "--compact",
+            "--locations",
+        ];
+        let full = run(root, &args);
+        let slide = &full["items"][1 - zi];
+        assert_eq!(slide["items"], json!([{"at":{"slide":3}}]));
+        for bytes in [341, 342, 343] {
+            let mut capped = args.to_vec();
+            let cap = bytes.to_string();
+            capped.extend(["--max-bytes", &cap]);
+            let output = cmd(root, &capped).output().unwrap();
+            let short = decode(&output, 5);
+            assert!(output.stdout.len() <= bytes);
+            assert_eq!(short["items"][zi]["error"]["code"], "BUDGET_TOO_SMALL");
+            assert_eq!(&short["items"][1 - zi], slide);
+            let mcp = call(
+                root,
+                "search",
+                json!({"resource":paths,"contains":"xlsx",
+                    "compact":true,"locations":true,"max_bytes":bytes}),
+            );
+            assert_eq!(mcp["structuredContent"], short);
+        }
+    }
+}
+
+#[test]
+fn a_bounded_mixed_batch_uses_spare_room_outside_the_adjacent_pair() {
+    let root = Path::new("examples");
+    let (zip, ppt, doc, pdf, book, log) = (
+        "incident.zip",
+        "incident.pptx",
+        "incident.docx",
+        "incident.pdf",
+        "traffic.xlsx",
+        "build.log",
+    );
+    for files in [
+        vec![ppt, zip, log],
+        vec![zip, pdf, doc],
+        vec![pdf, zip, doc],
+        vec![book, ppt, zip, log],
+        vec![log, zip, doc, book, doc, ppt, zip, book, ppt, doc, book],
+    ] {
+        for needle in ["xlsx", "web"] {
+            let mut args = vec!["search"];
+            args.extend(&files);
+            args.extend(["-e", needle]);
+            let full = run(root, &args);
+            let wire = format!("{full}\n");
+            let cap = wire.len();
+            let bytes = cap.to_string();
+            args.extend(["--max-bytes", &bytes]);
+            assert_eq!(run(root, &args), full);
+            let mcp = call(
+                root,
+                "search",
+                json!({"resource":files,"contains":needle,"max_bytes":cap}),
+            );
+            assert_eq!(mcp["structuredContent"], full);
+        }
+    }
+}
+
+#[test]
+fn deferred_zip_details_preserve_first_and_real_hits_in_order() {
+    let root = Path::new("examples");
+    let args = [
+        "search",
+        "incident.docx",
+        "incident.zip",
+        "incident.zip",
+        "-e",
+        "reports",
+        "--first",
+    ];
+    let full = cmd(root, &args).output().unwrap();
+    let all = decode(&full, 0);
+    let listing = &all["items"][1];
+    assert_eq!(all["items"][0]["items"], json!([]));
+    assert_eq!(listing["items"][0]["at"]["entry"], 2);
+    assert_eq!(listing["items"][0]["name"], "reports/incident.pdf");
+    assert_eq!(listing["names_only"], true);
+    assert_eq!(listing["first"], true);
+    assert_eq!(listing["format"], "zip");
+    assert_eq!(listing["entries"], 5);
+    assert_eq!(listing, &all["items"][2]);
+    // Preserve the canonical JSON order that the token cap measures.
+    assert_eq!(
+        std::str::from_utf8(&full.stdout).unwrap(),
+        format!("{all}\n")
+    );
+}
+
+#[test]
 fn multiple_paths_share_an_ordered_envelope_in_cli_and_mcp() {
     let w = workspace();
     let r = w.path();

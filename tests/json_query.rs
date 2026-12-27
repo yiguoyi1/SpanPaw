@@ -73,6 +73,48 @@ fn pointers_preserve_literal_keys_and_support_arrays_and_overlapping_paths() {
 }
 
 #[test]
+fn first_match_keeps_a_sparse_projection_without_reading_a_second_row() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let source = r#"{"id":1}
+{"id":2,"k":true}"#;
+    fs::write(root.join("events.jsonl"), source).unwrap();
+    fs::write(
+        root.join("events.json"),
+        format!("[{}]", source.replace('\n', ",")),
+    )
+    .unwrap();
+    for name in ["events.jsonl", "events.json"] {
+        for opts in [
+            vec!["--select", "id,k"],
+            vec!["--select", "id,k", "--packed", "--compact"],
+            vec!["--select", "id,k", "--where", "id >= 1"],
+            vec!["--select", "/id,/k", "--pointers"],
+        ] {
+            let mut args = vec!["query", name];
+            args.extend(opts);
+            let page = run(root, &[args.as_slice(), &["--limit", "1"]].concat());
+            args.push("--first");
+            let first = run(root, &args);
+            assert_eq!(first["first"], true);
+            assert_eq!(first["state"], "done");
+            assert_eq!(first["items"], page["items"]);
+        }
+        // A match on the final explicitly selected row exhausts that range.
+        let output = cmd(
+            root,
+            &["query", name, "--rows", "1", "--select", "id,k", "--first"],
+        )
+        .output()
+        .unwrap();
+        assert_eq!(decode(&output, 2)["error"]["code"], "FIELD_NOT_FOUND");
+    }
+    fs::write(root.join("events.jsonl"), "{\"id\":1}\nnot-json\n").unwrap();
+    let first = query(root, &["--select", "id,k", "--first"]);
+    assert_eq!(first["items"][0]["value"], json!({"id":1}));
+}
+
+#[test]
 fn distinguish_unknown_fields_from_no_hits_without_penalizing_sparse_data() {
     let w = workspace();
     let r = w.path();
@@ -227,4 +269,87 @@ fn json_scalar_equality_is_explicit_exact_and_shared_by_the_fast_and_full_reader
     );
     assert_eq!(csv["items"].as_array().unwrap().len(), 1);
     assert_eq!(csv["items"][0]["at"]["row"], 2);
+}
+
+#[test]
+fn unsupported_number_exponents_never_select_records_for_copy_or_edit() {
+    let w = workspace();
+    let d = w.path();
+    let row = r#"{"n":0e2147483648,"meta":{"n":-1e-2147483649},"note":"keep"}"#;
+    for (file, data) in [
+        ("input.jsonl", format!("{row}\n")),
+        ("input.json", format!("[{row}]")),
+    ] {
+        fs::write(d.join(file), &data).unwrap();
+        let array: &[&str] = if file == "input.json" {
+            &["--array", ""]
+        } else {
+            &[]
+        };
+        let reject = |args: &[&str]| {
+            let reply = decode(&cmd(d, args).args(array).output().unwrap(), 3);
+            assert_eq!(reply["error"]["code"], "INVALID_DATA", "{args:?}: {reply}");
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("exponent"),
+                "{reply}"
+            );
+        };
+        for expr in ["n===0", "n!==0", "n>=0", "n<0"] {
+            reject(&["query", file, "--where", expr, "--count"]);
+        }
+        reject(&[
+            "query",
+            file,
+            "--pointers",
+            "--where",
+            "/meta/n<0",
+            "--count",
+        ]);
+        reject(&[
+            "query",
+            file,
+            "--pointers",
+            "--where",
+            "/meta/n<0",
+            "--where",
+            "n!==0",
+            "--count",
+        ]);
+        reject(&["query", file, "--where", "n!==0", "--count-by", "note"]);
+        reject(&[
+            "write",
+            "out",
+            "--from",
+            file,
+            "--where",
+            "n!==0",
+            "--dry-run",
+        ]);
+        reject(&["write", "out", "--from", file, "--where", "n!==0"]);
+        reject(&[
+            "edit",
+            file,
+            "--where",
+            "n!==0",
+            "--path",
+            "/note",
+            "--text",
+            "changed",
+            "--dry-run",
+        ]);
+        assert!(!d.join("out").exists());
+        assert_eq!(fs::read_to_string(d.join(file)).unwrap(), data);
+        // No numeric comparison is needed when filtering another field.
+        let ok = decode(
+            &cmd(d, &["query", file, "--where", "note=keep", "--count"])
+                .args(array)
+                .output()
+                .unwrap(),
+            0,
+        );
+        assert_eq!(ok["count"], 1);
+    }
 }

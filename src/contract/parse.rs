@@ -4,14 +4,29 @@ use super::output::Output;
 use super::{
     Encoding, Fault, Map,
     Op::{self, *},
-    Request, Result, Type, Value,
+    Request, Result, Surface, Type, Value,
 };
 type Args = Map<String, Value>;
 
 impl Request {
-    pub fn parse(op: Op, mut args: Args, mcp: bool) -> Result<Self> {
+    pub fn parse(op: Op, args: Args, mcp: bool) -> Result<Self> {
+        Self::parse_on(op, args, mcp, Surface::default())
+    }
+
+    pub(crate) fn parse_on(op: Op, args: Args, mcp: bool, surface: Surface) -> Result<Self> {
+        Self::parse_args(op, args, mcp.then_some(surface), mcp)
+    }
+
+    // Steps share the session's tool grants, but only direct MCP calls
+    // normalize scalar coordinates and single conditions.
+    pub(crate) fn parse_step(op: Op, args: Args, tools: Option<Surface>) -> Result<Self> {
+        Self::parse_args(op, args, tools, false)
+    }
+
+    fn parse_args(op: Op, mut args: Args, tools: Option<Surface>, shorthand: bool) -> Result<Self> {
+        let mcp = tools.is_some();
         normalize_range(op, &mut args, mcp)?;
-        validate_fields(op, &args, mcp)?;
+        validate_fields(op, &args, tools, shorthand)?;
         validate_paths(op, &args, mcp)?;
         // Only Switch fields accept a top-level boolean. Validate before
         // removal so a false unknown option or a wrong type cannot disappear.
@@ -19,6 +34,7 @@ impl Request {
         match op {
             Edit => normalize_edit(&mut args)?,
             Inspect => validate_inspection(&args)?,
+            Read | Search => crate::office::normalize_cells(&mut args)?,
             _ => {}
         }
         let output = Output::parse(&args)?;
@@ -33,7 +49,10 @@ impl Request {
             args,
             encoding,
             output,
+            mcp: tools,
             batch_item: false,
+            zip_workbook: false,
+            inferred_member_name: false,
         };
         validate_resource(&req)?;
         req.validate_layout()?;
@@ -43,7 +62,7 @@ impl Request {
         validate_content(&req)?;
         validate_table(&req)?;
         validate_encoding(&req)?;
-        validate_search(&req)?;
+        validate_search(&req, mcp)?;
         validate_paging(&req)?;
         Ok(req)
     }
@@ -51,33 +70,34 @@ impl Request {
 
 fn normalize_range(op: Op, args: &mut Args, mcp: bool) -> Result<()> {
     if let Some(range) = args.remove("range") {
-        if !mcp || matches!(op, Inspect | Write | Edit) {
+        let views = op.range_views();
+        if !mcp || views.is_empty() {
             return Err(Fault::arg("Unexpected range."));
         }
         let range = range
             .as_object()
             .ok_or_else(|| Fault::arg("Expected range object."))?;
-        let (key, a, b, sep) = match args.get("view").and_then(Value::as_str) {
-            Some("bytes") => ("bytes", "start", "end", ":"),
-            Some("lines") => ("lines", "first", "last", "-"),
-            Some("records") => ("rows", "first", "last", "-"),
-            Some("slides") if matches!(op, Read | Search) => ("slides", "first", "last", "-"),
-            Some("pages") if op == Read => ("pages", "first", "last", "-"),
-            Some("paragraphs") if op == Read => ("paragraphs", "first", "last", "-"),
-            _ => {
-                return Err(Fault::arg(
-                    "Use range with lines, records, pages, paragraphs, slides or bytes.",
-                ))
-            }
+        let view = args.get("view").and_then(Value::as_str).unwrap_or_default();
+        if !views.contains(&view) {
+            return Err(Fault::arg(format!(
+                "Use range with a supported view ({}).",
+                views.join(", ")
+            )));
+        }
+        let (key, a, b, sep) = match view {
+            "bytes" => ("bytes", "start", "end", ":"),
+            "records" => ("rows", "first", "last", "-"),
+            _ => (view, "first", "last", "-"),
         };
         if range.len() != 2 || args.contains_key(key) {
             return Err(Fault::arg("Invalid or duplicate range."));
         }
         let endpoint = |n: &str| {
-            range
+            let value = range
                 .get(n)
-                .and_then(Value::as_u64)
-                .ok_or_else(|| Fault::arg(format!("Missing range.{n}")))
+                .ok_or_else(|| Fault::arg(format!("Missing range.{n}")))?;
+            crate::query::exact_u64(value)
+                .ok_or_else(|| Fault::arg(format!("Use an integer for range.{n}.")))
         };
         args.insert(
             key.into(),
@@ -87,7 +107,18 @@ fn normalize_range(op: Op, args: &mut Args, mcp: bool) -> Result<()> {
     Ok(())
 }
 
-fn validate_fields(op: Op, args: &Args, mcp: bool) -> Result<()> {
+fn validate_fields(op: Op, args: &Args, tools: Option<Surface>, shorthand: bool) -> Result<()> {
+    let mcp = tools.is_some();
+    if mcp
+        && !args.contains_key("resource")
+        && (args.contains_key("file") || args.contains_key("path"))
+    {
+        return Err(Fault::arg(if op == Read && args.contains_key("path") {
+            "Use resource for the file name. path selects a JSON Pointer inside it."
+        } else {
+            "Use resource for the file name."
+        }));
+    }
     let defs = op.fields(mcp);
     for (k, v) in args {
         if k == "resource" || (op == Diff && k == "other") {
@@ -100,6 +131,12 @@ fn validate_fields(op: Op, args: &Args, mcp: bool) -> Result<()> {
                 let flag = k.strip_prefix("--").unwrap_or(k);
                 if let Some(f) = defs.iter().find(|f| f.long == flag || f.key == flag) {
                     return Fault::arg(format!("Use {} in io_{}.", f.key, op.name()));
+                }
+            }
+            if let Some(surface) = tools {
+                if let Some(hint) = op.option_hint(k.strip_prefix("--").unwrap_or(k), Some(surface))
+                {
+                    return hint;
                 }
             }
             if mcp && !args.contains_key("max_bytes") && !args.contains_key("max_tokens") {
@@ -120,6 +157,10 @@ fn validate_fields(op: Op, args: &Args, mcp: bool) -> Result<()> {
         };
         if !ok {
             let expected = match field.ty {
+                Type::String if shorthand && op.ordinal(k) => "a positive integer or range string",
+                Type::Conditions if shorthand && op == Query => {
+                    "a condition string or an array of conditions"
+                }
                 Type::String => "a string",
                 Type::Number => "a nonnegative integer",
                 Type::Switch => "a boolean",
@@ -200,8 +241,18 @@ fn normalize_edit(args: &mut Args) -> Result<()> {
 }
 
 fn validate_inspection(args: &Args) -> Result<()> {
-    if args.contains_key("edit_hints") && args.contains_key("fields") {
-        return Err(Fault::arg("Use fields or edit_hints separately."));
+    if args.contains_key("edit_hints") {
+        if args.contains_key("sheet") {
+            return Err(Fault::arg("Request edit_hints without sheet or fields. For ZIP, specify member. Set sheet on the edit preview."));
+        }
+        if ["fields", "sample_rows", "max_scan_bytes"]
+            .iter()
+            .any(|key| args.contains_key(*key))
+        {
+            return Err(Fault::arg(
+                "Request edit_hints separately from fields, sample_rows and max_scan_bytes.",
+            ));
+        }
     }
     if !args.contains_key("fields")
         && (args.contains_key("sample_rows") || args.contains_key("max_scan_bytes"))
@@ -209,6 +260,9 @@ fn validate_inspection(args: &Args) -> Result<()> {
         return Err(Fault::arg(
             "Use sample_rows and max_scan_bytes with fields.",
         ));
+    }
+    if args.contains_key("sheet") && args.contains_key("sample_rows") {
+        return Err(Fault::arg("Omit sample_rows for worksheet fields."));
     }
     if args
         .get("sample_rows")
@@ -221,10 +275,11 @@ fn validate_inspection(args: &Args) -> Result<()> {
 }
 
 fn normalize_format(args: &mut Args) -> Result<()> {
-    if args.contains_key("array") {
+    if let Some(pointer) = args.get("array").and_then(Value::as_str) {
         if args.get("as").is_some_and(|v| v != "json") {
             return Err(Fault::arg("Use array with a JSON document."));
         }
+        crate::query::validate_pointer(pointer)?;
         args.insert("as".into(), "json".into());
     }
     if let Some(value) = args.get_mut("delimiter") {
@@ -277,6 +332,20 @@ fn validate_resource(req: &Request) -> Result<()> {
 }
 
 fn validate_content(req: &Request) -> Result<()> {
+    // Check before document inference. An unsupported view cannot produce
+    // a partial count, even if scanning an archive would exhaust the budget.
+    if matches!(req.op, Query | Search) {
+        if let Some(view) = req.s("view").filter(|v| !req.op.views().contains(v)) {
+            return Err(Fault::arg(match (view, req.mcp) {
+                ("sheets", None) => "Use read --view sheets to list worksheets.",
+                ("sheets", Some(s)) if s.has(Read) => {
+                    "Use io_read with view sheets to list worksheets."
+                }
+                ("sheets", Some(_)) => "Omit view sheets. Set sheet to select a worksheet.",
+                _ => "Incompatible operation and view.",
+            }));
+        }
+    }
     if req.args.contains_key("ocr")
         && (req.args.contains_key("full")
             || req.s("as").is_some()
@@ -307,6 +376,20 @@ fn validate_content(req: &Request) -> Result<()> {
 
 fn validate_table(req: &Request) -> Result<()> {
     let op = req.op;
+    let whole_text = op == Read && req.args.contains_key("full") && req.s("as") == Some("text");
+    if req.args.contains_key("bom_as_data") && !req.args.contains_key("no_header") && !whole_text {
+        return Err(Fault::arg(if op == Read {
+            if req.mcp.is_some() {
+                r#"Use bom_as_data with no_header:true on CSV/TSV or full:true and as:"text"."#
+            } else {
+                "Use --bom-as-data with --no-header on CSV/TSV or --full --as text."
+            }
+        } else if req.mcp.is_some() {
+            "Use bom_as_data only with no_header:true on CSV or TSV."
+        } else {
+            "Use --bom-as-data only with --no-header on CSV or TSV."
+        }));
+    }
     if req.table_options() {
         if req.args.contains_key("no_header") && req.args.contains_key("include_header") {
             return Err(Fault::arg("Cannot include a header when no_header is set."));
@@ -322,7 +405,11 @@ fn validate_table(req: &Request) -> Result<()> {
             || req.num("snippet").is_some()
             || req.num("context").is_some()
         {
-            return Err(Fault::arg("Use delimiter or no_header only for CSV/TSV records. Search requires the records view."));
+            return Err(Fault::arg(if op == Search {
+                "Use delimiter or no_header only for CSV/TSV records. Search requires the records view."
+            } else {
+                "Use delimiter or no_header only for CSV/TSV records."
+            }));
         }
     }
     Ok(())
@@ -353,7 +440,7 @@ fn validate_encoding(req: &Request) -> Result<()> {
     Ok(())
 }
 
-fn validate_search(req: &Request) -> Result<()> {
+fn validate_search(req: &Request, mcp: bool) -> Result<()> {
     if req.s("glob").is_some()
         && (req.resource() == "-"
             || req.selection()?.is_some()
@@ -399,7 +486,12 @@ fn validate_search(req: &Request) -> Result<()> {
         ));
     }
     if req.op == Search && req.s("contains").is_none_or(str::is_empty) {
-        return Err(Fault::arg("A nonempty --contains is required."));
+        return Err(if mcp {
+            Fault::arg("Use io_search with a nonempty contains string.")
+                .with_brief("Set contains to nonempty text.")
+        } else {
+            Op::search_usage()
+        });
     }
     Ok(())
 }

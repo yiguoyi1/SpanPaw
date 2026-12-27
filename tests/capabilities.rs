@@ -123,7 +123,10 @@ fn discovery_reports_real_selectors_without_opening_or_echoing_rows() {
         );
         assert!(
             ops.get("query").is_some()
-                == matches!(item["format"].as_str(), Some("jsonl" | "csv" | "json")),
+                == matches!(
+                    item["format"].as_str(),
+                    Some("jsonl" | "csv" | "json" | "zip")
+                ),
             "{item}"
         );
     }
@@ -139,6 +142,16 @@ fn discovery_reports_real_selectors_without_opening_or_echoing_rows() {
         .as_array()
         .unwrap()
         .contains(&json!("query_object_array")));
+    let zip = &items[6];
+    assert!(zip["limits"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("query_requires_sheet_or_member")));
+    assert!(zip["operations"]["pipeline"].get("query").is_none());
+    assert!(zip["operations"]["query"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("sheet")));
     for item in &items[3..7] {
         assert_eq!(item["operations"]["pipeline"]["search"], json!(["count"]));
         assert!(item["operations"]["pipeline"].get("edit").is_none());
@@ -504,4 +517,296 @@ fn local_discovery_explains_scope_and_group_review_for_supported_targets_only() 
     );
     assert_eq!(rows["count"], 4);
     assert_eq!(rows["files"], 2);
+}
+
+#[test]
+fn discovered_zip_worksheet_edits_require_an_explicit_member_only_for_editors() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let args = json!({"resource":"examples/incident.zip","fields":true,"sheet":"Requests","capabilities":true});
+    let editors = ["--write-root", "examples", "--allow-edit"];
+    let (_, picked) = call(root, &editors, args.clone());
+    let requires_member = |info: &Value| {
+        info["limits"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("edit_requires_member"))
+    };
+    assert_eq!(picked["member"], "reports/traffic.xlsx");
+    assert!(requires_member(&picked), "{picked}");
+    let (_, read_only) = call(root, &[], args);
+    assert!(!requires_member(&read_only));
+    assert!(read_only["operations"].get("edit").is_none());
+    let direct = run(
+        root,
+        &["inspect", "examples/traffic.xlsx", "--capabilities"],
+    );
+    assert!(!requires_member(&direct));
+}
+
+#[test]
+fn zip_discovery_states_field_requirements_and_obeys_the_tools_granted() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = "examples/incident.zip";
+    let inspect = ["--tools", "inspect"];
+    let (_, info) = call(root, &inspect, json!({"resource":file,"capabilities":true}));
+    let limits = info["limits"].as_array().unwrap();
+    assert!(
+        limits.contains(&json!("fields_require_sheet_or_member")),
+        "{info}"
+    );
+    assert!(!limits.contains(&json!("query_requires_sheet_or_member")));
+    assert!(info["operations"].get("query").is_none());
+    let (_, no_choice) = call(root, &inspect, json!({"resource":file,"fields":true}));
+    assert_eq!(no_choice["error"]["code"], "UNSUPPORTED");
+    let m = no_choice["error"]["message"].as_str().unwrap();
+    assert!(
+        m.contains("sheet") && m.contains("member") && !m.contains("--") && !m.contains("io_read"),
+        "{m}"
+    );
+    let (_, fields) = call(
+        root,
+        &inspect,
+        json!({"resource":file,"fields":true,"sheet":"Requests"}),
+    );
+    assert_eq!(fields["fields"]["status"], json!(["number"]));
+    let (_, wrong) = call(
+        root,
+        &inspect,
+        json!({"resource":file,"fields":true,"sheet":"guess"}),
+    );
+    let m = wrong["error"]["message"].as_str().unwrap();
+    assert!(
+        !m.contains("sheets view") && !m.contains("io_read") && !m.contains("--"),
+        "{m}"
+    );
+    assert_eq!(wrong["error"]["choices"]["values"][0], "Requests");
+    let e = decode(
+        &cmd(root, &["inspect", file, "--fields"]).output().unwrap(),
+        3,
+    );
+    let m = e["error"]["message"].as_str().unwrap();
+    assert!(m.contains("--sheet") && m.contains("--member"), "{m}");
+    let logs = run(
+        root,
+        &[
+            "inspect",
+            file,
+            "--fields",
+            "--member",
+            "logs/traffic.jsonl",
+        ],
+    );
+    assert_eq!(logs["fields"]["/http/status"], json!(["number"]));
+    let yes = run(root, &["query", file, "--sheet", "Requests", "--count"]);
+    assert_eq!(yes["count"], 24);
+    let no = decode(&cmd(root, &["query", file, "--count"]).output().unwrap(), 2);
+    assert_eq!(no["error"]["code"], "INVALID_ARGUMENT");
+}
+
+#[test]
+fn search_options_cover_unpacked_lines_and_distinguish_stdin() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (file, member) in [
+        ("examples/incident.zip", "logs/traffic.jsonl"),
+        ("examples/traffic.jsonl.gz", "traffic.jsonl"),
+    ] {
+        let (_, hint) = call(
+            root,
+            &[],
+            json!({"resource":file,"member":member,"capabilities":true}),
+        );
+        let options = hint["operations"]["search"].as_array().unwrap();
+        for key in ["snippet", "context"] {
+            assert!(options.contains(&json!(key)), "{hint}");
+        }
+        let reply = run(
+            root,
+            &[
+                "search",
+                file,
+                "--member",
+                member,
+                "--contains",
+                "web",
+                "--snippet",
+                "5",
+                "--context",
+                "1",
+            ],
+        );
+        let first = &reply["items"][0];
+        assert_eq!(first["truncated"], true, "{reply}");
+        assert_eq!(first["context"]["before"].as_array().unwrap().len(), 1);
+    }
+    let hint = decode(
+        &pipe(
+            root,
+            &["inspect", "-", "--as", "text", "--capabilities"],
+            b"web server\n",
+        ),
+        0,
+    );
+    let options = hint["operations"]["search"].as_array().unwrap();
+    assert!(options.contains(&json!("snippet")));
+    assert!(!options.contains(&json!("context")));
+    let reply = decode(
+        &pipe(
+            root,
+            &["search", "-", "--contains", "web", "--snippet", "3"],
+            b"web server\n",
+        ),
+        0,
+    );
+    assert_eq!(reply["items"][0]["truncated"], true, "{reply}");
+}
+
+#[test]
+fn workbook_row_copy_guidance_distinguishes_records_from_cells() {
+    let w = workspace();
+    let root = w.path();
+    fs::write(
+        root.join("data.XLSX"),
+        include_bytes!("../examples/traffic.xlsx"),
+    )
+    .unwrap();
+    for (option, value) in [("--rows", "22"), ("--where", "status=500")] {
+        let out = cmd(
+            root,
+            &[
+                "write",
+                "out.csv",
+                "--from",
+                "data.XLSX",
+                option,
+                value,
+                "--dry-run",
+            ],
+        )
+        .output()
+        .unwrap();
+        let reply = decode(&out, 3);
+        assert_eq!(reply["error"]["code"], "UNSUPPORTED", "{reply}");
+        let msg = reply["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("XLSX") && msg.contains("read") && msg.contains("query"),
+            "{msg}"
+        );
+        assert!(!root.join("out.csv").exists());
+    }
+    let help = cmd(root, &["help", "--agent", "write", "--rows"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(help.stdout).unwrap();
+    assert!(
+        text.contains("JSONL") && text.contains("read") && text.contains("XLSX"),
+        "{text}"
+    );
+    let copy = run(root, &["write", "copy.xlsx", "--from", "data.XLSX"]);
+    assert_eq!(copy["committed"], true);
+    assert_eq!(
+        fs::read(root.join("copy.xlsx")).unwrap(),
+        fs::read(root.join("data.XLSX")).unwrap()
+    );
+    fs::write(root.join("table.xlsx"), "k,v\n1,A\n2,B\n").unwrap();
+    run(
+        root,
+        &[
+            "write",
+            "row.csv",
+            "--from",
+            "table.xlsx",
+            "--as",
+            "csv",
+            "--rows",
+            "2",
+        ],
+    );
+    assert_eq!(fs::read(root.join("row.csv")).unwrap(), b"2,B\n");
+}
+
+#[test]
+fn edit_templates_do_not_discard_read_only_interpretations() {
+    let w = workspace();
+    let r = w.path();
+    fs::write(r.join("name.csv"), b"\xef\xbb\xbfid,yes\n").unwrap();
+    fs::copy("examples/incident.zip", r.join("docs.jar")).unwrap();
+    for resources in [
+        json!({"resource":"name.csv","no_header":true,"bom_as_data":true}),
+        json!({"resource":"docs.jar","member":"reports/traffic.xlsx"}),
+    ] {
+        let mut req = resources;
+        req["edit_hints"] = true.into();
+        req["capabilities"] = true.into();
+        let (_, info) = call(
+            r,
+            &[
+                "--allow-edit",
+                "--write-root",
+                ".",
+                "--tools",
+                "inspect,edit,pipeline",
+            ],
+            req,
+        );
+        assert!(info["edit_hint"]["next"].is_string(), "{info}");
+        assert!(info["edit_hint"].get("preview").is_none());
+        assert!(info["operations"].get("edit").is_none());
+        assert!(info["operations"]["pipeline"].get("edit").is_none());
+    }
+    let basic = run(r, &["inspect", "name.csv", "--edit-hints"]);
+    assert_eq!(basic["edit_hint"]["preview"]["dry_run"], true);
+}
+
+#[test]
+fn named_pdf_by_signature_gets_a_usable_format_in_the_edit_template() {
+    let w = workspace();
+    let r = w.path();
+    fs::copy("examples/incident.pdf", r.join("report.bin")).unwrap();
+    let info = run(
+        r,
+        &["inspect", "report.bin", "--edit-hints", "--capabilities"],
+    );
+    assert_eq!(info["edit_hint"]["preview"]["as"], "pdf");
+    assert!(info["operations"]["edit"]["selectors"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("as")));
+    let draft = run(
+        r,
+        &[
+            "edit",
+            "report.bin",
+            "--as",
+            "pdf",
+            "--pages",
+            "1",
+            "--old",
+            "SPANPAW",
+            "--new",
+            "REVIEW",
+            "--dry-run",
+        ],
+    );
+    assert_eq!(draft["change_count"], 1);
+}
+
+#[test]
+fn inspect_guidance_separates_field_options_from_edit_templates() {
+    let r = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (key, value) in [
+        ("sheet", json!("Requests")),
+        ("fields", json!(true)),
+        ("sample_rows", json!(3)),
+        ("max_scan_bytes", json!(1000)),
+    ] {
+        let mut req = json!({"resource":"examples/incident.zip","edit_hints":true});
+        req[key] = value;
+        let (_, v) = call(r, &["--allow-edit", "--write-root", "examples"], req);
+        assert_eq!(v["error"]["code"], "INVALID_ARGUMENT");
+        let msg = v["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("edit_hints") && msg.contains(key), "{msg}");
+        if key == "sheet" {
+            assert!(msg.contains("member"), "{msg}");
+        }
+    }
 }

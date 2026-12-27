@@ -84,15 +84,18 @@ impl<'a> Package<'a> {
         self.remaining -= buf.len();
         decode(buf)
     }
-    pub fn links(&mut self, kind: Kind) -> Result<Links> {
-        let (folder, file) = match kind {
-            Kind::Sheets => ("xl", "xl/_rels/workbook.xml.rels"),
-            Kind::Slides => ("ppt", "ppt/_rels/presentation.xml.rels"),
+    pub fn links(&mut self, kind: Kind<'_>) -> Result<Links> {
+        let part = match kind {
+            Kind::Sheets => "xl/workbook.xml",
+            Kind::Slides => "ppt/presentation.xml",
+            Kind::Tables(sheet) => sheet,
         };
+        let (folder, file) = part.rsplit_once('/').ok_or_else(bad)?;
+        let relationships = format!("{folder}/_rels/{file}.rels");
         let mut paths = HashMap::new();
         let mut strings = None;
         walk(
-            &self.part(file)?,
+            &self.part(&relationships)?,
             Ns::Package,
             b"Relationships",
             |depth, evt| {
@@ -121,12 +124,31 @@ impl<'a> Package<'a> {
                     (kind, suffix),
                     (Kind::Sheets, "worksheet" | "chartsheet" | "sharedStrings")
                         | (Kind::Slides, "slide")
+                        | (Kind::Tables(_), "table")
                 ) {
                     return Ok(());
                 }
                 let target = tag.required(b"Target")?;
                 let name = if let Some(path) = target.strip_prefix('/') {
                     path.to_owned()
+                } else if matches!(kind, Kind::Tables(_)) {
+                    // Worksheet relationships commonly use ../tables/...
+                    // Resolve ZIP path components only, never a filesystem path.
+                    if target.len() > 4096 {
+                        return Err(bad());
+                    }
+                    let mut path: Vec<_> = folder.split('/').collect();
+                    for part in target.split('/') {
+                        match part {
+                            "." => {}
+                            ".." => {
+                                path.pop().ok_or_else(bad)?;
+                            }
+                            "" => return Err(bad()),
+                            name => path.push(name),
+                        }
+                    }
+                    path.join("/")
                 } else {
                     format!("{folder}/{target}")
                 };
@@ -142,7 +164,7 @@ impl<'a> Package<'a> {
                     }
                 } else {
                     if paths.len() >= 10_000 {
-                        return Err(Fault::limit("Too many slides or worksheets."));
+                        return Err(Fault::limit("Too many slides, worksheets or tables."));
                     }
                     if paths
                         .insert(
@@ -165,9 +187,10 @@ impl<'a> Package<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Kind {
+pub(super) enum Kind<'a> {
     Sheets,
     Slides,
+    Tables(&'a str),
 }
 pub(super) struct PartLink {
     pub path: String,

@@ -1,6 +1,6 @@
 //! New PDF pages use real text operators, not a raster image or overlay.
 //! For East Asian lines use the registered horizontal UniGB character map.
-use super::{bad, into_pdf, unsupported};
+use super::{bad, into_pdf};
 use crate::error::{Fault, Result};
 use lopdf::{
     content::{Content, Operation},
@@ -40,14 +40,17 @@ fn chinese_font(doc: &mut Document) -> ObjectId {
         "DescendantFonts"=>vec![cid.into()],"ToUnicode"=>mapping
     })
 }
-pub(super) fn gb_bytes(text: &str) -> Result<Vec<u8>> {
+pub(super) fn gb_bytes(text: &str) -> Option<Vec<u8>> {
     if text.chars().any(|c|!matches!(c,' '..='~'|'\u{b0}'|'\u{b1}'|'\u{b7}'|'\u{391}'..='\u{3a1}'|'\u{3a3}'..='\u{3c9}'|'\u{2013}'..='\u{2016}'|'\u{2018}'..='\u{201d}'|'\u{2026}'|'\u{2103}'|'\u{3000}'..='\u{303f}'|'\u{4e00}'..='\u{9fa5}'|'\u{ff01}'..='\u{ff5e}')){
-        return Err(unsupported());
+        return None;
     }
-    Ok(text.encode_utf16().flat_map(u16::to_be_bytes).collect())
+    Some(text.encode_utf16().flat_map(u16::to_be_bytes).collect())
 }
 
 const LINES: usize = 39;
+const FONT_SIZE: u32 = 12;
+// Use 480 points of a 595-point page, measured in thousandths of an em.
+const LINE_WIDTH: u32 = 480_000 / FONT_SIZE;
 fn lines(body: &str) -> Result<Vec<Vec<String>>> {
     let mut pages = Vec::new();
     for section in body.split('\u{c}') {
@@ -57,14 +60,16 @@ fn lines(body: &str) -> Result<Vec<Vec<String>>> {
             let mut units = 0;
             for ch in paragraph.chars() {
                 if ch.is_control() {
-                    return Err(unsupported());
+                    return Err(Fault::unsupported("Remove unsupported control characters from the PDF input. Tabs, line breaks and form feeds are allowed."));
                 }
+                // Font selection happens after wrapping. Keep the previous
+                // minimum advance for ASCII (also covers 500-unit CID Latin)
+                // and allow a full em for non-ASCII in either supported face.
                 let width = match ch {
-                    ' '..='~' if !"MW@%".contains(ch) => 6,
-                    ' '..='ÿ' => 9,
-                    _ => 10,
+                    ' '..='~' => u32::from(super::pdf::HELVETICA[ch as usize - 32]).max(600),
+                    _ => 1000,
                 };
-                if units + width > 400 {
+                if units + width > LINE_WIDTH {
                     page.push(std::mem::take(&mut line));
                     units = 0;
                 }
@@ -89,7 +94,7 @@ fn lines(body: &str) -> Result<Vec<Vec<String>>> {
     }
     Ok(pages)
 }
-fn page_text(page: &[String], latin: &lopdf::Encoding<'_>) -> Result<Vec<u8>> {
+fn page_text(page: &[String], number: usize, latin: &lopdf::Encoding<'_>) -> Result<Vec<u8>> {
     let mut operations = Vec::new();
     operations.push(Operation::new("BT", vec![]));
     for (i, line) in page.iter().enumerate() {
@@ -100,11 +105,15 @@ fn page_text(page: &[String], latin: &lopdf::Encoding<'_>) -> Result<Vec<u8>> {
         let (name, bytes) = if Document::decode_text(latin, &candidate).is_ok_and(|s| s == *line) {
             ("F1", candidate)
         } else {
-            ("F2", gb_bytes(line)?)
+            let bytes = gb_bytes(line).ok_or_else(|| Fault::unsupported(format!(
+                "No built-in PDF font can encode page {number}, line {} after wrapping. Simplify that line or write a DOCX file.",
+                i + 1
+            )))?;
+            ("F2", bytes)
         };
         operations.push(Operation::new(
             "Tf",
-            vec![Object::Name(name.as_bytes().to_vec()), 12.into()],
+            vec![Object::Name(name.as_bytes().to_vec()), FONT_SIZE.into()],
         ));
         operations.push(Operation::new(
             "Tm",
@@ -138,13 +147,13 @@ pub(super) fn add(doc: &mut Document, count: usize, body: &str) -> Result<Vec<(O
     if count + pages.len() > 10_000 {
         return Err(Fault::limit("PDF exceeds 10000 pages."));
     }
-    let (root, mut kids) = if count == 0 {
+    let (root, mut kids, inherited_crop) = if count == 0 {
         let root = doc.new_object_id();
         let catalog = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>root});
         doc.trailer.set("Root", catalog);
         doc.objects
             .insert(root, dictionary! {"Type"=>"Pages"}.into());
-        (root, Vec::new())
+        (root, Vec::new(), false)
     } else {
         let root = doc
             .catalog()
@@ -165,7 +174,7 @@ pub(super) fn add(doc: &mut Document, count: usize, body: &str) -> Result<Vec<(O
             .and_then(Object::as_array)
             .map_err(into_pdf)?
             .clone();
-        (root, kids)
+        (root, kids, tree.has(b"CropBox"))
     };
     let latin=doc.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"});
     let mut fonts = dictionary! {"F1"=>latin};
@@ -180,12 +189,18 @@ pub(super) fn add(doc: &mut Document, count: usize, body: &str) -> Result<Vec<(O
             .map_err(into_pdf)?
             .get_font_encoding(doc)
             .map_err(into_pdf)?;
-        let content = page_text(page, &font)?;
+        let content = page_text(page, count + created.len() + 1, &font)?;
         let stream = doc.add_object(Stream::new(Dictionary::new(), content));
-        let id = doc.add_object(dictionary! {
+        let bounds = || vec![0.into(), 0.into(), 595.into(), 842.into()];
+        let mut page_dict = dictionary! {
             "Type"=>"Page","Parent"=>root,"Resources"=>resources,"Contents"=>stream,
-            "MediaBox"=>vec![0.into(),0.into(),595.into(),842.into()],"Rotate"=>0
-        });
+            "MediaBox"=>bounds(),"Rotate"=>0
+        };
+        // A parent CropBox for existing pages can hide the entire new page.
+        if inherited_crop {
+            page_dict.set("CropBox", bounds());
+        }
+        let id = doc.add_object(page_dict);
         kids.push(id.into());
         let mut text = String::new();
         for line in page.iter().filter(|line| !line.is_empty()) {

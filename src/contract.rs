@@ -5,6 +5,7 @@ use crate::{
 };
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
+mod hints;
 mod output;
 mod parse;
 mod steps;
@@ -27,7 +28,7 @@ pub const OPS: [Op; 8] = [Inspect, Read, Sample, Search, Query, Diff, Write, Edi
 
 /// A small snapshot for discovery, including parallel batch workers.
 /// Dispatch and the filesystem still enforce the original grants.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Surface {
     enabled: [bool; OPS.len()],
     pub pipeline: bool,
@@ -104,6 +105,70 @@ impl Op {
             Edit => "edit",
         }
     }
+    // Read-only CLI aliases and MCP single-index inputs share the same
+    // selection vocabulary. Each operation still registers its own fields.
+    pub(crate) fn singular(self, key: &str) -> Option<&'static str> {
+        if matches!(self, Write | Edit) {
+            return None;
+        }
+        match key {
+            "lines" => Some("line"),
+            "rows" => Some("row"),
+            "pages" => Some("page"),
+            "paragraphs" => Some("paragraph"),
+            "slides" => Some("slide"),
+            "cells" => Some("cell"),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn ordinal(self, key: &str) -> bool {
+        key != "cells" && self.singular(key).is_some()
+    }
+
+    pub(crate) fn views(self) -> &'static [&'static str] {
+        match self {
+            Read => &[
+                "lines",
+                "bytes",
+                "records",
+                "node",
+                "entries",
+                "pages",
+                "paragraphs",
+                "slides",
+                "cells",
+                "sheets",
+                "image",
+            ],
+            Search => &[
+                "lines",
+                "records",
+                "entries",
+                "pages",
+                "paragraphs",
+                "slides",
+                "cells",
+            ],
+            Query => &["records"],
+            Diff => &["lines", "bytes"],
+            Sample => &["lines", "bytes", "records", "node", "entries"],
+            Inspect | Write | Edit => &[],
+        }
+    }
+
+    /// The MCP range object and its examples use the same set of views.
+    pub(crate) fn range_views(self) -> &'static [&'static str] {
+        match self {
+            Read => &["lines", "records", "pages", "paragraphs", "slides", "bytes"],
+            Search => &["lines", "records", "slides"],
+            Query => &["records"],
+            Diff => &["lines", "bytes"],
+            Sample => &["lines", "records", "bytes"],
+            Inspect | Write | Edit => &[],
+        }
+    }
+
     pub fn description(self) -> &'static str {
         match self {
             Inspect => "Identify format, encoding, version or available fields",
@@ -154,16 +219,22 @@ impl Op {
                 "Optional per-reply cap (o200k_base). Small pages can increase total tokens"
             ),
         ];
-        if matches!(self, Edit | Write) {
-            v.push(field!("member","member",String,"ZIP member or exact gzip name. Offset and record selectors apply to the unpacked data"));
+        if self == Write {
+            v.push(field!(
+                "member",
+                "member",
+                String,
+                "Destination ZIP entry or gzip name. --from selects the source file"
+            ));
         }
         if self == Edit {
+            v.push(field!("member","member",String,"ZIP member or exact gzip name. Offset and record selectors apply to the unpacked data"));
             v.extend(update_fields(self));
             v.extend(edit_fields());
             v.extend(document_fields());
             v.extend([
                 field!("field","field",String,"With where, replace one CSV/TSV column by exact name").in_steps(),
-                field!("where","where",Conditions,"Match one record by default. Repeat for AND. Use path inside a JSONL row or JSON array element").in_steps(),
+                field!("where","where",Conditions,"Match one record by default. Repeat for AND. Use path inside a JSONL row or JSON array element. Expressions trim outer whitespace. To preserve spaces, use a {field,op,value} object in an MCP where array.").in_steps(),
                 field!("pointers","pointers",Switch,"Resolve /field paths in JSON conditions").in_steps(),
                 field!("array","array",String,"JSON Pointer to an array of objects for where").in_steps(),
                 field!("as","as",String,"Source format: csv, tsv, jsonl, json, docx, xlsx, pptx or pdf").in_steps(),
@@ -174,7 +245,7 @@ impl Op {
                 field!("all_matches","all-matches",Switch,"Preview every literal occurrence, at least one per pair. Commit only with --if-plan").in_steps(),
                 field!("compact","compact",Switch,"Trim repeated metadata. Bare preview spans are [start,end,insert_bytes]. Keep detailed changes with --show-changes").in_steps(),
                 field!("verify","verify",Switch,"With --if-plan, reopen and hash the entire result before reporting success").in_steps(),
-                field!("edits","edits",Edits,"1..64 changes or up to 4096 byte ranges on one original. CLI accepts JSON or - for stdin").in_steps(),
+                field!("edits","edits",Edits,r#"1..64 changes or up to 4096 byte ranges on one original. JSON array, e.g. [{"lines":"2","text":"new"}], or - for stdin"#).in_steps(),
                 field!("show_changes","show-changes",Switch,"Include short before/after values with --dry-run only. May disclose sensitive text").in_steps(),
                 field!("max_input_bytes","max-input-bytes",Number,"Limit the total replacement bytes after encoding"),
                 field!("max_scan_bytes","max-scan-bytes",Number,"Refuse files larger than this many source bytes"),
@@ -183,7 +254,11 @@ impl Op {
             return v;
         }
         if matches!(self, Read | Sample | Query | Search | Inspect) {
-            v.push(field!("member","member",String,"Exact ZIP entry name, or the gzip name returned by inspect. Offsets refer to the decompressed file.").in_steps_if(matches!(self, Search | Query)));
+            v.push(field!("member","member",String,match self {
+                Inspect => "Exact ZIP entry or gzip name. For .gz, --fields opens the member automatically.",
+                Read => "Exact ZIP entry or gzip name. For .gz, content reads expand automatically. Add --member for expanded --full or --bytes.",
+                _ => "Exact ZIP entry or gzip name. Text and record views expand .gz automatically. Member offsets refer to decompressed data.",
+            }).in_steps_if(matches!(self, Search | Query)));
             v.push(
                 field!(
                     "sheet",
@@ -191,6 +266,8 @@ impl Op {
                     String,
                     if self == Inspect {
                         "XLSX worksheet for --fields. Defaults to the first visible worksheet"
+                    } else if self == Query {
+                        "XLSX worksheet name. Defaults to the first visible worksheet. Use --sheet to query a single workbook in a ZIP"
                     } else {
                         "XLSX worksheet name. Defaults to the first visible worksheet"
                     }
@@ -203,7 +280,7 @@ impl Op {
                 "cells",
                 "cells",
                 String,
-                "XLSX A1 range such as B2:D25. Skip empty cells, retain worksheet row numbers."
+                "XLSX cell or range, e.g. Requests!C22 or B2:D25. Skip empty cells and retain worksheet row numbers."
             ));
             v.push(field!(
                 "slides",
@@ -253,9 +330,20 @@ impl Op {
             v.push(field!("packed","packed",Switch,"Group scattered byte differences by absolute zero-based offsets. Decode left_b64 and right_b64 in that order."));
         } else {
             v.push(field!("no_header","no-header",Switch,"CSV/TSV: first row is data. Name fields col1, col2, ... instead of reading a header.").in_steps_if(matches!(self, Read | Query)));
+            v.push(field!("bom_as_data","bom-as-data",Switch,if self == Read {
+                "Keep a literal leading BOM with --full --as text or CSV/TSV --no-header. Use the receipt's encoding (default utf-8)."
+            } else {
+                "With --no-header, treat a leading BOM as first-field data. Use the export receipt's encoding (default utf-8)."
+            }).in_steps_if(matches!(self, Read | Query)));
             v.push(field!("delimiter","delimiter",String,"CSV/TSV field separator: one ASCII punctuation character except double quote, or tab.").in_steps_if(matches!(self, Read | Query)));
         }
         if self == Inspect {
+            v.push(field!(
+                "compact",
+                "compact",
+                Switch,
+                "Omit the operation and single input path. Keep versions, coverage and batch paths"
+            ));
             v.push(field!(
                 "capabilities",
                 "capabilities",
@@ -387,7 +475,11 @@ impl Op {
                 "rows",
                 "rows",
                 String,
-                "One-based inclusive data rows. XLSX uses physical sheet rows. CSV/TSV skip the header unless --no-header is set"
+                if self == Write {
+                    "Copy raw CSV, TSV or JSONL rows (one-based, inclusive). CSV/TSV skip headers unless --no-header is set. Use read --rows for XLSX values."
+                } else {
+                    "One-based inclusive data rows. XLSX uses physical sheet rows. CSV/TSV skip the header unless --no-header is set"
+                }
             ).in_steps_if(self == Read));
         }
         if matches!(self, Read | Sample | Write) {
@@ -421,7 +513,7 @@ impl Op {
             ));
         }
         if self == Search {
-            v.push(field!("glob","glob",String,"Search one directory recursively for matching text files, e.g. *.rs. Skip dot paths, links and locally ignored entries"));
+            v.push(field!("glob","glob",String,"Search one directory recursively for matching text files, e.g. *.rs. ? matches one byte. Skip dot paths, links and locally ignored entries"));
             v.push(field!("context","context",Number,"Include 1..50 lines around each hit in file order. context.start:end spans the block"));
             v.push(field!("snippet","snippet",Number,"For lines, keep N characters on each side of the first hit. hit is its byte range, at spans the line"));
         }
@@ -454,7 +546,11 @@ impl Op {
                 "where",
                 "where",
                 Conditions,
-                "AND conditions. = == != compare text. < <= > >= compare decimals. JSON: === !== compare JSON scalars by type, e.g. 'ok === false'"
+                if self == Query {
+                    "AND conditions. = == != compare text. < <= > >= compare decimals. === !== compare typed JSON, JSONL or XLSX values, e.g. 'ok === false'. Expressions trim outer whitespace. To preserve spaces, use a {field,op,value} object in an MCP where array."
+                } else {
+                    "AND conditions. = == != compare text. < <= > >= compare decimals. === !== compare typed JSON values, e.g. 'ok === false'. Expressions trim outer whitespace. To preserve spaces, use a {field,op,value} object in an MCP where array."
+                }
             ).in_steps_if(self == Query));
             v.push(field!(
                 "pointers",
@@ -517,7 +613,7 @@ impl Op {
                 ).in_steps(),
             ]);
             v.push(field!("mode", "mode", String, "create (default), replace or append. Updates need --if-version or a preview's --if-plan"));
-            v.push(field!("strategy","strategy",String,"Append: staged (default), or direct with if_version and up to 64 KiB inline UTF-8 text or base64. Direct may partially write. No backup or plan."));
+            v.push(field!("strategy","strategy",String,"Append defaults to staged. Use direct only for plain files with if_version and up to 64 KiB inline UTF-8 text or base64. Direct may partially write. No backup or plan."));
             v.extend(update_fields(self));
             if !mcp {
                 v.push(field!(
@@ -538,7 +634,7 @@ pub fn document_fields() -> [Field; 5] {
         field!("slides","slides",String,"PowerPoint slide number or range for old and new"),
         field!("pages","pages",String,"PDF page number or range for a text-layer replacement"),
         field!("sheet","sheet",String,"Excel worksheet, first visible by default"),
-        field!("cells","cells",String,"Excel A1 address or rectangle. Use text, json or delete"),
+        field!("cells","cells",String,"Excel A1 cell or rectangle. Pass --sheet separately and --member for ZIP. Use text, json or delete"),
     ]
 }
 
@@ -621,15 +717,52 @@ fn update_fields(op: Op) -> [Field; 4] {
     ]
 }
 
+/// JSON option numbers are unsigned integers. Canonicalize their spelling
+/// before budgeting, receipt fingerprinting and plan checks. Never walk
+/// predicate values, JSON documents or other caller-provided data.
+pub(crate) fn normalize_integers(args: &mut Map<String, Value>) {
+    fn integer(v: &mut Value) {
+        if !matches!(v, Value::Number(n) if !n.is_u64()) {
+            return;
+        }
+        if let Some(i) = crate::query::exact_u64(v) {
+            *v = i.into();
+        }
+    }
+    fn options(args: &mut Map<String, Value>) {
+        for v in args.values_mut() {
+            integer(v);
+        }
+        if let Some(Value::Array(edits)) = args.get_mut("edits") {
+            for count in edits.iter_mut().filter_map(|e| e.get_mut("expect_matches")) {
+                integer(count);
+            }
+        }
+    }
+    options(args);
+    if let Some(Value::Array(steps)) = args.get_mut("steps") {
+        for step in steps.iter_mut().filter_map(Value::as_object_mut) {
+            options(step);
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Request {
     pub op: Op,
     pub args: Map<String, Value>,
     pub encoding: Option<Encoding>,
     output: output::Output,
+    /// For diagnostics only. These grants never authorize access or enter a cursor.
+    pub(crate) mcp: Option<Surface>,
     /// Internal output shape only. Never accepted from the wire or bound
     /// to a cursor, since a batch member resumes as a standalone request.
     pub(crate) batch_item: bool,
+    /// An XLSX package with a .zip suffix, confirmed from its own directory.
+    /// The workbook is the source itself, so it keeps the outer version.
+    pub(crate) zip_workbook: bool,
+    /// Only an automatically selected member with an unmarked legacy name.
+    pub(crate) inferred_member_name: bool,
 }
 impl Request {
     pub fn s(&self, k: &str) -> Option<&str> {
@@ -891,9 +1024,9 @@ mod contract_tests {
     fn contract_step_schema_keeps_per_operation_boundaries() {
         for (op, keys) in [
             (Inspect, "if_version if_version_ref"),
-            (Read, "bytes lines rows path return as delimiter no_header encoding if_version if_version_ref expect_count expect_same_ranges"),
+            (Read, "bytes lines rows path return as delimiter no_header bom_as_data encoding if_version if_version_ref expect_count expect_same_ranges"),
             (Search, "contains sheet member encoding return count if_version if_version_ref expect_count expect_same_ranges"),
-            (Query, "where sheet member array pointers as delimiter no_header encoding return count if_version if_version_ref expect_count expect_same_ranges"),
+            (Query, "where sheet member array pointers as delimiter no_header bom_as_data encoding return count if_version if_version_ref expect_count expect_same_ranges"),
             (Diff, "other from_ref include_header expect_equal if_version if_version_ref"),
             (Write, "from_ref include_header expect_bytes dry_run if_plan"),
             (Edit, "replace compact edits array old new lines expect_matches all_matches encoding where field path text json as delimiter no_header pointers backup show_changes dry_run if_plan if_version expect_bytes verify"),

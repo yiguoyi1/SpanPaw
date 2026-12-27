@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     budget::{Budget, Reply, MAX_BYTES},
-    error::{Fault, Result},
+    error::Fault,
     scope::{self, Scope},
     transfer::edit,
 };
@@ -21,7 +21,7 @@ pub(super) struct Review {
 
 pub(super) enum Detail {
     Full,
-    Compact,
+    Compact { keep_encoding: bool },
     Summary,
 }
 
@@ -31,8 +31,11 @@ impl Detail {
     pub(super) fn project(&self, fields: &mut Map<String, Value>) {
         match self {
             Self::Full => {}
-            Self::Compact => {
-                for key in ["mode", "encoding", "previous_bytes", "previous_version"] {
+            Self::Compact { keep_encoding } => {
+                if !keep_encoding {
+                    fields.remove("encoding");
+                }
+                for key in ["mode", "previous_bytes", "previous_version"] {
                     fields.remove(key);
                 }
             }
@@ -51,44 +54,57 @@ impl Detail {
     }
 }
 
-pub(super) fn normalize(args: &mut Map<String, Value>) -> Result<Option<Review>> {
+pub(super) fn normalize(args: &mut Map<String, Value>) -> Result<Option<Review>, plan::Rejection> {
     let key = match (args.remove("dry_run"), args.remove("if_plan")) {
         (None, None) => return Ok(None),
         (Some(Value::Bool(true)), None) => None,
         (None, Some(Value::String(s))) if !s.is_empty() => Some(s),
         _ => {
-            return Err(Fault::arg(
-                "Choose top-level dry_run:true or the reviewed group if_plan.",
-            ))
+            return Err(
+                Fault::arg("Choose top-level dry_run:true or the reviewed group if_plan.").into(),
+            )
         }
     };
     let summary = match args.remove("summary") {
         None => false,
         Some(Value::Bool(value)) => value,
-        _ => return Err(Fault::arg("Expected true or false for summary.")),
+        _ => return Err(Fault::arg("Expected true or false for summary.").into()),
     };
     if args.contains_key("return") {
-        return Err(Fault::arg("Group review returns every edit. Omit return."));
+        return Err(Fault::arg("Group review returns every edit. Omit return.").into());
     }
     let raw = args
         .get_mut("steps")
         .and_then(Value::as_array_mut)
         .filter(|v| (1..=plan::MAX_STEPS).contains(&v.len()))
         .ok_or_else(|| Fault::arg("Use 1 to 16 independent edits."))?;
-    let mut ids = Vec::with_capacity(raw.len());
-    for step in raw {
+    for step in raw.iter() {
+        // Group-only validation runs before Plan::parse checks the step ids.
+        // Attribute a failure only when that id is valid and unambiguous.
+        let reject = |message: &str| plan::Rejection {
+            error: Box::new(Fault::arg(message)),
+            failed: step["id"]
+                .as_str()
+                .filter(|id| {
+                    plan::valid_step_id(id) && raw.iter().filter(|s| s["id"] == *id).count() == 1
+                })
+                .map(str::to_owned),
+        };
         if step["op"] != "edit"
             || ["dry_run", "if_plan", "verify"]
                 .iter()
                 .any(|k| step.get(k).is_some())
         {
-            return Err(Fault::arg(
+            return Err(reject(
                 "Group review takes edit steps only. Omit step dry_run, if_plan and verify.",
             ));
         }
         if summary && step["show_changes"] == true {
-            return Err(Fault::arg("Choose summary or show_changes, not both."));
+            return Err(reject("Choose summary or show_changes, not both."));
         }
+    }
+    let mut ids = Vec::with_capacity(raw.len());
+    for step in raw {
         step["dry_run"] = true.into();
         ids.push(step["id"].clone());
     }
@@ -138,7 +154,9 @@ pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budge
             step.review_detail = if mode.summary {
                 Detail::Summary
             } else if plan.compact {
-                Detail::Compact
+                Detail::Compact {
+                    keep_encoding: step.req.encoding.is_some(),
+                }
             } else {
                 Detail::Full
             };
@@ -156,7 +174,10 @@ pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budge
                 });
             } else if plan.compact {
                 // The envelope already guarantees that no file was published.
-                for key in ["committed", "bytes_written", "encoding", "mode"] {
+                if step.req.encoding.is_none() {
+                    fields.remove("encoding");
+                }
+                for key in ["committed", "bytes_written", "mode"] {
                     fields.remove(key);
                 }
             }

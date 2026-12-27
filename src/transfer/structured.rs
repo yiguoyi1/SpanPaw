@@ -29,7 +29,7 @@ impl Format {
             .into_iter()
             .find(|f| f.name().eq_ignore_ascii_case(kind))
     }
-    fn extension(name: &str) -> Option<Self> {
+    pub(crate) fn extension(name: &str) -> Option<Self> {
         Path::new(name).extension()?.to_str().and_then(Self::parse)
     }
     pub fn name(self) -> &'static str {
@@ -40,7 +40,7 @@ impl Format {
             Pdf => "pdf",
         }
     }
-    fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Word => "paragraphs",
             Book => "cells",
@@ -398,6 +398,13 @@ fn edits<'a>(req: &'a Request, fmt: Format, mcp: bool) -> Result<Vec<Step<'a>>> 
             if cells.is_none() {
                 return Err(Fault::arg("Use cells with an Excel address or rectangle."));
             }
+            if cells.is_some_and(|s| s.contains(['!', '$'])) {
+                return Err(Fault::arg(if mcp || batch.is_some() {
+                    "For edits, pass sheet and cells separately. Use a plain A1 range without $."
+                } else {
+                    "For edits, use --sheet NAME --cells A1 with a plain range without $."
+                }));
+            }
             Span::ALL
         } else if let Some(value) = get(fmt.key()) {
             let range = Span::one_based(value, fmt.key())?;
@@ -515,7 +522,14 @@ pub(super) fn write(req: &Request, scope: &Scope, budget: Budget, fmt: Format) -
             !COMMON.contains(&k.as_str())
                 && !matches!(
                     k.as_str(),
-                    "text" | "from" | "if_source_version" | "mode" | "kind" | "json" | "sheet"
+                    "text"
+                        | "from"
+                        | "if_source_version"
+                        | "mode"
+                        | "strategy"
+                        | "kind"
+                        | "json"
+                        | "sheet"
                 )
         })
         || ["text", "from", "json"]
@@ -623,6 +637,7 @@ pub(super) fn input(req: &Request, scope: &Scope) -> Result<(Source, Vec<u8>)> {
             written: 0,
             max,
         },
+        || Ok(()),
     )?;
     if bytes.len() as u64 > max {
         return Err(super::too_large());

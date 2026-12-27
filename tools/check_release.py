@@ -779,8 +779,13 @@ def check(portable, temp, rebuilt=None, check_paths=False):
     check_docs(app)
     brief = subprocess.check_output([exe, "help", "--agent"], cwd=app, timeout=15)
     assert brief == (ROOT / "src/agent_help.txt").read_bytes()
-    assert brief.count(b"\nspanpaw ") == 20
-    assert b'spanpaw search examples --glob "*.log" --contains ERROR --context 1' in brief
+    # The versioned snapshot below pins the exact count, length and digest.
+    templates = [line for line in brief.splitlines() if line.startswith(b"spanpaw ")]
+    assert len(set(templates)) == len(templates)
+    assert any(line.startswith(b'spanpaw search examples --glob "*.log"') for line in templates)
+    assert b"spanpaw read examples/settings.json --path /targets/0/name" in templates
+    assert b"spanpaw query examples/settings.json --array /targets --count" in templates
+    assert b"spanpaw read examples/incident.zip --cells Requests!C22" in templates
     assert b"spanpaw pipeline examples/old.conf examples/new.conf --replace" in brief
     assert b"spanpaw pipeline --file examples/verified-export.json" in brief
     assert b"spanpaw pipeline --file examples/overlapping-counts.json" in brief
@@ -797,7 +802,7 @@ def check(portable, temp, rebuilt=None, check_paths=False):
     current = json.loads((app / interface).read_bytes())
     assert current["version"] == package["version"]
     agent = current["costs"]["agent"]
-    assert current["templates"] == brief.count(b"\nspanpaw ") and current["encoding"] == "o200k_base"
+    assert current["templates"] == len(templates) and current["encoding"] == "o200k_base"
     assert agent["bytes"] == len(brief) and 300 <= agent["tokens"] <= 500
     assert agent["sha256"] == hashlib.sha256(brief).hexdigest()
     assert sizes["agent"]["tokens"] < sizes["full"]["tokens"]
@@ -944,6 +949,7 @@ def check(portable, temp, rebuilt=None, check_paths=False):
         [sys.executable, "-B", "tools/check_entrypoints.py", exe, "--temp-dir", temp],
         cwd=app, timeout=120))
     assert start["verified"]["guard"]["guard"] == "VERSION_CONFLICT"
+    assert start["verified"]["first_calls"] == 7
     skill_report = json.loads(subprocess.check_output(
         [sys.executable, "-B", "tools/check_skill.py", exe, "--skill", app / ".agents" / skill,
          "--temp-dir", temp], cwd=app, timeout=120))

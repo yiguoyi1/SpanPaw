@@ -15,6 +15,12 @@ If a file, location and view are already known, skip discovery. The user's budge
 
 **Report the checked scope.** A zero on `Requests` cannot rule out `Services`. Check `sheets_not_scanned`, `pages_without_text` and any sampling limits. A literal found on page 2 can be cited even if later pages remain unread. An absence claim needs complete coverage of the requested view.
 
+## Choose the first request
+
+Use the granted root. With `examples/` as root, `resource` is `settings.json`. Use `io_read` with `path:"/targets/0/name"` for `desktop`. Use `io_query` with `array:"/targets"` and `count:true` for two records. Select columns with `select`. Discover unknown columns with `io_inspect` and `fields:true`.
+
+On v0.9.9, `io_read` with `{"resource":"incident.zip","cells":"Requests!C22"}` selects the unique workbook. Check `member` (`reports/traffic.xlsx`), `sheet` (`Requests`) and `C22` (`503`). Use `pages` for a PDF, `paragraphs` for a DOCX and `slides` for a PPTX. To count pages containing `web`, call `io_search` with `{"resource":"incident.zip","view":"pages","contains":"web","count":true}` and check `member`, `count` and `exact`. A result with `names_only:true` covers entry names. Scope `io_search` with `range` on `lines`, `records` or `slides`. For specific pages or paragraphs use `io_read`.
+
 ## Discover files and fields
 
 ```json
@@ -27,7 +33,9 @@ This lists one level. Filter `items` by `kind` and `path`, follow `next`, and de
 {"name":"io_inspect","arguments":{"resource":"jobs.csv","fields":true}}
 ```
 
-Check `coverage`, `truncated` and `truncation_reasons`. If the first row might be private data, send `no_header:true` from the start and refer to `col1`, `col2` and so on. Retain header, delimiter and encoding options throughout. For known legacy sources set `encoding` explicitly, including `gbk` or BOM-less `utf-16le` where appropriate.
+Check `coverage`, `truncated` and `truncation_reasons`. If the first row might be private data, send `no_header:true` from the start and refer to `col1`, `col2` and so on. Retain header, delimiter and encoding options throughout. For `bom_as_data:true` in a receipt, keep it with `no_header:true` for a headerless table or `full:true, as:"text"` for plain text. Reuse the encoding and check the returned file version. For known legacy sources set `encoding` explicitly, including `gbk` or BOM-less `utf-16le` where appropriate.
+
+For CSV/TSV, `rows` honors CR, LF and CRLF outside quotes. `lines` splits on LF. In `where`, string conditions trim outer spaces. To match the spaces in `" ok "` use `"where":[{"field":"tag","op":"=","value":" ok "}]`. For JSON, JSONL or XLSX, use `"where":[{"field":"x","op":"===","value":"true"}]` in MCP or a plan file to match the string `"true"` and exclude the boolean `true`.
 
 ## Cite a source tree · 目录搜索
 
@@ -55,7 +63,7 @@ The 24 rows share `columns:["row","value"]`. The first item `[1,[0,503,"api"]]` 
 
 Here `first_line` is 2. The compiler error in `items[2]` is on line 4.
 
-On a forward text read without offsets, `items` contains strings. Line number = `first_line` + zero-based array index, including empty lines. With offsets, reverse reads, records or search hits use `columns` instead. A reverse line starts with `from_end`. Retain the layout when resuming. With `compact` join `fragment.text` chunks from a single item before parsing the JSON string or array. Skip `packed` for whole files, snippets, counts, context or document positions. A single short result may be smaller without the column names.
+On a forward text read without offsets, `items` contains strings. Line number = `first_line` + zero-based array index, including empty lines. With offsets, reverse reads, records or search hits use `columns` instead. A reverse line starts with `from_end`. Retain the layout when resuming. With `compact`, join `fragment.text` pieces for one item before parsing its JSON. A final page can look like `{"items":[],"fragment":{"text":"42]]","last":true},"state":"done"}` (selected fields). Consume the top-level `fragment` before stopping. Skip `packed` for whole files, snippets, counts, context or document positions. A single short result may be smaller without the column names.
 
 ## Count across independent files
 
@@ -99,10 +107,10 @@ On v0.9.6 or later check the listed fields first. Use the examples folder as the
 
 Check `operations`, `limits`, `packed_views` and `fields`. `Requests` has a numeric `status` column. `sheets_not_scanned:1` puts the other sheet outside this result. The candidate operations still require valid arguments and access to each path.
 
-For a packed workbook row choose `view:"records"`. The default cell view does not support this layout.
+For a packed workbook row use `io_query` with `view:"records"`. Check `packed_views.query` for support.
 
 ```json
-{"name":"io_read","arguments":{"resource":"traffic.xlsx","view":"records","sheet":"Requests","rows":"22","packed":true}}
+{"name":"io_query","arguments":{"resource":"traffic.xlsx","view":"records","sheet":"Requests","rows":"22","packed":true}}
 ```
 
 Expect the first item to contain row 22 and the values for request 20. To count instead, omit `packed` and use the next plan.
@@ -125,6 +133,8 @@ Expect six failures, one from web. With `source_ref:"failure"` look up `results.
 
 ## Trace one fact across formats
 
+The examples below use the default read-only tools.
+
 ```json
 {"name":"io_search","arguments":{"resource":["incident.docx","incident.pdf","incident.pptx","traffic.xlsx","traffic.jsonl"],"contains":"web","locations":true,"compact":true}}
 ```
@@ -143,7 +153,7 @@ Cite request 20, status 503, slide 3, `Requests!C22` and source line 21 after ch
 
 - Word `story:"main"` covers the body. Check `symbol_omissions.paragraphs` and `math_omissions.paragraphs`. Slides can have `math_omissions.slides` and PDFs `form_omissions.pages`. Revisit flagged positions in the original. Listed positions may be capped. Verify units and equations visually. Literal µ and μ are distinct.
 - Check `pages_without_text` and `no_text`. For a scan use `ocr:true` on a single supported local image or PDF when authorized and available. Verify uncertain OCR. Inspect image dimensions first. To share a smaller preview send `max_edge:768` to `io_read` and use the image block. `view:"image"` alone sends original pixels and embedded metadata.
-- For Excel, list sheets before claiming workbook-wide coverage. Skip chartsheets for cell reads. The default is the first visible worksheet. Check `sheet` and `sheets_not_scanned` and search each needed worksheet separately. Formula values may be cached. Apply `sheet` only to spreadsheet paths.
+- For Excel, list sheets before claiming workbook-wide coverage. Skip chartsheets for cell reads. The default is the first visible worksheet. Check `sheet` and `sheets_not_scanned` and search each needed worksheet separately. With `formula_mode:"cached"`, `exact` covers saved values only. A formula without a saved result reads as `null`. After `recalculation_required:true`, recalculate and save the workbook before relying on totals. Apply `sheet` only to spreadsheet paths.
 
 ```json
 {"name":"io_read","arguments":{"resource":"traffic.xlsx","view":"sheets"}}
@@ -159,7 +169,7 @@ Record reads skip the header while preserving worksheet coordinates. Here `rows:
 {"name":"io_read","arguments":{"resource":"traffic.xlsx","sheet":"Requests","rows":"2","compact":true}}
 ```
 
-ZIP search matches names until a `member` is selected. Use one exact name. If `name_encoding_inferred` is set, confirm decoding before reporting exact counts. For known GBK names add `encoding:"gbk"` to the entries view. Member offsets refer to expanded data.
+ZIP search checks names by default. Use `view:"pages"` for a single PDF or `member` for an exact entry. If `name_encoding_inferred` is set, verify the name before citing it. A content count can still be exact. For known GBK names add `encoding:"gbk"` to the entries view. Member offsets refer to expanded data.
 
 ```json
 {"name":"io_read","arguments":{"resource":"incident.zip","view":"entries"}}
@@ -170,7 +180,7 @@ ZIP search matches names until a `member` is selected. Use one exact name. If `n
 | Last result | Next request |
 | --- | --- |
 | Ordinary page with `state:"more"` | Pass `next` as `cursor` for the same file and selection. For a batch, resume only the unfinished item. |
-| `fragment` on a record | Continue with the cursor. Join consecutive pieces for the same item before parsing. A fragment is not a second match. |
+| Top-level `fragment` | Collect it even when `items` is empty. Follow `next` on `more`. Parse the joined item once on `fragment.last:true`. |
 | Log poll with `checkpoint` | After processing, pass the checkpoint as `since`, including on `more`. |
 | `partial` or `exact:false` | Give the scope and limit. Narrow the question or seek authorization for a larger scan. |
 | `STALE_CURSOR` or another file version | Discard mixed pages. Restart the original selection. |
@@ -216,6 +226,8 @@ The small cap demonstrates continuation. Normal replies default to 8 KiB, batche
 ```json
 {"name":"io_diff","arguments":{"resource":"old.conf","other":"new.conf","view":"bytes","packed":true,"compact":true}}
 ```
+
+For `io_diff`, check every page. The selected range matches when the final `state` is `done` and all `items` arrays were empty. An empty `partial` result proves nothing about the unscanned bytes. A pipeline `diff` reports `equal`.
 
 Use zero-based half-open `[start,end)` source spans. For sparse `at.offsets` pair decoded `left_b64` and `right_b64` bytes at each listed position. Never fill gaps. Extracted text offsets cannot address raw PDF or Office bytes.
 

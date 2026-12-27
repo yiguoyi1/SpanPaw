@@ -596,7 +596,15 @@ fn tool_discovery_keeps_query_semantics_while_bounding_setup_overhead() {
             .contains("o200k_base"));
         assert!(p["range"]["properties"].get("start").is_none());
         assert!(p["range"]["properties"]["first"].is_object());
+        if let Some(write) = tools.iter().find(|t| t["name"] == "io_write") {
+            let member = &write["inputSchema"]["properties"]["member"]["description"];
+            assert!(member.as_str().unwrap_or_default().contains("Destination"));
+        }
     }
+    let help = String::from_utf8(pipe(r, &["write", "--help"], b"").stdout).unwrap();
+    assert!(help
+        .lines()
+        .any(|line| line.contains("--member") && line.contains("Destination")));
 }
 
 #[test]
@@ -671,6 +679,13 @@ fn agent_help_is_a_short_executable_reference() {
     }
     assert!(help.contains("spanpaw pipeline --file examples/verified-export.json"));
     let mut checked = 0;
+    assert!(help.contains("help --agent query --where"));
+    assert!(help.contains("help --agent mcp"));
+    assert!(!help.contains("--contains=--count"));
+    assert!(help.contains("read examples/incident.zip --cells Requests!C22"));
+    assert!(help.contains("Write only with permission."));
+    assert!(help.contains("read examples/settings.json --path /targets/0/name"));
+    assert!(help.contains("query examples/settings.json --array /targets --count"));
     for args in help.lines().filter_map(|l| l.strip_prefix("spanpaw ")) {
         let parts: Vec<_> = args
             .split_ascii_whitespace()
@@ -678,6 +693,18 @@ fn agent_help_is_a_short_executable_reference() {
             .collect();
         let body = run(root, &parts);
         assert_ne!(body["state"], "error", "{args}");
+        if parts.contains(&"examples/incident.zip") {
+            assert_eq!(body["member"], "reports/traffic.xlsx");
+            assert_eq!(body["sheet"], "Requests");
+            assert_eq!(body["items"][0]["value"]["C"], 503);
+        }
+        if parts.contains(&"--path") {
+            assert_eq!(body["items"][0]["value"], "desktop");
+        }
+        if parts.contains(&"--array") {
+            assert_eq!(body["count"], 2);
+            assert_eq!(body["exact"], true);
+        }
         if parts.contains(&"--count-by") {
             assert_eq!(body["count"], 3);
             assert_eq!(body["distinct"], 3);
@@ -713,7 +740,7 @@ fn agent_help_is_a_short_executable_reference() {
         }
         checked += 1;
     }
-    assert_eq!(checked, 20);
+    assert_eq!(checked, 22);
     assert!(help
         .lines()
         .any(|l| l.starts_with("spanpaw search ") && l.matches("examples/").count() >= 2));
@@ -786,10 +813,21 @@ fn discovery_guidance_matches_the_active_tools_and_their_grants() {
         assert_eq!(guide.contains("\"out\""), granted, "{guide}");
         assert!(guide.contains("structuredContent"), "{guide}");
         let tools = res[2]["result"]["tools"].as_array().unwrap();
+        let writes = tools
+            .iter()
+            .any(|t| t["name"] == "io_write" || t["name"] == "io_edit");
+        assert_eq!(guide.contains("/http/status"), writes, "{guide}");
         let paged = tools
             .iter()
             .any(|t| t["inputSchema"]["properties"].get("cursor").is_some());
-        for (key, term) in [("strategy", "direct append"), ("since", "checkpoint")] {
+        for (key, term) in [
+            ("strategy", "direct append"),
+            ("since", "checkpoint"),
+            ("member", "member"),
+            ("no_header", "col1"),
+            ("where", "outer spaces"),
+            ("resource", "resource"),
+        ] {
             let enabled = tools
                 .iter()
                 .any(|t| t["inputSchema"]["properties"].get(key).is_some());
@@ -903,9 +941,9 @@ fn mcp_corrections_use_wire_types_and_enabled_option_names_only() {
     for (arg, hint) in [
         (json!({"max-tokens":128}), "max_tokens"),
         (json!({"--no-header":true}), "no_header"),
-        (json!({"select":"private"}), "array of strings"),
-        (json!({"where":"private"}), "array"),
-        (json!({"rows":2}), "string"),
+        (json!({"select":{"private":true}}), "array of strings"),
+        (json!({"where":false}), "array"),
+        (json!({"rows":1.5}), "integer"),
         (json!({"rows":"1:3"}), "1-3"),
         (json!({"limit":"12"}), "integer"),
         (json!({"packed":"true"}), "boolean"),
@@ -926,7 +964,7 @@ fn invalid_options_point_to_the_right_reference_without_echoing_values() {
     let w = workspace();
     for (args, hint) in [
         (
-            vec!["inspect", "jobs.csv", "--compact"],
+            vec!["inspect", "jobs.csv", "--unknown"],
             "spanpaw help inspect",
         ),
         (
@@ -950,7 +988,7 @@ fn invalid_options_point_to_the_right_reference_without_echoing_values() {
     }
     let capped = pipe(
         w.path(),
-        &["inspect", "jobs.csv", "--compact", "--max-bytes", "150"],
+        &["inspect", "jobs.csv", "--unknown", "--max-bytes", "150"],
         b"",
     );
     assert!(capped.stdout.len() <= 150);
@@ -958,7 +996,7 @@ fn invalid_options_point_to_the_right_reference_without_echoing_values() {
     assert!(body["error"]["message"]
         .as_str()
         .unwrap()
-        .contains("--compact"));
+        .contains("--unknown"));
 
     let reply = exchange(
         w.path(),
@@ -966,7 +1004,7 @@ fn invalid_options_point_to_the_right_reference_without_echoing_values() {
         &[modern(
             1,
             "tools/call",
-            json!({"name":"io_inspect","arguments":{"resource":"jobs.csv","compact":true}}),
+            json!({"name":"io_inspect","arguments":{"resource":"jobs.csv","unknown":true}}),
         )],
     );
     let error = &reply[0]["result"]["structuredContent"]["error"];
@@ -978,4 +1016,29 @@ fn invalid_options_point_to_the_right_reference_without_echoing_values() {
             .contains("io_inspect inputSchema"),
         "{error}"
     );
+}
+
+#[path = "modern/first_use.rs"]
+mod first_use;
+
+#[test]
+fn tool_schema_limits_search_ranges_and_write_rows_to_their_actual_scope() {
+    let w = workspace();
+    fs::create_dir(w.path().join("out")).unwrap();
+    let replies = exchange(w.path(), true, &[modern(1, "tools/list", json!({}))]);
+    let tools = replies[0]["result"]["tools"].as_array().unwrap();
+    let field = |name: &str, key: &str| {
+        tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"][key]
+            ["description"]
+            .as_str()
+            .unwrap_or("")
+    };
+    let range = field("io_search", "range");
+    for view in ["lines", "records", "slides"] {
+        assert!(range.contains(view), "{range:?}");
+    }
+    let rows = field("io_write", "rows");
+    for kind in ["CSV", "TSV", "JSONL"] {
+        assert!(rows.contains(kind), "{rows:?}");
+    }
 }

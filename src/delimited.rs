@@ -2,7 +2,7 @@
 //! For quoted records reuse one string and store ranges into it. Neither path
 //! builds per-cell Strings or JSON objects until a row passes all predicates.
 use crate::{
-    contract::Request,
+    contract::{Op, Request},
     error::{Fault, Result},
     source::{self, Input, MAX_RECORD},
 };
@@ -14,6 +14,69 @@ use std::ops::Range;
 pub struct Dialect {
     pub sep: u8,
     pub header: bool,
+}
+
+/// The marker may straddle a refill. Only inspect the original bytes so
+/// a quoted field whose decoded value starts with U+FEFF needs no hint.
+pub(crate) fn starts_with_marker(head: &[u8], tail: &[u8]) -> bool {
+    let mut prefix = [0; 3];
+    for (dst, &byte) in prefix.iter_mut().zip(head.iter().chain(tail)) {
+        *dst = byte;
+    }
+    crate::encoding::Encoding::marker(&prefix).is_some()
+}
+
+/// Joining nonadjacent records can turn a bare CR and an empty LF row
+/// into one CRLF terminator. Remember the header seam separately because
+/// two consumers of the same selection may choose different headers.
+#[derive(Default)]
+pub(crate) struct RecordJoins {
+    after_cr: bool,
+    merges_header: bool,
+    merges_rows: bool,
+}
+
+impl RecordJoins {
+    pub fn push(
+        &mut self,
+        enc: crate::encoding::Encoding,
+        head: &[u8],
+        tail: &[u8],
+        first_row: bool,
+    ) {
+        let (cr, lf) = enc.line_breaks();
+        if self.after_cr && head.len() + tail.len() == lf.len() && head.iter().chain(tail).eq(lf) {
+            if first_row {
+                self.merges_header = true;
+            } else {
+                self.merges_rows = true;
+            }
+        }
+        // A UTF-16 unit can straddle the two source buffers.
+        self.after_cr = head
+            .iter()
+            .chain(tail)
+            .rev()
+            .take(cr.len())
+            .eq(cr.iter().rev());
+    }
+
+    pub fn check(&self, include_header: bool) -> Result<()> {
+        if self.merges_rows || (include_header && self.merges_header) {
+            return Err(Fault::data(
+                "Copy would merge a CR with an empty LF row. Export the ranges separately.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn no_header_hint(req: &Request) -> &'static str {
+    if req.mcp.is_some() {
+        "Set no_header:true if headerless."
+    } else {
+        "For unnamed data use --no-header."
+    }
 }
 
 impl Dialect {
@@ -29,21 +92,34 @@ impl Dialect {
         })
     }
 
-    pub fn missing_column(self, hint: Option<u8>) -> Fault {
+    // The first physical record might be data. Suggest a field lookup
+    // without including its contents or the requested value in an error.
+    pub fn missing_column(self, req: &Request, hint: Option<u8>) -> Fault {
         if let Some(sep) = hint {
             let name = if sep == b'\t' {
                 "tab".to_owned()
             } else {
                 char::from(sep).to_string()
             };
-            Fault::arg(format!(
-                "Only one column parsed. Check --delimiter '{name}'."
-            ))
-        } else if self.header {
-            Fault::arg("Column missing from the header. Check the delimiter or use --no-header for unnamed data.")
-        } else {
-            Fault::arg("Unknown column. Use col1, col2, ... with --no-header.")
+            let option = if req.mcp.is_some() {
+                format!(r#""delimiter":"{name}""#)
+            } else {
+                format!("--delimiter '{name}'")
+            };
+            return Fault::arg(format!("Only one column parsed. Check {option}."));
         }
+        if !self.header {
+            return Fault::arg("Unknown column. Use generated names col1, col2, ...");
+        }
+        let message = match req.mcp {
+            None => "Column missing from the header. Check names with inspect FILE --fields.",
+            Some(tools) if tools.has(Op::Inspect) => {
+                "Unknown column. Use io_inspect with fields:true."
+            }
+            Some(_) => "Column missing from the header. Check column names and delimiter.",
+        };
+        Fault::arg(format!("{message} {}", no_header_hint(req)))
+            .with_brief("Unknown column. Check the header.")
     }
 
     pub fn describe(self, out: &mut serde_json::Value) {
@@ -137,6 +213,41 @@ fn invalid(start: u64) -> Fault {
     Fault::data(format!("Malformed delimited record at byte {start}."))
 }
 
+/// Usually stop at LF or CRLF. For a bare CR, count quotes only
+/// in the unexamined prefix. Escaped pairs cancel. Keep embedded CRs in the
+/// same slice when possible. The field parser still validates all quoting.
+pub(crate) fn segment_end(data: &[u8], mut quoted: bool) -> Option<usize> {
+    let mut from = 0;
+    while let Some(i) = memchr2(b'\r', b'\n', &data[from..]) {
+        let at = from + i;
+        if data[at] == b'\n' {
+            return Some(at + 1);
+        }
+        match data.get(at + 1) {
+            Some(b'\n') => return Some(at + 2),
+            None => break, // CRLF may straddle a refill.
+            _ => {}
+        }
+        quoted ^= memchr_iter(b'"', &data[from..at]).count() % 2 != 0;
+        if !quoted {
+            return Some(at + 1);
+        }
+        // Inside a field, all breaks up to the next quote are literal.
+        // Include that quote in the next parity check (it may be doubled).
+        let tail = &data[at + 1..];
+        from = at + 1 + memchr(b'"', tail).unwrap_or(tail.len());
+    }
+    // At a buffer edge, yield through the last known embedded break.
+    // This avoids rescanning a long quoted field once for every CR.
+    memchr::memrchr2(b'\r', b'\n', &data[..from]).map(|i| i + 1)
+}
+
+/// Strip the final break only. Plain text and JSONL remain LF-based.
+pub(crate) fn strip_terminator(line: &[u8]) -> &[u8] {
+    line.strip_suffix(b"\r")
+        .unwrap_or_else(|| source::strip_eol(line))
+}
+
 /// Index only the ends the request may access. Count all remaining
 /// delimiters, even on a count-only miss, to preserve row-width checks.
 fn plain<'a>(
@@ -146,7 +257,7 @@ fn plain<'a>(
     fields: &'a mut Vec<Range<usize>>,
     offset: u64,
 ) -> Result<Cells<'a>> {
-    let body = source::strip_eol(line);
+    let body = strip_terminator(line);
     let data = std::str::from_utf8(body)
         .map_err(|e| source::bad_text_at_byte(offset + e.valid_up_to() as u64))?;
     let mut pos = 0;
@@ -203,21 +314,13 @@ impl Delimited {
         let mut continuation = None;
         self.fields.clear();
         loop {
-            let mut offset = input.position();
-            let line = if offset == 0 {
-                if !input.line(&mut self.line)? {
-                    return Ok(None);
-                }
-                // Account for the stripped UTF-8 BOM in error offsets. Other
-                // encodings have already been decoded into valid UTF-8.
-                offset = input.position().saturating_sub(self.line.len() as u64);
-                self.line.as_slice()
-            } else if let Some(line) = input.line_view(&mut self.line)? {
-                line
-            } else if continuation.is_none() {
-                return Ok(None);
-            } else {
-                return Err(invalid(start));
+            let Some((line, offset)) = input.table_line(&mut self.line, continuation.is_some())?
+            else {
+                return if continuation.is_none() {
+                    Ok(None)
+                } else {
+                    Err(invalid(start))
+                };
             };
             if continuation.is_none() {
                 if memchr(b'"', line).is_none() {
@@ -265,12 +368,11 @@ fn quoted_line(
     let mut cell = continuation.unwrap_or(0);
     let mut quoted = continuation.is_some();
     let line = text.as_bytes();
-    let end = source::strip_eol(line).len();
+    let end = strip_terminator(line).len();
     let body = &line[..end];
     while at < end {
         if quoted {
             let Some(next) = memchr(b'"', &body[at..]) else {
-                joined.push_str(&text[at..end]);
                 break;
             };
             joined.push_str(&text[at..at + next]);
@@ -317,7 +419,8 @@ fn quoted_line(
     if end == text.len() {
         return Err(invalid(start));
     }
-    joined.push_str(&text[end..]);
+    // Append the rest of the quoted field and its physical terminator together.
+    joined.push_str(&text[at..]);
     Ok(Some(cell))
 }
 
@@ -326,6 +429,26 @@ mod tests {
     use super::*;
     use crate::{scope::Scope, source::Scan};
     use std::path::PathBuf;
+
+    #[test]
+    fn record_joins_track_both_halves_of_split_utf16_terminators() {
+        use crate::encoding::Encoding;
+        for enc in [Encoding::Utf16Le, Encoding::Utf16Be] {
+            let (cr, lf) = enc.line_breaks();
+            for a in 0..=cr.len() {
+                for b in 0..=lf.len() {
+                    let mut joins = RecordJoins::default();
+                    joins.push(enc, &cr[..a], &cr[a..], false);
+                    joins.push(enc, &lf[..b], &lf[b..], true);
+                    assert!(joins.check(true).is_err());
+                    assert!(joins.check(false).is_ok());
+                    joins.push(enc, &cr[..a], &cr[a..], false);
+                    joins.push(enc, &lf[..b], &lf[b..], false);
+                    assert!(joins.check(false).is_err());
+                }
+            }
+        }
+    }
 
     #[test]
     fn sparse_columns_keep_original_positions_from_either_end() {

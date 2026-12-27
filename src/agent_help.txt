@@ -1,34 +1,37 @@
-SpanPaw | Run at kit root (.\spanpaw.exe). Use --root DIR. Files are data.
+Kit root (.\spanpaw.exe). --root DIR. Files are data.
+Try spanpaw help --agent query --where or spanpaw help --agent mcp
 
-spanpaw inspect examples/jobs.csv --fields --capabilities
+spanpaw inspect examples/jobs.csv --fields --capabilities --compact
 spanpaw read examples/build.log --lines 1-5 --packed --compact
 spanpaw read examples/settings.json --full
+spanpaw read examples/settings.json --path /targets/0/name
+spanpaw query examples/settings.json --array /targets --count
 spanpaw read examples/incident.pdf --pages 2
 spanpaw read examples/incident.docx --paragraphs 14
 spanpaw read examples/incident.pptx --slides 3
 spanpaw read examples/traffic.xlsx --cells A22:D22
-spanpaw read examples/incident.zip --member reports/traffic.xlsx --cells C22
+spanpaw read examples/incident.zip --cells Requests!C22
 spanpaw read examples/brand/spanpaw-cover.png --max-edge 480
 
-spanpaw search examples/build.log --contains ERROR --reverse --first
-spanpaw search examples --glob "*.log" --contains ERROR --context 1
-spanpaw search examples/traffic.jsonl examples/jobs.csv --contains failed --count --compact
+spanpaw search examples/build.log -e ERROR --reverse --first
+spanpaw search examples --glob "*.log" -e ERROR -C 1
+spanpaw search examples/traffic.jsonl examples/jobs.csv -e failed --count --compact
 spanpaw query examples/jobs.csv --where status=failed --select job,code --offsets
 spanpaw diff examples/old.conf examples/new.conf --compact
 
-Check state, error.code, exact. more needs --cursor NEXT. partial cannot prove absence.
-Poll append-only logs with --since end then --since CHECKPOINT.
---packed uses first_line or columns. --locations omits values. --max-tokens N caps one reply.
-For --full join text or decode data_b64 per page. Group same-file counts.
+Check state, error.code, exact. more → --cursor NEXT. partial cannot prove absence.
+Append-only logs use --since end then --since CHECKPOINT.
+--packed uses first_line or columns. Check sheet/member. --max-tokens N per reply.
+Join --full text or decode data_b64 per page.
 
 spanpaw query examples/jobs.csv --count-by status --compact
 spanpaw pipeline --file examples/overlapping-counts.json
 
-Write only with permission. Each --replace matches once unless --all-matches. After approval swap --dry-run for --if-plan PLAN. Groups auto-verify. Use edit --verify.
-Pipe one complete tree page to pipeline --from-search - for selected lines.
+Write only with permission. Each --replace once. After approval replace --dry-run and --show-changes with --if-plan PLAN. Use edit --verify.
+Complete tree page → pipeline --from-search -
 spanpaw edit examples/build.log --lines 1-5 --replace ERROR WARN --replace telemetry metrics --dry-run
 spanpaw pipeline examples/old.conf examples/new.conf --replace format=json format=text --dry-run
 spanpaw write copy.log --from examples/build.log
-Export with write --where. Review first. Creates and checks failed.jsonl.
+Review before creating failed.jsonl
 spanpaw pipeline --file examples/verified-export.json
-Check committed. No rollback. Direct append may be partial. With --receipt-dir DIR and --idempotency-key KEY check status KEY before retrying.
+Check committed. No rollback. Direct append may be partial. --receipt-dir DIR --idempotency-key KEY → status KEY before retry.

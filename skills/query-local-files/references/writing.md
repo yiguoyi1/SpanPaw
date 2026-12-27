@@ -50,6 +50,8 @@ If the reply is lost, reconnect with the same permissions and ask about the orig
 
 For one source on a server with editing enabled, `io_inspect` with `edit_hints:true` can return `edit_hint.preview`. If `operations.edit.target` is `output_only`, follow `edit_hint.next` and preview a new `output` inside `write_root`. Keep the source and member version guard. Replace placeholders with reviewed values. Use exactly one replacement type. An MCP `json` value is JSON source **inside a string**. An `edits` batch is an actual array.
 
+For a gzip copy, `member` names the input. Reopen the new `resource` without a member or use `output_member` when present.
+
 <a id="verified-export"></a>
 ## Verify an export in one call · 一次完成原文导出和核验
 
@@ -75,6 +77,8 @@ Require `state="done"`, `committed=["save"]`, six matches, `equal=true` and the 
 
 In v0.9.6 the checked producer supplies the encoding, delimiter and header choice even when `if_version_ref` points to an intervening count or inspection. This also works after a `where` edit on the file and its backup. Keep explicit options for a new call. A preflight refusal can report `completed:0` and `committed:[]`. Never infer success or an empty commit list from missing fields.
 
+On a partial run, check `committed`, `failed`, `error.code` and `backup` first. If present, `steps.ID.version` and `steps.ID.verified` describe an earlier selected publication. Recheck the current file before retrying.
+
 If two authorized outputs need the same rows, place both `write` steps directly after the selection and reuse its ID. SpanPaw can feed both from a single scan. Use `include_header:false` on a headerless CSV copy and on its matching `diff` against the reference. A check of the original bytes reopens the source. References expire with the call.
 
 For JSON, select a complete value with `read` and `path` (JSON Pointer, `""` for the root). Use `query` with `array` and `where` for a single object reference or `count:true` for a total. An object reference requires exactly one match. The output retains original quotes and escapes. For several changes on the same original, put disjoint changes in a single `edit` step's `edits` list. Supply `dry_run:true`, review the preview, then remove `dry_run` and `show_changes` and pass the approved `if_plan` in a separate call. Verify `backup_version` when reopening an actual backup. Keep document, image and archive edits on the standalone tool.
@@ -90,6 +94,8 @@ For a cross-format claim on v0.9.6, see `examples/prove-20.json` at the kit root
 ```
 
 Only copy fields that may leave the source. The saved record includes **all** original fields, quoting, embedded newlines and the record terminator. `report_fields` only restricts the receipt. This example copies one 380-byte row with code E0308. Check `committed`, `matches` and `bytes_written`. For a reviewed raw range use `if_source_version`, `bytes:"START:END"` and `expect_bytes` equal to end minus start. Use `expect_matches` for an exact larger count or `all_matches` only when explicitly intended.
+
+Keep the output `version` with the export receipt. For CSV/TSV row exports, map `format` to `as`, reuse `delimiter` and `encoding` (default UTF-8), and set `no_header:true` for `header:false`. Use `bom_as_data:true` only when reported for that version. It does not apply to `edit`.
 
 ## Worked example · 修改 ZIP 内工作簿的副本
 
@@ -148,7 +154,7 @@ $hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e c
 $hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
 ```
 
-Expect line 3 in each file. Keep `stable` on line 2 unchanged. This is CLI-only literal text editing, up to 16 files and 64 unique lines each. Use exactly one OLD per supplied line. Drop `--packed`, `--first`, `--lines` and `--all-matches`. Stop at preview unless authorized. Keep the same input report for approval or retries. For JSON paths, CSV predicates, backups or MCP use explicit edit steps. Keep `if_version` on each file.
+Expect line 3 in each file. Keep `stable` on line 2 unchanged. This is CLI-only literal text editing, up to 16 files and 64 unique lines each. Use exactly one OLD per supplied line. Drop `--packed`, `--first`, `--lines` and `--all-matches`. Stop at preview unless authorized. After approval keep the same input report and replacement. Remove `--dry-run` and `--show-changes`, then add `--if-plan PLAN` with the reviewed token. For JSON paths, CSV predicates, backups or MCP use explicit edit steps. Keep `if_version` on each file.
 
 ## Review independent files together · 多文件一起预览
 
@@ -220,7 +226,7 @@ Create DOCX paragraphs from newline-separated `text`. A form feed (`\f`) separat
 
 `mode:"append"` can add paragraphs, slides, pages or worksheet rows. Re-read the added content. Appending rows does not expand tables, named ranges or formulas. Keep complex originals intact if an operation is unsupported.
 
-To change workbook cells select `sheet` and `cells`. Match the matrix dimensions to the range. `delete:true` clears contents. Target the top-left of a merged range. Leave formula cells and protected regions intact. Check `recalculation_required`.
+To change workbook cells select `sheet` and `cells`. Match the matrix dimensions to the range. `delete:true` clears contents. Target the top-left of a merged range. Leave structured table headers and totals rows, formula cells and protected regions intact. Check `recalculation_required`.
 
 For still images inspect dimensions first. Crop uses `[x,y,width,height]`. Re-encoding drops metadata. Verify the dimensions and appearance of the result. Keep the original.
 
@@ -270,7 +276,7 @@ This preview reports `change_count:3` for crop, rotation and PNG-to-WebP convers
 
 ## Direct append (when listed)
 
-Use `io_write` with `mode:"append"` and default staging for previews, backups or whole-file text validation. Staging changes the file identity. Only when explicitly authorized to risk a partial record, add `strategy:"direct"` and a reviewed `if_version`. Supply up to 64 KiB inline UTF-8 `text` or decoded `base64`. Append your own newline if needed. No plan, backup or file source. Check `committed`, `range_verified`, `previous_bytes` and `result_bytes` against the expected addition. Empty input is a no-op. After interruption or unknown status, inspect the target and bytes at the old end before any retry. Never replace a stale version automatically.
+Use `io_write` with `mode:"append"` and default staging for previews, backups or whole-file text validation. Staging changes the file identity. Use `strategy:"direct"` only on plain files with a reviewed `if_version` and explicit approval to risk a partial record. Supply up to 64 KiB inline UTF-8 `text` or decoded `base64`. Append your own newline if needed. No plan, backup or file source. Check `committed`, `range_verified`, `previous_bytes` and `result_bytes` against the expected addition. Empty input is a no-op. After interruption or unknown status, inspect the target and bytes at the old end before any retry. Never replace a stale version automatically.
 
 Try this sequence only in a disposable, writable root with approval to append directly. Each block is a separate call. The first one must create a fresh file. Substitute the version and checkpoint returned by the end-of-file read.
 

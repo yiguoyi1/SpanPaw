@@ -14,6 +14,7 @@ pub(super) const MAX_ROW: u64 = 1_048_576;
 const MAX_CELLS: usize = 500_000;
 pub(super) struct Cell {
     pub col: u16,
+    pub kind: Type,
     pub value: Value,
     pub formula: Option<String>,
 }
@@ -135,10 +136,16 @@ fn decode_xstring(buf: &mut String, start: usize) {
         let tail = &text[i..];
         let Some(first) = unit(tail) else { continue };
         if first == 0x005f && unit(&tail[6..]).is_some() {
-            // _x005F_x0001_ protects the entire literal "_x0001_".
+            // In _x005F_x0030_x005F_x0031_ the closing underscore starts a
+            // second guard. Two consecutive guards before another token are
+            // ambiguous. Keep the original non-overlapping reading in that case.
+            let next = &tail[12..];
+            let shared = unit(next) == Some(0x005f)
+                && unit(&next[6..]).is_some_and(|v| v != 0x005f || unit(&next[12..]).is_none());
+            let end = if shared { 12 } else { 13 };
             decoded.push_str(&text[copied..i]);
-            decoded.push_str(&tail[6..13]);
-            copied = i + 13;
+            decoded.push_str(&tail[6..end]);
+            copied = i + end;
             continue;
         }
         let (ch, len) = if let Some(ch) = char::from_u32(first.into()) {
@@ -204,10 +211,11 @@ pub(super) fn strings(xml: &[u8]) -> Result<Vec<String>> {
     Ok(items)
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Type {
+pub(super) enum Type {
     Number,
     Shared,
-    Text,
+    Error,
+    Date,
     CachedString,
     Inline,
     Bool,
@@ -219,7 +227,8 @@ impl Type {
             "s" => Self::Shared,
             "b" => Self::Bool,
             "str" => Self::CachedString,
-            "e" | "d" => Self::Text,
+            "e" => Self::Error,
+            "d" => Self::Date,
             "inlineStr" => Self::Inline,
             _ => return Err(bad()),
         })
@@ -227,7 +236,9 @@ impl Type {
     fn value(self, raw: &mut String, shared: &[String]) -> Result<Value> {
         let trimmed = raw.trim();
         Ok(match self {
-            Self::Text | Self::CachedString | Self::Inline => Value::String(std::mem::take(raw)),
+            Self::Error | Self::Date | Self::CachedString | Self::Inline => {
+                Value::String(std::mem::take(raw))
+            }
             _ if trimmed.is_empty() => Value::Null,
             Self::Bool => match trimmed {
                 "0" | "false" => Value::Bool(false),
@@ -247,7 +258,22 @@ impl Type {
 /// boundary. Keep literal integer IDs (including those above 2^53) exact.
 fn worksheet_number(s: &str) -> Result<Number> {
     if !s.as_bytes().iter().any(|b| matches!(b, b'.' | b'e' | b'E')) {
-        return Number::from_str(s).map_err(|_| bad());
+        return Number::from_str(s).or_else(|_| {
+            // A worksheet can use a leading plus or padded digits. JSON
+            // cannot. Normalize only that spelling, without a float round trip.
+            let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+            if digits.is_empty() || !digits.bytes().all(|d| d.is_ascii_digit()) {
+                return Err(bad());
+            }
+            let digits = digits.trim_start_matches('0');
+            if digits.is_empty() {
+                Ok(Number::from(0))
+            } else if s.starts_with('-') {
+                Number::from_str(&format!("-{digits}")).map_err(|_| bad())
+            } else {
+                Number::from_str(digits).map_err(|_| bad())
+            }
+        });
     }
     let value = s.parse::<f64>().map_err(|_| bad())?;
     // Never silently turn an underflowing, nonzero input into zero.
@@ -272,13 +298,14 @@ pub(super) fn rows(xml: &[u8], shared: &[String], rect: Rect) -> Result<Vec<Row>
     Ok(rows)
 }
 
-/// Stop only after a complete row when the requested selection is satisfied.
+/// Yield nonempty rows to the caller. Return the last physical row visited,
+/// including styled, hidden or blank rows, so an append never reuses one.
 pub(super) fn visit(
     xml: &[u8],
     shared: &[String],
     rect: Rect,
     mut accept: impl FnMut(&mut Row) -> Result<bool>,
-) -> Result<()> {
+) -> Result<u64> {
     scan(
         xml,
         shared,
@@ -297,7 +324,7 @@ fn scan<F: FnMut(&mut Row) -> Result<bool>>(
     rect: Rect,
     formulas: &mut formula::Shared,
     mut accept: Option<&mut F>,
-) -> Result<()> {
+) -> Result<u64> {
     let masters_only = accept.is_none();
     let mut row = Row {
         number: 0,
@@ -433,7 +460,7 @@ fn scan<F: FnMut(&mut Row) -> Result<bool>>(
                             col,
                             row.number,
                             formula.as_mut().ok_or_else(bad)?,
-                            |masters| scan::<F>(xml, &[], rect, masters, None),
+                            |masters| scan::<F>(xml, &[], rect, masters, None).map(|_| ()),
                         )?;
                     }
                 }
@@ -457,6 +484,7 @@ fn scan<F: FnMut(&mut Row) -> Result<bool>>(
                         }
                         row.cells.push(Cell {
                             col,
+                            kind: typ,
                             value,
                             formula: formula.take(),
                         });
@@ -486,7 +514,7 @@ fn scan<F: FnMut(&mut Row) -> Result<bool>>(
     if !seen {
         return Err(bad());
     }
-    Ok(())
+    Ok(row.number)
 }
 
 #[cfg(test)]

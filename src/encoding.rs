@@ -149,30 +149,49 @@ impl Encoding {
         i
     }
 
-    /// Return the number of NEW bytes through LF. A pipe read may split
-    /// a code unit, and the byte 0x0A can occur inside other code units.
+    pub(crate) fn line_breaks(self) -> (&'static [u8], &'static [u8]) {
+        match self {
+            Self::Utf16Le => (b"\r\0", b"\n\0"),
+            Self::Utf16Be => (b"\0\r", b"\0\n"),
+            _ => (b"\r", b"\n"),
+        }
+    }
+
     pub fn line_end(self, pending: &[u8], block: &[u8]) -> Option<usize> {
-        let lf = match self {
-            Self::Utf8 | Self::Gbk | Self::Gb18030 | Self::Windows1252 => {
-                return memchr::memchr(b'\n', block).map(|i| i + 1)
+        self.find_break(pending, block, false)
+    }
+
+    /// Number of new bytes through LF or, for delimited rows, CR. Check
+    /// whole UTF-16 units, including one split across two pipe reads.
+    pub(crate) fn find_break(self, pending: &[u8], block: &[u8], allow_cr: bool) -> Option<usize> {
+        if !self.is_wide() {
+            return if allow_cr {
+                memchr::memchr2(b'\r', b'\n', block)
+            } else {
+                memchr::memchr(b'\n', block)
             }
-            Self::Utf16Le => [10, 0],
-            Self::Utf16Be => [0, 10],
-        };
+            .map(|i| i + 1);
+        }
+        let (cr, lf) = self.line_breaks();
+        let is_break = |pair: &[u8]| pair == lf || (allow_cr && pair == cr);
         let split = pending.len() % 2;
-        if split == 1 && [*pending.last()?, *block.first()?] == lf {
+        if split == 1 && is_break(&[*pending.last()?, *block.first()?]) {
             return Some(1);
         }
         block[split..]
             .chunks_exact(2)
-            .position(|pair| pair == lf)
+            .position(is_break)
             .map(|i| split + (i + 1) * 2)
     }
 
     /// Only offset zero may have a BOM. Never insert replacement characters.
     pub fn decode(self, buf: &mut Vec<u8>, offset: u64) -> Result<()> {
+        self.decode_at(buf, offset, offset == 0)
+    }
+
+    pub(crate) fn decode_at(self, buf: &mut Vec<u8>, offset: u64, file_start: bool) -> Result<()> {
         if self == Self::Utf8 {
-            if offset == 0 && buf.starts_with(b"\xef\xbb\xbf") {
+            if file_start && buf.starts_with(b"\xef\xbb\xbf") {
                 buf.drain(..3);
             }
             return Ok(());
@@ -202,7 +221,7 @@ impl Encoding {
         if buf.len() % 2 != 0 {
             return Err(invalid());
         }
-        let skip = if offset == 0 && Self::marker(buf) == Some(self) {
+        let skip = if file_start && Self::marker(buf) == Some(self) {
             2
         } else {
             0

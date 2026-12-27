@@ -16,6 +16,21 @@ fn reject(dir: &Path, args: &[&str], exit: i32, code: &str) {
 }
 
 #[test]
+fn last_column_edits_leave_a_lone_cr_and_the_next_row_intact() {
+    let w = workspace();
+    let d = w.path();
+    let path = d.join("a.csv");
+    fs::write(&path, b"id,n\r1,old\r2,keep\r").unwrap();
+    let args = [
+        "edit", "a.csv", "--where", "id=1", "--field", "n", "--text", "new",
+    ];
+    let preview = run(d, &[&args[..], &["--dry-run"]].concat());
+    let plan = preview["plan"].as_str().unwrap();
+    run(d, &[&args[..], &["--if-plan", plan]].concat());
+    assert_eq!(fs::read(&path).unwrap(), b"id,n\r1,new\r2,keep\r");
+}
+
+#[test]
 fn csv_matching_uses_logical_rows_and_preserves_every_other_byte() {
     let d = workspace();
     let p = d.path();
@@ -60,6 +75,54 @@ fn csv_matching_uses_logical_rows_and_preserves_every_other_byte() {
         row["items"][0]["value"],
         json!({"note":"中,\"x\"\r\n尾","name":"a,b\r\nc"})
     );
+}
+
+#[test]
+fn first_cell_round_trips_values_that_encode_as_byte_order_marks() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let path = root.join("table.csv");
+    let source = "zero,1\nother,2\n";
+    for (enc, value) in [
+        ("utf-8", "\u{feff}red"),
+        ("utf-16le", "\u{feff}red"),
+        ("utf-16be", "\u{feff}red"),
+        ("windows-1252", "ÿþnew"),
+        ("windows-1252", "þÿnew"),
+        ("windows-1252", "ï»¿new"),
+    ] {
+        let original = match enc {
+            "utf-16le" => source.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            "utf-16be" => source.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            _ => source.as_bytes().to_vec(),
+        };
+        fs::write(&path, &original).unwrap();
+        let mut args = vec![
+            "edit",
+            "table.csv",
+            "--encoding",
+            enc,
+            "--no-header",
+            "--where",
+            "col2=1",
+            "--field",
+            "col1",
+            "--text",
+            value,
+            "--dry-run",
+        ];
+        let plan = run(root, &args);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        args.pop();
+        args.extend(["--if-plan", plan["plan"].as_str().unwrap(), "--verify"]);
+        assert_eq!(run(root, &args)["verified"], true);
+        let read = run(
+            root,
+            &["query", "table.csv", "--encoding", enc, "--no-header"],
+        );
+        assert_eq!(read["items"][0]["value"]["col1"], value, "{enc}");
+        assert_eq!(read["items"][1]["value"]["col1"], "other");
+    }
 }
 
 #[test]

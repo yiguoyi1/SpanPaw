@@ -25,9 +25,12 @@ pub(super) fn scalar(value: &Value) -> Result<()> {
                 .unwrap_or("")
                 .trim_start_matches('-')
                 .replace('.', "");
-            if digits.trim_matches('0').len() > 15
+            let significant = digits.trim_matches('0');
+            // A nonzero mantissa can round to zero before the range check.
+            if significant.len() > 15
                 || !n.as_f64().is_some_and(|v| {
-                    v == 0.0 || v.abs() >= f64::MIN_POSITIVE && v.abs() <= 9.99999999999999e307
+                    (v == 0.0 && significant.is_empty())
+                        || (f64::MIN_POSITIVE..=9.99999999999999e307).contains(&v.abs())
                 })
             {
                 return Err(Fault::arg(
@@ -43,24 +46,55 @@ pub(super) fn scalar(value: &Value) -> Result<()> {
     }
 }
 
-fn encode(text: &str) -> Result<String> {
+fn inline(prefix: &str, text: &str) -> Result<String> {
+    fn hex_prefix(b: &[u8]) -> bool {
+        b.len() == 6 && b.starts_with(b"_x") && b[2..].iter().all(u8::is_ascii_hexdigit)
+    }
+    let push_run = |runs: &mut String, value: &str| -> Result<()> {
+        write!(
+            runs,
+            r#"<{prefix}r><{prefix}t xml:space="preserve">{}</{prefix}t></{prefix}r>"#,
+            esc(value)?
+        )
+        .unwrap();
+        Ok(())
+    };
+    let bytes = text.as_bytes();
+    let mut runs = String::new();
     let mut out = String::with_capacity(text.len());
     for (i, ch) in text.char_indices() {
-        if ch == '_'
-            && text.get(i + 1..i + 7).is_some_and(|s| {
-                s.starts_with('x')
-                    && s.ends_with('_')
-                    && s.as_bytes()[1..5].iter().all(u8::is_ascii_hexdigit)
-            })
-        {
-            out.push_str("_x005F_");
+        if ch == '_' && bytes.get(i + 6) == Some(&b'_') && hex_prefix(&bytes[i..i + 6]) {
+            // A literal _x005F_ sharing the previous token's last underscore
+            // can look like an extra guard. End this run on that underscore.
+            if bytes[i + 2..i + 6].eq_ignore_ascii_case(b"005F")
+                && hex_prefix(&bytes[i.saturating_sub(6)..i])
+            {
+                out.push('_');
+                push_run(&mut runs, &out)?;
+                out.clear();
+            } else {
+                out.push_str("_x005F_");
+            }
         } else if ch < ' ' && !matches!(ch, '\n' | '\t') {
+            // The escape's opening underscore would complete a literal
+            // _xHHHH prefix. Separate the two tokens at an XML text boundary.
+            if hex_prefix(&bytes[i.saturating_sub(6)..i]) {
+                push_run(&mut runs, &out)?;
+                out.clear();
+            }
             write!(&mut out, "_x{:04X}_", u32::from(ch)).unwrap();
         } else {
             out.push(ch);
         }
     }
-    esc(&out)
+    if runs.is_empty() {
+        return Ok(format!(
+            r#"<{prefix}is><{prefix}t xml:space="preserve">{}</{prefix}t></{prefix}is>"#,
+            esc(&out)?
+        ));
+    }
+    push_run(&mut runs, &out)?;
+    Ok(format!("<{prefix}is>{runs}</{prefix}is>"))
 }
 
 pub(super) fn cell(
@@ -72,13 +106,7 @@ pub(super) fn cell(
 ) -> Result<String> {
     scalar(value)?;
     let (kind, body) = match value {
-        Value::String(s) => (
-            Some("inlineStr"),
-            format!(
-                r#"<{prefix}is><{prefix}t xml:space="preserve">{}</{prefix}t></{prefix}is>"#,
-                encode(s)?
-            ),
-        ),
+        Value::String(s) => (Some("inlineStr"), inline(prefix, s)?),
         Value::Number(n) => (Some("n"), format!("<{prefix}v>{n}</{prefix}v>")),
         Value::Bool(b) => (
             Some("b"),

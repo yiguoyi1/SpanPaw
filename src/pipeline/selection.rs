@@ -2,6 +2,7 @@
 //! arbitrary fields through as edit options, and never expand a path/glob.
 use super::{plan, MAX_PLAN};
 use crate::{
+    encoding::Encoding,
     error::{Fault, Result},
     transfer::edit,
 };
@@ -51,7 +52,15 @@ fn selections(page: &Map<String, Value>) -> Result<Vec<Selection<'_>>> {
         || page.keys().any(|k| {
             !matches!(
                 k.as_str(),
-                "v" | "op" | "resource" | "view" | "files" | "version" | "items" | "state" | "next"
+                "v" | "op"
+                    | "resource"
+                    | "view"
+                    | "files"
+                    | "encoding"
+                    | "version"
+                    | "items"
+                    | "state"
+                    | "next"
             )
         })
     {
@@ -128,6 +137,10 @@ pub(super) fn steps(page: &Map<String, Value>, pairs: &Value) -> Result<Vec<Valu
         ));
     }
     let files = selections(page)?;
+    let encoding = page
+        .get("encoding")
+        .map(|v| Encoding::parse(v.as_str().ok_or_else(bad_page)?))
+        .transpose()?;
     // Reject oversized expansions before replicating either argument.
     // The common final check includes IDs, paths and all JSON overhead.
     let n: usize = files.iter().map(|f| f.lines.len()).sum();
@@ -142,6 +155,9 @@ pub(super) fn steps(page: &Map<String, Value>, pairs: &Value) -> Result<Vec<Valu
             .map(|line| json!({"old":old,"new":new,"lines":line.to_string()}))
             .collect();
         let mut step = json!({"id":format!("file{}",i+1),"op":"edit","resource":file.path,"if_version":file.version});
+        if let Some(enc) = encoding {
+            step["encoding"] = enc.name().into();
+        }
         step["edits"] = Value::Array(edits);
         steps.push(step);
     }

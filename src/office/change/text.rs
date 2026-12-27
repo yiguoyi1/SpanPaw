@@ -11,6 +11,7 @@ use crate::{
     source::MAX_RECORD,
     transfer::structured::{self, Change, Format, Job, Report, Step},
 };
+use quick_xml::name::NamespaceResolver;
 use serde_json::json;
 use std::ops::Range;
 
@@ -20,7 +21,9 @@ fn unsupported() -> Fault {
 fn normalized(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
 }
-fn word_text(value: &str, prefix: &str) -> Result<String> {
+// Only controls in newly supplied text become Word layout elements.
+// The original text around each edit is already quoted as character data.
+fn word_xml(value: &str, prefix: &str) -> Result<String> {
     if value
         .bytes()
         .filter(|&b| matches!(b, b'\t' | b'\r' | b'\n'))
@@ -32,7 +35,6 @@ fn word_text(value: &str, prefix: &str) -> Result<String> {
             "Too many Word control characters or too long a namespace prefix.",
         ));
     }
-    let value = esc(&normalized(value))?;
     let text = value
         .replace(
             '\t',
@@ -55,7 +57,7 @@ fn paragraphs(text: &str, prefix: &str) -> Result<(String, usize)> {
         if count > 200_000 || line.len() > MAX_RECORD {
             return Err(Fault::limit("Word paragraph count or size exceeded."));
         }
-        let t = word_text(line, prefix)?;
+        let t = word_xml(&esc(line)?, prefix)?;
         result.push_str(&format!(
             "<{prefix}p><{prefix}r>{t}</{prefix}r></{prefix}p>"
         ));
@@ -71,8 +73,10 @@ struct Run {
     xml: Range<usize>,
     name: String,
     opening: String,
-    content: String,
-    control: Option<String>,
+    edits: Vec<Patch>,
+    // When the original tag had a local namespace, its prefix may not
+    // survive replacing it with several siblings. Use the enclosing run.
+    run_prefix: Option<String>,
 }
 #[derive(Default)]
 struct Line {
@@ -87,19 +91,17 @@ impl Line {
         ns: &str,
         parents: &[Tag],
         t: &Tag,
-        close: usize,
-        end: usize,
+        closing: Range<usize>,
+        namespaces: &NamespaceResolver,
     ) -> Result<()> {
+        let Range { start: close, end } = closing;
         if ns == W && parents.iter().any(|p| p.is(W, "rt")) {
             return Ok(());
         }
         if t.is(W, "sym") {
             // Protected glyphs occupy text. Do not let matches bridge them.
-            let prefix = t.prefix()?;
-            let font = t.attr(&format!("{prefix}font"))?.unwrap_or_default();
-            let code = t.attr(&format!("{prefix}char"))?.unwrap_or_default();
             self.value
-                .push(word::word_char(&font, &code).unwrap_or('\u{fffc}'));
+                .push(word::symbol(&t.raw, namespaces)?.unwrap_or('\u{fffc}'));
         } else if t.is(ns, "t") {
             if !parents.last().is_some_and(|p| p.is(ns, "r")) {
                 self.guarded = true;
@@ -109,7 +111,10 @@ impl Line {
                 self.guarded = true;
                 return Ok(());
             }
-            let value = quick_xml::escape::unescape(raw).map_err(|_| bad())?;
+            // XML folds physical line endings before expanding character references.
+            let text = quick_xml::events::BytesText::from_escaped(raw);
+            let raw = text.xml10_content().map_err(|_| bad())?;
+            let value = quick_xml::escape::unescape(&raw).map_err(|_| bad())?;
             let start = self.value.len();
             self.value.push_str(&value);
             // Replacing the base without updating its pronunciation would
@@ -129,8 +134,13 @@ impl Line {
                 } else {
                     t.opening(&[])?
                 },
-                control: None,
-                content: value.into_owned(),
+                run_prefix: if ns == W {
+                    let prefix = parents.last().ok_or_else(bad)?.prefix()?;
+                    (prefix != t.prefix()?).then(|| prefix.to_owned())
+                } else {
+                    None
+                },
+                edits: Vec::new(),
             });
         } else if t.is(A, "br") {
             self.value.push('\n');
@@ -150,9 +160,8 @@ impl Line {
             };
             let start = self.value.len();
             self.value.push(ch);
-            let prefix = t.prefix()?;
             if t.is(W, "br")
-                && t.attr(&format!("{prefix}type"))?
+                && word::control_attr(&t.raw, namespaces, b"type")?
                     .is_some_and(|s| s != "textWrapping")
             {
                 // Page and column breaks are layout, not text.
@@ -163,14 +172,16 @@ impl Line {
                 xml: t.start..end,
                 name: String::new(),
                 opening: String::new(),
-                control: Some(prefix.into()),
-                content: ch.to_string(),
+                run_prefix: Some(parents.last().ok_or_else(bad)?.prefix()?.to_owned()),
+                edits: Vec::new(),
             });
         } else if t.is(W, "instrText")
             || t.is(W, "fldChar")
             || t.is(W, "fldSimple")
             || t.is(W, "sdt")
             || t.is(W, "ins")
+            || t.is(W, "del")
+            || t.is(W, "moveFrom")
             || t.is(W, "moveTo")
             || t.is(A, "fld")
             || t.local() == b"oMath"
@@ -186,7 +197,9 @@ impl Line {
         if self.guarded {
             return Err(unsupported());
         }
-        let mut remaining = replacement;
+        // Distribute logical line breaks, never the two halves of a CRLF.
+        let folded = replacement.contains('\r').then(|| normalized(replacement));
+        let mut remaining = folded.as_deref().unwrap_or(replacement);
         let i = self.runs.partition_point(|r| r.chars.end <= range.start);
         let mut at = range.start;
         for run in &mut self.runs[i..] {
@@ -194,8 +207,7 @@ impl Line {
                 break;
             }
             let end = range.end.min(run.chars.end);
-            let local = (at - run.chars.start)..(end - run.chars.start);
-            let count = run.content[local.clone()].chars().count();
+            let count = self.value[at..end].chars().count();
             let take = if end == range.end {
                 remaining.len()
             } else {
@@ -204,7 +216,9 @@ impl Line {
                     .nth(count)
                     .map_or(remaining.len(), |(i, _)| i)
             };
-            run.content.replace_range(local, &remaining[..take]);
+            if self.value[at..end] != remaining[..take] {
+                run.edits.push((at..end, esc(&remaining[..take])?));
+            }
             remaining = &remaining[take..];
             at = end;
         }
@@ -215,22 +229,45 @@ impl Line {
     }
     fn emit(&self, ns: &str, patches: &mut Vec<Patch>) -> Result<()> {
         for r in &self.runs {
-            if self.value[r.chars.clone()] == r.content {
+            if r.edits.is_empty() {
                 continue;
             }
-            let out = if let Some(prefix) = &r.control {
-                if r.content.is_empty() {
-                    String::new()
+            let mut content = String::new();
+            let keep = |out: &mut String, span: Range<usize>| -> Result<()> {
+                let text = esc(&self.value[span])?;
+                if ns == W && text.contains(['\r', '\n', '\t']) {
+                    out.push_str(
+                        &text
+                            .replace('\r', "&#13;")
+                            .replace('\n', "&#10;")
+                            .replace('\t', "&#9;"),
+                    );
                 } else {
-                    word_text(&r.content, prefix)?
+                    out.push_str(&text);
                 }
-            } else if ns == W && r.content.contains(['\t', '\r', '\n']) {
-                word_text(&r.content, r.name.strip_suffix('t').ok_or_else(bad)?)?
+                Ok(())
+            };
+            let mut at = r.chars.start;
+            for (range, replacement) in r.edits.iter().rev() {
+                keep(&mut content, at..range.start)?;
+                content.push_str(replacement);
+                at = range.end;
+            }
+            keep(&mut content, at..r.chars.end)?;
+            let out = if r.name.is_empty() && content.is_empty() {
+                String::new()
+            } else if ns == W && (r.name.is_empty() || content.contains(['\t', '\r', '\n'])) {
+                let prefix = r
+                    .run_prefix
+                    .as_deref()
+                    .or_else(|| r.name.strip_suffix('t'))
+                    .ok_or_else(bad)?;
+                word_xml(&content, prefix)?
             } else {
-                if ns == A && r.content.contains(['\r', '\n']) {
+                if ns == A && content.contains(['\r', '\n']) {
                     return Err(Fault::arg("Slide replacements must stay on one line."));
                 }
-                format!("{}{}</{}>", r.opening, esc(&r.content)?, r.name)
+                format!("{}{content}</{}>", r.opening, r.name)
             };
             patches.push((r.xml.clone(), out));
         }
@@ -248,7 +285,7 @@ struct Session<'a> {
     line: Line,
 }
 impl Session<'_> {
-    fn paragraph(&mut self, t: &Tag, close: usize, end: usize) -> Result<()> {
+    fn paragraph(&mut self, parent: Option<&Tag>, t: &Tag, close: usize, end: usize) -> Result<()> {
         self.paragraph += 1;
         let mut line = std::mem::take(&mut self.line);
         let mut hits = Vec::new();
@@ -288,7 +325,7 @@ impl Session<'_> {
                     let mut location = at.clone();
                     if let Some(direction) = insert {
                         let anchor = if direction == "before" { t.start } else { end };
-                        let (body, _) = paragraphs(value, prefix)?;
+                        let (body, _) = paragraphs(value, parent.ok_or_else(bad)?.word_prefix()?)?;
                         location["insert"] = direction.into();
                         self.report.record(
                             index,
@@ -310,8 +347,10 @@ impl Session<'_> {
                             continue;
                         }
                         if line.value.is_empty() {
-                            let body =
-                                format!("<{prefix}r>{}</{prefix}r>", word_text(value, prefix)?);
+                            let body = format!(
+                                "<{prefix}r>{}</{prefix}r>",
+                                word_xml(&esc(&normalized(value))?, prefix)?
+                            );
                             if t.empty {
                                 self.patches.push((
                                     t.start..end,
@@ -358,7 +397,7 @@ pub(super) fn edit_text(
         line: Line::default(),
     };
     let mut field_depth = 0usize;
-    xml::visit(xml, |parents, t, close, end| {
+    xml::visit_parts(xml, true, |parents, t, close, end, namespaces| {
         if ns == W {
             if !parents.iter().any(|p| p.is(W, "body"))
                 || parents
@@ -368,7 +407,7 @@ pub(super) fn edit_text(
                 return Ok(());
             }
             if t.is(W, "fldChar") {
-                match t.attr(&format!("{}fldCharType", t.prefix()?))?.as_deref() {
+                match word::control_attr(&t.raw, namespaces, b"fldCharType")?.as_deref() {
                     Some("begin") => field_depth += 1,
                     Some("end") => field_depth = field_depth.checked_sub(1).ok_or_else(bad)?,
                     Some("separate") => {}
@@ -378,22 +417,27 @@ pub(super) fn edit_text(
         } else if !parents.iter().any(|p| p.is(P, "spTree"))
             || parents
                 .iter()
-                .any(|p| matches!(p.local(), b"extLst" | b"Fallback"))
+                .any(|p| p.is(A, "extLst") || p.is(P, "extLst"))
         {
             return Ok(());
         }
         if t.is(ns, "p") {
             if field_depth > 0
                 || parents.iter().any(|p| {
-                    p.is(W, "sdt") || p.is(W, "ins") || p.is(W, "moveTo") || p.is(W, "fldSimple")
+                    matches!(p.table, word::TablePart::Guarded(_))
+                        || p.is(W, "sdt")
+                        || p.is(W, "ins")
+                        || p.is(W, "moveTo")
+                        || p.is(W, "fldSimple")
                 })
             {
                 s.line.guarded = true;
             }
-            return s.paragraph(t, close, end);
+            return s.paragraph(parents.last(), t, close, end);
         }
         if parents.iter().any(|p| p.is(ns, "p")) {
-            s.line.collect(xml, ns, parents, t, close, end)?;
+            s.line
+                .collect(xml, ns, parents, t, close..end, namespaces)?;
         }
         Ok(())
     })?;

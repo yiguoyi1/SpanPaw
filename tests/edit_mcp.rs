@@ -41,6 +41,66 @@ fn tool<'a>(r: &'a [Value], name: &str) -> Option<&'a Value> {
 }
 
 #[test]
+fn revision_grants_only_advertise_available_preview_fields() {
+    let d = workspace();
+    let p = d.path();
+    fs::create_dir(p.join("out")).unwrap();
+    let write = rpc(
+        p,
+        &["--write-root", "out", "--allow-edit", "--tools", "write"],
+        &[],
+    );
+    let guide = write[0]["result"]["instructions"].as_str().unwrap();
+    let props = &tool(&write, "io_write").unwrap()["inputSchema"]["properties"];
+    assert!(tool(&write, "io_edit").is_none());
+    for key in ["dry_run", "if_plan", "show_changes"] {
+        assert_eq!(guide.contains(key), props.get(key).is_some(), "{guide}");
+    }
+    let edit = rpc(
+        p,
+        &["--write-root", "out", "--allow-edit", "--tools", "edit"],
+        &[],
+    );
+    assert!(edit[0]["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("show_changes"));
+    let create = rpc(p, &["--write-root", "out", "--tools", "write"], &[]);
+    let description = tool(&create, "io_write").unwrap()["description"]
+        .as_str()
+        .unwrap();
+    assert!(!description.contains(".. Only create"), "{description}");
+}
+
+#[test]
+fn edit_hint_round_trips_the_inspected_text_encoding() {
+    let w = workspace();
+    let p = w.path();
+    fs::create_dir(p.join("out")).unwrap();
+    fs::write(p.join("out/a.ini"), b"city=old\r\n").unwrap();
+    let flags = ["--write-root", "out", "--allow-edit"];
+    let replies = rpc(
+        p,
+        &flags,
+        &[(
+            "io_inspect",
+            json!({
+                "resource":"out/a.ini", "encoding":"gbk","edit_hints":true
+            }),
+        )],
+    );
+    let info = &replies[2]["result"]["structuredContent"];
+    let mut edit = info["edit_hint"]["preview"].clone();
+    edit["old"] = "old".into();
+    edit["new"] = "北京".into();
+    let preview = rpc(p, &flags, &[("io_edit", edit)]);
+    let change = &preview[2]["result"]["structuredContent"];
+    assert_eq!(change["encoding"], "gbk", "{change}");
+    assert_eq!(change["result_bytes"], 11);
+    assert_eq!(fs::read(p.join("out/a.ini")).unwrap(), b"city=old\r\n");
+}
+
+#[test]
 fn existing_permissions_stay_create_only_and_disabled_calls_cannot_mutate() {
     let w = workspace();
     let p = w.path();

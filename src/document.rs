@@ -10,7 +10,7 @@ use crate::{
     budget::{Budget, Payload},
     contract::{Op, Request, Span},
     error::{Fault, Result},
-    page::{Page, Pos},
+    page::{Collected, Page, Pos},
     source::{Input, MAX_DOCUMENT},
 };
 use serde_json::json;
@@ -53,9 +53,8 @@ struct Pdf {
 }
 
 fn load_pdf(data: &[u8]) -> Result<Pdf> {
-    let doc = lopdf::Document::load_mem(data).map_err(|_| {
-        Fault::data("Cannot parse PDF. Use a valid, unencrypted PDF or read bytes.")
-    })?;
+    let doc = lopdf::Document::load_mem(data)
+        .map_err(|_| Fault::data("Cannot parse PDF. Provide a valid, unencrypted PDF."))?;
     if doc.is_encrypted() {
         return Err(Fault::unsupported(
             "Encrypted PDF. Provide an unencrypted file.",
@@ -123,17 +122,44 @@ impl crate::extraction::Retained for Paragraphs {
         }
     }
 }
+/// Already encoded, bounded search hits. The batch can try another page
+/// size without keeping an input handle, an archive or a parsed document.
+pub(crate) struct BatchPage {
+    pub page: Page,
+    pub hits: Collected,
+    pub entries: Option<usize>,
+}
+
 /// Standalone requests serialize once. A pipeline consumes a typed count
 /// and coverage before any reply budget is applied or JSON is encoded.
 pub(crate) enum DocumentReply {
     Items(Payload),
+    Batch(Box<BatchPage>),
     Count { page: Page, total: u64, exact: bool },
 }
 
 impl DocumentReply {
+    pub(crate) fn window(
+        req: &Request,
+        page: Page,
+        hits: Collected,
+        entries: Option<usize>,
+    ) -> Result<Self> {
+        if req.batch_item && req.op == Op::Search && !req.counting() {
+            Ok(Self::Batch(Box::new(BatchPage {
+                page,
+                hits,
+                entries,
+            })))
+        } else {
+            page.finish(hits).map(Self::Items)
+        }
+    }
+
     pub(crate) fn pack(self) -> Result<Payload> {
         match self {
             Self::Items(payload) => Ok(payload),
+            Self::Batch(batch) => batch.page.finish(batch.hits),
             Self::Count { page, total, exact } => page.count_result(total, exact),
         }
     }
@@ -217,7 +243,7 @@ fn word_page(
         });
     }
     let mut items = selected.into_iter();
-    page.collect(|| {
+    let hits = page.gather(|| {
         Ok(items.next().map(|(index, text, omissions)| {
             let mut item = json!({"at":{"paragraph":index+1}});
             if let Some(text) = text {
@@ -237,18 +263,11 @@ fn word_page(
                 item,
             )
         }))
-    })
-    .map(DocumentReply::Items)
+    })?;
+    DocumentReply::window(req, page, hits, None)
 }
 
-pub fn read(
-    cache: &crate::extraction::Cache,
-    req: &Request,
-    input: &mut Input,
-    budget: Budget,
-    view: &str,
-    span: Span,
-) -> Result<DocumentReply> {
+pub(crate) fn validate(req: &Request) -> Result<()> {
     if !matches!(req.op, Op::Read | Op::Search | Op::Sample)
         || req.s("as").is_some()
         || req.encoding.is_some()
@@ -260,6 +279,17 @@ pub fn read(
     {
         return Err(Fault::arg("Use PDF pages or DOCX paragraphs without encoding, byte offsets, reverse, snippets or context. Use locations for logical positions."));
     }
+    Ok(())
+}
+
+pub fn read(
+    cache: &crate::extraction::Cache,
+    req: &Request,
+    input: &mut Input,
+    budget: Budget,
+    view: &str,
+    span: Span,
+) -> Result<DocumentReply> {
     let page = Page::new(req, budget, view, input.version.as_deref(), None)?;
     let counting = req.counting();
     let cap = req.num("max_scan_bytes").unwrap_or(u64::MAX);

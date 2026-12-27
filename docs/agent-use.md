@@ -51,11 +51,27 @@ Log offsets address the expanded member. Excel includes a header row. Note skipp
 | 重用范围或验证结果 / Reuse or verify | `io_pipeline` · 原始范围在本次计划内复用。Use `return:"ref"` then `from_ref` for an authorized copy or comparison. |
 | 中间要作判断 / A decision depends on the evidence | 先返回证据或预览。Stop for review. Do not put an unapproved write in the plan. |
 
+## 第一次调用 · First call
+
+下例以 v0.9.9 便携包或仓库根目录为起点。MCP 用 `resource` 指定文件，`path` 取一个值，`array` 选一组记录。读取 ZIP 后核对 `member` 和 `sheet`。编辑时显式指定成员。
+
+These examples use the root of the v0.9.9 kit or repository. In MCP, `resource` names the file. Use `path` for one value and `array` for rows. Check `member` and `sheet` after an archive read. Name the member explicitly for edits.
+
+| 目标 / Goal | 调用 / Call | 核对 / Check |
+| --- | --- | --- |
+| 读一个值 / One value | `io_read` · `{"resource":"examples/settings.json","path":"/targets/0/name"}` | `desktop` |
+| 统计数组 / Count rows | `io_query` · `{"resource":"examples/settings.json","array":"/targets","count":true}` | `count:2`, `exact:true` |
+| 筛选并取列 / Filter and project | `io_query` · `{"resource":"examples/jobs.csv","where":["status=failed"],"select":["job","code"]}` | 第 2 条 / Row 2 · `build-cli`, `E0308` |
+| ZIP 里的单元格 / Cell in a ZIP | `io_read` · `{"resource":"examples/incident.zip","cells":"Requests!C22"}` | `reports/traffic.xlsx` · `Requests!C22 = 503` |
+| ZIP 里的幻灯片 / Slide in a ZIP | `io_read` · `{"resource":"examples/incident.zip","slides":"3"}` | `reports/incident.pptx` · Request 20 |
+| ZIP 里筛选表格 / Filter a zipped workbook | `io_query` · `{"resource":"examples/incident.zip","sheet":"Requests","where":["service=web","status>=500"],"select":["request","status"]}` | 第 22 行 / Row 22 · `request:20`, `status:503` |
+| ZIP 里搜 PDF 正文 / Search a zipped PDF | `io_search` · `{"resource":"examples/incident.zip","view":"pages","contains":"web","count":true}` | `reports/incident.pdf` · 2 页 / pages · `exact:true` |
+
 ## 接入与路径 · Connect an agent
 
-CLI 用 `spanpaw help --agent` 回忆用法。v0.9.8 有 20 个模板，含末尾换行共 498 token。使用 Skill 时保留整个 `query-local-files` 目录。它提供操作说明，权限由客户端和本地服务决定。
+CLI 用 `spanpaw help --agent` 回忆用法。v0.9.9 有 22 个模板，含末尾换行共 500 token。只查一项可用 `spanpaw help --agent query --where`。使用 Skill 时保留整个 `query-local-files` 目录。它提供操作说明，权限由客户端和本地服务决定。
 
-For CLI, `spanpaw help --agent` gives 20 templates in 498 tokens on v0.9.8, including the final newline. Keep the whole `query-local-files` directory for the Skill. Access still depends on the client and server.
+For CLI, `spanpaw help --agent` gives 22 templates in 500 tokens on v0.9.9, including the final newline. For one option use `spanpaw help --agent query --where`. Keep the whole `query-local-files` directory for the Skill. Access still depends on the client and server.
 
 ```powershell
 .\spanpaw.exe mcp --root examples --print-config --client codex
@@ -101,9 +117,9 @@ A reply budget limits returned data. A scan budget limits examined input. Respec
 
 ## 批改前保留证据 · Keep the evidence for an edit
 
-v0.9.8 中，先查工具是否列出 `glob` 和顶层审批参数。要复查来源，用普通搜索结果里的单文件版本。要改重复文本，先限定原件行号。下列命令都不会修改随包文件。
+v0.9.9 中，先查工具是否列出 `glob` 和顶层审批参数。要复查来源，用普通搜索结果里的单文件版本。要改重复文本，先限定原件行号。下列命令都不会修改随包文件。
 
-In v0.9.8 check for `glob` and group review fields first. Keep the individual file version for a follow-up. Limit repeated literals to original lines. These commands leave all fixtures intact.
+In v0.9.9 check for `glob` and group review fields first. Keep the individual file version for a follow-up. Limit repeated literals to original lines. These commands leave all fixtures intact.
 
 ```powershell
 .\spanpaw.exe search examples -g "*.conf" -e "format=json" -C 1 --compact
@@ -144,6 +160,8 @@ Stop after preview if that is all the user requested. `reuse` retains arguments 
 ## 引用、计数与导出 · References, counts and exports
 
 - **同一字段分组 / Grouping** 用 `count_by`。需要分别计算[相互重叠的条件](../examples/overlapping-counts.json)时，把兼容的同源计数排在一起。Use `if_version_ref` for a shared version. Budget a full pass per step even when scans can be shared.
+- **选择结果 / Choose results** 普通计划的顶层 `return` 列出需要的步骤 ID。缺省时只返回末步结果。For the three counts, set `"return":["failed","recent","web"]` at the top level. Without it, only `web` comes back on success.
+- **判断相同 / Check equality** 单独的 `io_diff` 要逐页检查，全部 `items` 为空且末页 `state` 为 `done` 才能确认所选范围一致。For standalone `io_diff`, require empty `items` on every page and a final `done`. A pipeline `diff` returns `equal`.
 - **共用来源 / Shared metadata** `source_ref` 指向 `results` 里已有的来源、版本和覆盖范围。Read `count` and `exact` on the current step. Only byte selections created with `return:"ref"` can be copied with `from_ref`.
 - **引用核验 / Check a citation** [12 步计划](../examples/check-citation.json)在保存前比较按条件选中的事件和第 21 行。`expect_same_ranges` checks two nonempty references to the same version and byte ranges. On mismatch the later write never runs.
 - **写后核验 / Verify a copy** 查看 [3 步计划](../examples/verified-export.json)，仅在已批准新建 `failed.jsonl` 时运行。Review the plan and obtain authorization to create `failed.jsonl` at the kit root before running it.

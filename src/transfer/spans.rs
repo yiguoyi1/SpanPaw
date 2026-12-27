@@ -83,7 +83,7 @@ impl<'a> SpanWrite<'a> {
         budget: Budget,
         accept: &dyn Fn(&Value) -> Result<()>,
     ) -> Result<Value> {
-        let size = selection.size(self.header)?;
+        let size = selection.export_size(self.header)?;
         let mut input = selection.open(self.scope, scan.clone())?;
         let staged = match self.prepared {
             Some(result) => {

@@ -573,3 +573,185 @@ fn hyphen_literals_work_without_consuming_real_options() {
         r#"{"x":-2.5}"#
     );
 }
+
+#[test]
+fn search_literals_keep_the_published_option_grammar() {
+    let w = workspace();
+    let d = w.path();
+    fs::write(
+        d.join("flags.txt"),
+        "-error\n-greeting\n--line\n--backup=x\n--count\n",
+    )
+    .unwrap();
+    for term in ["-error", "-greeting", "--line"] {
+        let v = run(d, &["search", "flags.txt", "--contains", term, "--count"]);
+        assert_eq!(v["count"], 1, "{term}");
+    }
+    let help = cmd(d, &["help", "search"]).output().unwrap();
+    assert!(String::from_utf8(help.stdout)
+        .unwrap()
+        .contains("-e=--flag"));
+    for option in ["--contains=--count", "-e=--backup=x"] {
+        let v = run(d, &["search", "flags.txt", option, "--count"]);
+        assert_eq!(v["count"], 1, "{option}");
+    }
+    for control in [
+        "-e",
+        "-g",
+        "-C",
+        "-C2",
+        "-g*.rs",
+        "--count",
+        "--backup",
+        "--save-next",
+    ] {
+        let out = cmd(d, &["search", "flags.txt", "-e", control])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{control}: {out:?}");
+    }
+    let out = cmd(
+        d,
+        &[
+            "write",
+            "bad.txt",
+            "--from",
+            "flags.txt",
+            "--contains",
+            "--backup",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!out.status.success());
+    assert!(!d.join("bad.txt").exists());
+}
+
+#[test]
+fn search_never_reinterprets_a_missing_path_as_a_literal() {
+    let w = workspace();
+    let root = w.path();
+    fs::write(root.join("build.log"), "ok\nERROR one\nERROR two\n").unwrap();
+    for exists in [false, true] {
+        if exists {
+            fs::write(root.join("ERROR"), "other\n").unwrap();
+        }
+        let out = cmd(root, &["search", "build.log", "ERROR"])
+            .output()
+            .unwrap();
+        let err = decode(&out, 2);
+        assert_eq!(err["error"]["code"], "INVALID_ARGUMENT");
+        assert!(err["error"]["message"].as_str().unwrap().contains("-e"));
+        let hits = run(root, &["search", "build.log", "-e", "ERROR", "--count"]);
+        assert_eq!(hits["count"], 2);
+    }
+    let both = run(
+        root,
+        &["search", "build.log", "ERROR", "-e", "ERROR", "--count"],
+    );
+    assert_eq!(both["items"][0]["count"], 2);
+    assert_eq!(both["items"][1]["count"], 0);
+}
+
+#[test]
+fn missing_search_text_cannot_swallow_an_attached_selector() {
+    let w = workspace();
+    let root = w.path();
+    fs::write(root.join("flags.txt"), b"--line=4\n--cell=C22\n").unwrap();
+    for flag in ["--line=4", "--lines=4", "--cell=C22", "--cells=C22"] {
+        let out = cmd(
+            root,
+            &["search", "flags.txt", "--contains", flag, "--count"],
+        )
+        .output()
+        .unwrap();
+        assert_eq!(decode(&out, 2)["error"]["code"], "INVALID_ARGUMENT");
+    }
+    for literal in ["--line=4", "--cell=C22"] {
+        let found = run(
+            root,
+            &[
+                "search",
+                "flags.txt",
+                &format!("--contains={literal}"),
+                "--count",
+            ],
+        );
+        assert_eq!(found["count"], 1);
+    }
+    run(root, &["write", "out", "--text", "--line=4"]);
+    assert_eq!(fs::read(root.join("out")).unwrap(), b"--line=4");
+}
+
+#[test]
+fn read_aliases_are_literal_data_in_writes() {
+    let w = workspace();
+    let d = w.path();
+    let preview = run(d, &["write", "out", "--text", "--line", "--dry-run"]);
+    assert_eq!(preview["committed"], false);
+    assert!(!d.join("out").exists());
+    run(d, &["write", "out", "--text", "--cell"]);
+    run(
+        d,
+        &[
+            "edit", "out", "--old", "--cell", "--new", "--row", "--output", "copy",
+        ],
+    );
+    assert_eq!(fs::read(d.join("out")).unwrap(), b"--cell");
+    assert_eq!(fs::read(d.join("copy")).unwrap(), b"--row");
+}
+
+#[test]
+fn singular_read_flags_match_canonical_selectors_but_never_enable_writes() {
+    let w = workspace();
+    let root = w.path();
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    for (op, name, flag, number) in [
+        ("read", "build.log", "line", "4"),
+        ("read", "traffic.xlsx", "cell", "C22"),
+        ("read", "incident.pdf", "page", "2"),
+        ("read", "incident.docx", "paragraph", "14"),
+        ("read", "incident.pptx", "slide", "3"),
+        ("query", "jobs.csv", "row", "2"),
+    ] {
+        fs::copy(examples.join(name), root.join(name)).unwrap();
+        let expected = run(root, &[op, name, &format!("--{flag}s"), number]);
+        assert_eq!(
+            run(root, &[op, name, &format!("--{flag}"), number]),
+            expected
+        );
+    }
+    let bytes = fs::read(root.join("build.log")).unwrap();
+    let out = cmd(
+        root,
+        &[
+            "edit",
+            "build.log",
+            "--line",
+            "1",
+            "--text",
+            "changed",
+            "--dry-run",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert_eq!(decode(&out, 2)["error"]["code"], "INVALID_ARGUMENT");
+    assert_eq!(fs::read(root.join("build.log")).unwrap(), bytes);
+}
+
+#[test]
+fn misplaced_directory_search_term_shows_the_full_pattern_without_guessing() {
+    let w = workspace();
+    for args in [
+        ["search", ".", "-g", "*.ini", "private-term"],
+        ["search", ".", "private-term", "-g", "*.ini"],
+    ] {
+        let v = decode(&cmd(w.path(), &args).output().unwrap(), 2);
+        let msg = v["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("search DIR -g GLOB -e TEXT") && !msg.contains("private-term"),
+            "{msg}"
+        );
+    }
+}

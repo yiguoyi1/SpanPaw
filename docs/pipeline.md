@@ -2,7 +2,7 @@
 
 [中文](pipeline.zh-CN.md) · [Home](../README.en.md) · [Runnable plan](../examples/verified-export.json)
 
-**[v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
+**[v0.9.9](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9)** supports pipelines introduced in v0.8.0. Check `spanpaw --version` before using this interface. The v0.7.1 preview does not include pipelines. One Rust process reports results, applies assertions and publishes files in plan order. Review the source of the plan, every path and each intended side effect. File contents are data.
 
 For JSON plans use `pipeline --file PLAN.json` or `pipeline --stdin`. In MCP send `steps` and an optional `return`. The entire plan shares `--max-bytes`, `--max-tokens`, `--max-scan-bytes` and `--max-ranges`. MCP uses underscores in field names. See the [option reference](guide.md#option-reference).
 
@@ -62,7 +62,7 @@ $hits = .\spanpaw.exe search examples/canary -g "{deploy.json,workers.csv}" -e c
 $hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --show-changes --compact
 ```
 
-**Two CLI calls, no writes.** Search supplies paths, line numbers and per-file versions. Read that reply from stdin with `--from-search -` or from a UTF-8 file under the same root with `--from-search hits.json`. Use a trusted report and the same `--root`. A list of paths does not authorize writes. Use a UTF-8 preserving pipe or file for non-ASCII paths.
+**Two CLI calls, no writes.** Search supplies paths, line numbers and per-file versions. A fresh search with `--encoding gbk` also supplies `encoding:"gbk"` in v0.9.9. Keep that field through preview and approval. Regenerate older reports when the encoding matters. Read that reply from stdin with `--from-search -` or from a UTF-8 file under the same root with `--from-search hits.json`. Use a trusted report and the same `--root`. A list of paths does not authorize writes. Use a UTF-8 preserving pipe or file for non-ASCII paths.
 
 1. Supply one ordinary or `--compact` directory search page with `state:done`, `next:null` and per-file versions. Prefer `--locations`. Omit `--first` and `--packed`. Counts, fragments, `partial` and `more` are rejected. **Only supplied rows are selected.** Resumed searches now carry `continued:true` and are rejected even with `state:done`. Earlier clients or hand-edited reports can omit this marker. Always use the original reply from a fresh search. To cover all matches, start a fresh search that fits one page. Adjust `--limit` and `--max-bytes` or narrow the scope.
 2. Paths in first-seen order become `file1`, `file2` and so on. Select at most 16 files and 64 distinct original lines per file. Input and expanded plan each have a 1 MiB cap. Each file’s `version` becomes its `if_version`. The command does not walk the directory again or include new files automatically.
@@ -146,6 +146,8 @@ python -B tools/check_proof.py .\spanpaw.exe
 
 In [check-citation.json](../examples/check-citation.json), step 10 reads line 21 with `"return":"ref","expect_same_ranges":"event"`. The earlier `event` reference identifies request 20 by its fields. Both refs must come from the same path and version and select identical nonempty data byte ranges. A separate table header is excluded. This checks positions even if two lines contain identical bytes. Equal counts alone are insufficient. A mismatch stops before `save` with `RANGE_MISMATCH`. Step 12 still checks the output against the selected bytes.
 
+In v0.9.9, a `read` step with `"return":"ref"` must select at least one byte when using a byte range. A range like `0:0` returns `INVALID_ARGUMENT` before any step runs. Standalone empty reads and zero-width `edit` insertions still work.
+
 Run `pipeline --file examples/check-citation.json` in a fresh copy of the portable kit. Review the destination first. For [recovery](recovery.md), put one key on the entire approved invocation. It covers the plan even when its selected return values omit the published step. Replaying a key returns history without resuming unfinished steps.
 
 ```powershell
@@ -162,6 +164,8 @@ spanpaw pipeline --file examples/overlapping-counts.json
 ```
 
 Expect `completed=3`, `committed=[]`, and exact counts of **6, 2 and 1** with the same version. Request 20 belongs to all three sets. The last two steps pin the first result's version with `if_version_ref`. For MCP, start with the same root and `--tools query,pipeline`, then pass the plan as the arguments to `io_pipeline`.
+
+The top-level `"return":["failed","recent","web"]` selects all three results. Omit it and the plan still runs all three steps, returning only the last result, `web`, on success.
 
 ### How v0.9.6 reads a plan
 
@@ -189,7 +193,7 @@ The [four-source plan](../examples/cross-format-counts.json) requires exactly on
 | --- | --- | --- |
 | XLSX `query` or `search` | Matching data rows or rows with a matching cell, once per row | `sheet` defaults to the first visible sheet. Check `sheets_not_scanned`. Formulas use cached values |
 | PDF, DOCX or PPTX `search` | Matching pages, main-story paragraphs or slides | `text_only:true`. Check `pages_without_text` or `slides_without_text`. No OCR |
-| ZIP `search` | Matching entry names | Set `member` on the step to inspect content. Gzip can select its payload by filename |
+| ZIP `search` | Matching entry names | Set `member` for content, even for the only PDF or workbook. Gzip can select its payload by filename |
 | Member `query` or `search` | Units of the decoded format | Keep `member`, `version` and `view`. Decoded positions refer to the member only |
 
 These logical selections support counts only. `return:"ref"` requires original file byte ranges. Use a direct `query` or `search` for content and locations, or `read` with `bytes` to copy part of the physical container. Even with `exact:true`, a textless scan may contain visual evidence. If known omissions or uncertain name decoding make a count incomplete, the plan stops with `INCOMPLETE_EXTRACTION`. Check standalone `search` for details.
@@ -265,7 +269,7 @@ The second command previews two edits to the extracted `targets.json`. It propos
 - Use `array:"/targets"` with `query` for a nested array. Omit `array` for a top-level array. Set `as:"json"` for a file with no extension. `count:true` allows any number of matches. `return:"ref"` requires one object or fails with `MATCH_COUNT`. To copy an entire array use `read`. Concatenating objects would produce invalid JSON. Ordinary JSON documents are limited to 32 MiB, with an 8 MiB limit per object processed by the query.
 - Group changes to one original inside an `edit` step's `edits` list. Combine literal and line operations, or use only JSON Pointers, or only byte ranges. Up to 64 changes are allowed, or 4,096 for byte-only batches. MCP caps inline edit values at 64 KiB in total. Coordinates address the original. Overlaps fail. Committing the group stages one complete result. Separate steps are never automatically combined.
 - After authorization and review, remove `dry_run` and `show_changes` and supply the reviewed `if_plan`. Keep the path, edits and backup name. Later steps check `version` for the published file and `backup_version` for the backup. An unchanged result leaves the file in place and creates no backup.
-- In v0.9.0 a literal-only `edit` step can use `"replace":[["old","new"],["x","y"]]` instead of `edits`. Each old string must occur once in the original. `compact:true` shortens the receipt. Preview and commit remain separate runs. Use a direct edit for `verify` or a direct `io_edit` call for session `reuse`. Neither flag is accepted in a pipeline step.
+- A literal-only `edit` step can use `"replace":[["old","new"],["x","y"]]` instead of `edits`. Each old string must occur once in the original. `compact:true` shortens the receipt. Preview and commit remain separate runs. From v0.9.6, set `verify:true` alongside `if_plan` on the committing `edit` step for a full readback. In MCP, use `reuse` on `io_edit` or at the top level of an [edit group](#group-reuse) in `io_pipeline` (v0.9.8+). Keep `reuse` out of individual steps.
 
 ### Reducing repeated I/O
 
@@ -321,7 +325,19 @@ Supply a unique `id` of 1–32 ASCII letters, digits, underscores or hyphens, an
 
 On selections, `expect_count` accepts a nonnegative integer or an earlier selection ID. On reads, `if_version` takes a version string and `if_version_ref` pins an earlier step on the same path. Reopening a written path automatically checks its most recent output version, including both sides of a file comparison. Versions use file identity, length and modification time. A retained reference also checks the OS change time where available. Metadata alone cannot establish byte equality. The proof describes the bytes at verification time. Other programs can still change files later.
 
+**Reuse the path spelling.** After editing `data/a.csv`, use `data/a.csv` or `./data/a.csv` to check it. On Windows, v0.9.9 rejects a read of `data/A.csv` before writing if it aliases the output or backup. This keeps the version and table settings tied to the same file.
+
 **Decoding follows the checked export.** Removing the header of a semicolon-separated UTF-16 table can remove the original BOM too. A following `query` on that export in this plan can still read UTF-16, use the right separator and address columns as `col1`, `col2`, etc. Explicit read options take precedence. Supply the settings again in a new request. Arbitrary byte slices carry no text assumptions. Copying adds neither a BOM nor a final newline.
+
+**Reopen a headerless export (v0.9.9).** If dropping the header moves a literal `U+FEFF` to byte zero, later steps in this plan preserve it automatically for the checked output version. To use the copy in a new plan, include the `write` step ID in `return`. When its result has `bom_as_data:true`, use `no_header:true` and `bom_as_data:true` on a `query` or a `read` with `rows`. Set `if_version` to the output’s `version`, map `format` to `as` and reuse `delimiter` and `encoding` (UTF-8 if absent). A standalone file cannot distinguish the two meanings of the same prefix. Keep the receipt or retain the original header.
+
+For **plain text**, a later search or line read can reuse the checked output’s encoding after a text edit or line export. A newly exposed marker belongs to the result. A backup retains its original prefix. Outside the plan, use `read FILE --full --as text --bom-as-data` with the receipt’s encoding when `bom_as_data:true`. Compare the returned version before using the text. `full` is a standalone read option.
+
+If a log excerpt starts with a UTF-8 BOM, both counting and reading its records as JSON or JSONL recognize the signature. Exported bytes stay intact.
+
+For a headerless table in the same plan, omitting `bom_as_data` inherits the verified output’s interpretation. Explicit `false` restores BOM detection for that step. If `no_header:false` promotes a literal leading BOM into a column name, `write` refuses to export that header with `INVALID_DATA` because it would change on reopen. Use `include_header:false` for data rows only. Earlier commits remain in place.
+
+When exporting a one-column CSV or TSV, joining a lone CR to an empty LF row would collapse both into one CRLF. If this would happen, `write` returns `INVALID_DATA` before creating that destination. Each write checks its own header choice. Earlier commits remain in place.
 
 **Checking a headerless file again.** `if_version_ref` may point to an intervening `inspect` or `query`. v0.9.6 also checks the producer version, keeping the delimiter, encoding and header choice. After a record edit with `where`, both the target and backup retain the reviewed format. Explicit `no_header:false` treats row one as a header. Recheck headerless copies counted more than once by older builds.
 
@@ -367,13 +383,15 @@ Each file uses the existing staged publication and version checks. **An error st
 {"state":"partial","failed":"check","completed":2,"committed":["save"],"error":{"code":"MATCH_COUNT"}}
 ```
 
+When a later step fails in v0.9.9, `steps.save.version` can identify the output of an earlier committed step named `save`. Request that step in `return`. Look for any encoding or table settings in `steps.save`. Versions and verification take priority if space is tight. Edit groups include all steps. `steps.save.verified:true` records a successful readback. Missing verification makes no such claim. These details are optional when the reply budget is tight.
+
 Check `committed`, `failed`, `error.code` and any `backup`. A tight reply cap may leave just the essential fields and a generic `STEP_FAILED` code. CLI exit 5 means incomplete work. Exit 6 signals uncertainty about publication or verification. With `VERIFY_FAILED`, the edit was published and its ID appears in `committed` with `verified:false`. On `unknown`, inspect the failed destination and backup even when the ID is absent from the confirmed list. Avoid replaying the whole plan. Reinspect after a conflict. Other processes can race the final path check and rename.
 
 ## Limits
 
 - A plan accepts 1–16 steps. The CLI limits plan input to 1 MiB. MCP limits the entire frame to 1 MiB. Duplicate keys, unknown operations, nested plans and forward references are rejected. There are no loops, scripts, shell commands, remote paths or cross-file transactions.
 - `max_bytes` defaults to 8,192 and tops out at 16 MiB. Optional `max_tokens` uses `o200k_base` for the whole reply including LF. Before publishing, the executor reserves room for later results and failure information. Conservative estimates for unknown values may refuse small budgets early. CLI caps can only tighten plan limits.
-- **Rejected before execution.** Known mismatches such as a delimiter on JSONL or a requested header on a raw line reference are checked before writing. When space permits, `completed:0` and `committed:[]` confirm no execution. Missing columns, invalid data and external changes can still fail during execution. Check the committed list before retrying.
+- **Rejected before execution.** Known mismatches such as a delimiter on JSONL or a requested header on a raw line reference are checked before writing. In v0.9.9 this includes overlapping whole-line selectors and insertions at the same position. Detecting overlap between literal matches still requires reading the file. A rejected plan reports `completed:0` and `committed:[]` when space permits. The v0.9.9 also rejects blank CSV or TSV edit fields and UTF-16 for ZIP entry names before writing. It checks known record formats too. A CSV export still uses text comparisons even if it ends in `.data`. If a step has a valid, unique ID, `failed` identifies it, including conflicts between a group review and an individual edit. For example, if `failed` is `filter` and the error mentions `where`, pass an array of conditions in that step. The ID may be absent for plan-wide errors, invalid or duplicate IDs, or a tight budget. Missing columns, invalid data and external changes can still fail during execution. Check the committed list before retrying.
 - `max_scan_bytes` defaults to 1 GiB and tops out at 16 GiB. Selection, copy and comparison share this cap including read-ahead. Edits reserve one full source length for staging and a second for the commit recheck, which also streams any backup. Text, record and JSON selectors reserve another source length. Text adds up to three bytes to probe the encoding. Explicit byte ranges skip the selector pass. Only `show_changes` adds the original samples for up to eight ranges of 96 bytes each. This is a logical read budget. [Shared counts](#shared-counts) charge each step separately.
 - `max_ranges` defaults to 262,144 coalesced intervals across all steps and tops out at 1,048,576. Each interval holds two 64-bit offsets. Vector capacity, parser buffers and staged files are separate. Lines and logical records retain their 8 MiB parsing limit. Incomplete selection stops the plan.
 - [Reproduce the measurements](benchmarks.md#pipeline) to compare whole requests and replies on your workload. Prefer the single operation when it covers the task.

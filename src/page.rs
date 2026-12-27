@@ -143,6 +143,7 @@ impl std::io::Write for Window {
     }
 }
 
+#[derive(Clone)]
 pub struct Page {
     base: Value,
     empty_len: usize,
@@ -170,6 +171,14 @@ pub(crate) struct Collected {
     positions: Vec<(Pos, usize)>,
     items: Window,
     end: End,
+}
+
+impl Collected {
+    /// Charge item bytes beyond a file's fair share to the entire batch,
+    /// even when those items do not form a complete page.
+    pub(crate) fn extra_bytes(&self, share: Budget) -> usize {
+        self.items.size.saturating_sub(share.encoded_limit())
+    }
 }
 
 impl Page {
@@ -234,6 +243,10 @@ impl Page {
             first_only,
             limit: req.item_limit() as usize,
         };
+        // Naming the same member explicitly does not change the selection.
+        if req.inferred_member_name {
+            page.annotate(json!({"name_encoding_inferred":true}));
+        }
         if let Some(cursor) = req.s("cursor") {
             let pos = page.parse(cursor)?;
             page.resume = Some(pos);
@@ -406,7 +419,11 @@ impl Page {
         let mut body = self.envelope(if exact { End::Done } else { End::Partial });
         body["count"] = total.into();
         body["exact"] = exact.into();
-        self.budget.pack(body)
+        self.pack_summary(body)
+    }
+
+    fn pack_summary(&self, body: Value) -> Result<Payload> {
+        self.pack_page(body, &[], None).ok_or_else(Fault::budget)
     }
 
     fn layout(&self) -> Layout<'_> {
@@ -507,14 +524,51 @@ impl Page {
         })
     }
 
+    pub(crate) fn with_budget(mut self, budget: Budget) -> Self {
+        self.budget = budget;
+        self
+    }
+
     pub(crate) fn finish(&self, collected: Collected) -> Result<Payload> {
+        self.pack_window(&collected)
+    }
+
+    /// Keep the ordinary page. A batch can also try a complete result from
+    /// the same bytes, without another scan or another round of pagination.
+    pub(crate) fn finish_batch(
+        mut self,
+        hits: Collected,
+        share: Budget,
+    ) -> (Result<Payload>, Option<Payload>) {
+        let ceiling = std::mem::replace(&mut self.budget, share);
+        let page = self.pack_window(&hits);
+        let clipped = match &page {
+            Ok(p) => p.next().is_some(),
+            Err(e) => e.code == "BUDGET_TOO_SMALL",
+        };
+        if !clipped
+            || !matches!(hits.end, End::Done)
+            || (ceiling.bytes == share.bytes && ceiling.tokens == share.tokens)
+        {
+            return (page, None);
+        }
+        self.budget = ceiling;
+        let whole = if hits.first.is_none() {
+            self.pack_summary(self.envelope(End::Done)).ok()
+        } else {
+            self.try_items(End::Done, &hits.items, hits.items.size, None)
+        };
+        (page, whole)
+    }
+
+    fn pack_window(&self, collected: &Collected) -> Result<Payload> {
         let Collected {
-            first,
+            ref first,
             count,
-            positions,
-            items,
+            ref positions,
+            ref items,
             end,
-        } = collected;
+        } = *collected;
         let offset = self.resume.map_or(0, |p| p.fragment);
         let Some(first) = first else {
             if self.resume.is_some() && matches!(end, End::Done) {
@@ -524,10 +578,10 @@ impl Page {
             if let Some(first) = envelope.get_mut("first_line") {
                 *first = Value::Null;
             }
-            return self.budget.pack(envelope);
+            return self.pack_summary(envelope);
         };
         if offset == 0 {
-            if let Some(mut body) = self.try_items(end, &items, items.size, None) {
+            if let Some(mut body) = self.try_items(end, items, items.size, None) {
                 if count == self.limit {
                     body.mark_item_limit();
                 }
@@ -542,7 +596,7 @@ impl Page {
             let mut n = high - 1;
             while low + 1 < high {
                 let body = positions.get(n).and_then(|&(pos, len)| {
-                    self.try_items(self.more(pos), &items, len, Some(&mut prefix))
+                    self.try_items(self.more(pos), items, len, Some(&mut prefix))
                 });
                 if body.is_some() {
                     best = body;
@@ -557,7 +611,17 @@ impl Page {
             }
         }
         let after = positions.get(1).map_or(end, |&(pos, _)| self.more(pos));
-        self.fragment(positions[0].0, &first, offset, after)
+        // A tiny but valid fragment can cost hundreds of round trips if
+        // every page repeats the optional ZIP listing details.
+        let mut lean;
+        let page = if self.base["names_only"] == true {
+            lean = self.clone();
+            crate::archive::omit_listing_details(&mut lean.base);
+            &lean
+        } else {
+            self
+        };
+        page.fragment(positions[0].0, first, offset, after)
     }
 
     fn try_items(
@@ -570,18 +634,41 @@ impl Page {
         if size > items.cap {
             return None;
         }
-        let envelope = self.envelope(end);
-        let mut body = envelope.to_string();
-        if body.len() + size > self.budget.encoded_limit() {
-            return None;
+        self.pack_page(self.envelope(end), &items.data[..size - 1], prefix)
+    }
+
+    fn pack_page(
+        &self,
+        mut envelope: Value,
+        items: &[u8],
+        mut prefix: Option<&mut Prefix>,
+    ) -> Option<Payload> {
+        let mut fit = |fields: &Value| {
+            let mut body = fields.to_string();
+            if !items.is_empty() {
+                if body.len() + items.len() >= self.budget.encoded_limit() {
+                    return None; // Reserve the final LF.
+                }
+                // Only splice complete, previously serialized JSON values into the
+                // envelope's own empty array. Quotes inside strings are escaped.
+                const SLOT: &str = r#""items":[]"#;
+                let at = body.find(SLOT).expect("items array") + SLOT.len() - 1;
+                body.insert_str(
+                    at,
+                    std::str::from_utf8(items).expect("complete item prefix"),
+                );
+            }
+            self.budget
+                .pack_encoded(body, fields, prefix.as_deref_mut())
+        };
+        loop {
+            if let Some(payload) = fit(&envelope) {
+                return Some(payload);
+            }
+            if !crate::archive::trim_listing(&mut envelope) {
+                return None;
+            }
         }
-        // Only splice complete, previously serialized JSON values into the
-        // envelope's own empty array. Quotes inside strings are escaped.
-        const SLOT: &str = r#""items":[]"#;
-        let at = body.find(SLOT).expect("items array") + SLOT.len() - 1;
-        let encoded = std::str::from_utf8(&items.data[..size - 1]).expect("complete item prefix");
-        body.insert_str(at, encoded);
-        self.budget.pack_encoded(body, &envelope, prefix)
     }
 
     fn fragment(&self, mut pos: Pos, item: &Item, offset: u64, after: End) -> Result<Payload> {

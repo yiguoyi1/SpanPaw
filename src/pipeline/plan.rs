@@ -1,6 +1,7 @@
 //! Validate the entire, closed set of instructions before opening a stage.
 //! All references become backwards indices; no user data becomes an instruction.
 use super::logical::Logical;
+pub(super) use crate::scope::same_path;
 use crate::{
     contract::{Op, Request},
     error::{Fault, Result},
@@ -33,6 +34,7 @@ pub(super) struct Step {
     pub keep: bool,
     pub for_copy: bool,
     pub explicit_header: bool,
+    bom_as_data: Option<bool>,
     pub layout_from: Option<Version>,
     records: Option<RecordHint>,
     pub selected: bool,
@@ -78,9 +80,7 @@ fn record_hint(
     crate::source::validate_table(req, kind.unwrap_or_default())?;
     let Some(kind) = kind else { return Ok(None) };
     if req.op == Op::Read && kind == "json" {
-        return Err(Fault::arg(
-            "Use path for a JSON node, or query with array for a count or one matching object.",
-        ));
+        return Err(req.json_rows_error());
     }
     let table = matches!(kind, "csv" | "tsv");
     if table && req.args.contains_key("pointers") {
@@ -112,9 +112,29 @@ impl Version {
     }
 }
 impl Step {
-    // A record edit leaves the table dialect and encoding intact.
-    // Byte edits and arbitrary text replacements make no such promise.
+    pub(super) fn starts_in_data(&self, inherited: bool) -> bool {
+        // A text slice may start at the signature of an embedded JSON file.
+        // JSON has no unquoted first field where a literal BOM could belong.
+        if self
+            .records
+            .is_some_and(|r| matches!(r.kind, "jsonl" | "json"))
+        {
+            return false;
+        }
+        self.bom_as_data.unwrap_or(inherited)
+    }
+
+    pub(super) fn headerless_table(&self) -> bool {
+        self.records
+            .is_some_and(|r| !r.header && matches!(r.kind, "csv" | "tsv"))
+    }
+
+    // A text edit preserves encoding, a record edit also preserves the
+    // dialect. Byte edits make neither promise.
     pub(super) fn edited_layout(&self) -> Option<crate::spans::Reopen> {
+        if matches!(self.edit_scan, Some(crate::transfer::edit::EditScan::Text)) {
+            return Some(crate::spans::Reopen::for_text(self.req.encoding));
+        }
         if self.req.op != Op::Edit || !self.req.args.contains_key("where") {
             return None;
         }
@@ -165,17 +185,6 @@ fn limit(args: &mut Args, key: &str, default: u64, max: u64) -> Result<u64> {
         .filter(|v| (1..=max).contains(v))
         .ok_or_else(|| Fault::arg(format!("Use {key} between 1 and {max}.")))
 }
-// Match the lexical paths used by Scope. A leading ./ must not break
-// version pinning. Keep case and leave all authorization to Scope.
-pub(super) fn same_path(a: &str, b: &str) -> bool {
-    fn parts(s: &str) -> impl Iterator<Item = Component<'_>> {
-        Path::new(s)
-            .components()
-            .filter(|c| *c != Component::CurDir)
-    }
-    parts(a).eq(parts(b))
-}
-
 fn version_for(index: usize, step: &Step, name: &str) -> Option<Version> {
     if same_path(step.req.resource(), name) {
         Some(Version::Step(index))
@@ -207,6 +216,20 @@ fn path(paths: &Preflight<'_>, name: &str, write: bool, steps: &[Step]) -> Resul
         // A previous create may not exist yet. The executor still checks
         // the actual name and open handle for each use.
         return Ok(None);
+    }
+    // An alias of an edited file can exist already. Opening it as an
+    // independent input would discard its version guard and table layout.
+    #[cfg(windows)]
+    if !write {
+        for prior in steps.iter().filter(|s| s.publishes()) {
+            for output in std::iter::once(prior.req.resource()).chain(prior.req.s("backup")) {
+                if paths.scope.output_conflict(output, name)? {
+                    return Err(Fault::arg(
+                        "Use the same path spelling as the earlier output or backup.",
+                    ));
+                }
+            }
+        }
     }
     paths.check(name, write)
 }
@@ -242,20 +265,41 @@ fn step_options(op: Op, id: &str, args: &Args) -> Result<()> {
     Ok(())
 }
 
+// Scope step attribution to plan validation. Global options and malformed
+// or duplicate ids do not identify a unique instruction.
+#[derive(Debug)]
+pub(super) struct Rejection {
+    pub error: Box<Fault>,
+    pub failed: Option<String>,
+}
+
+impl From<Fault> for Rejection {
+    fn from(error: Fault) -> Self {
+        Self {
+            error: Box::new(error),
+            failed: None,
+        }
+    }
+}
+
 impl Plan {
-    pub fn parse(mut args: Args, scope: &Scope, allowed: &[Op]) -> Result<Self> {
+    pub fn parse(
+        mut args: Args,
+        scope: &Scope,
+        allowed: &[Op],
+    ) -> std::result::Result<Self, Rejection> {
         let raw = args
             .remove("steps")
             .ok_or_else(|| Fault::arg("Missing steps."))?;
         let Value::Array(raw) = raw else {
-            return Err(Fault::arg("Expected steps array."));
+            return Err(Fault::arg("Expected steps array.").into());
         };
         if !(1..=MAX_STEPS).contains(&raw.len()) {
-            return Err(Fault::arg("Use 1 to 16 steps."));
+            return Err(Fault::arg("Use 1 to 16 steps.").into());
         }
         for key in ["max_bytes", "max_tokens"] {
             if args.remove(key).is_some_and(|v| !v.is_u64()) {
-                return Err(Fault::arg("Expected nonnegative integer budgets."));
+                return Err(Fault::arg("Expected nonnegative integer budgets.").into());
             }
         }
         let scan = Scan::new(Some(limit(
@@ -272,12 +316,19 @@ impl Plan {
             .unwrap_or(false);
         let returned = args.remove("return");
         if !args.is_empty() {
-            return Err(Fault::arg("Unknown pipeline option."));
+            return Err(Fault::arg("Unknown pipeline option.").into());
         }
         let paths = scope.preflight()?;
         let mut steps = Vec::with_capacity(raw.len());
-        for raw in raw {
-            let step = step(object(raw)?, &paths, allowed, &steps)?;
+        let mut pending = raw.into_iter();
+        while let Some(raw) = pending.next() {
+            let mut args = object(raw)?;
+            let id = step_id(&mut args, &steps)?;
+            let step = step(args, &id, &paths, allowed, &steps).map_err(|error| Rejection {
+                error: Box::new(error),
+                // step_id checked earlier steps. Only scan the tail on error.
+                failed: (!pending.as_slice().iter().any(|s| s["id"] == id)).then_some(id),
+            })?;
             if step.req.op == Op::Write {
                 steps[step.from.expect("validated write reference")].for_copy = true;
             }
@@ -289,23 +340,19 @@ impl Plan {
                 for id in ids {
                     let i = index(&steps, id)?;
                     if steps[i].selected {
-                        return Err(Fault::arg("Duplicate result id."));
+                        return Err(Fault::arg("Duplicate result id.").into());
                     }
                     steps[i].selected = true;
                 }
             }
-            _ => {
-                return Err(Fault::arg(
-                    "return must list one or more distinct step ids.",
-                ))
-            }
+            _ => return Err(Fault::arg("return must list one or more distinct step ids.").into()),
         }
         let commits = steps.iter().any(Step::publishes);
         for step in &steps {
             if step.req.args.contains_key("dry_run") && (!step.selected || commits) {
-                return Err(Fault::arg(
-                    "Return all previews. Submit commits in a separate plan.",
-                ));
+                return Err(
+                    Fault::arg("Return all previews. Submit commits in a separate plan.").into(),
+                );
             }
         }
         Ok(Self {
@@ -318,19 +365,32 @@ impl Plan {
     }
 }
 
-fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -> Result<Step> {
-    let scope = paths.scope;
-    let id = string(args.remove("id").unwrap_or_default())?;
-    if id.len() > 32
-        || !id
+pub(super) fn valid_step_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        || steps.iter().any(|s| s.id == id)
-    {
+}
+
+fn step_id(args: &mut Args, steps: &[Step]) -> Result<String> {
+    let id = string(args.remove("id").unwrap_or_default())?;
+    if !valid_step_id(&id) || steps.iter().any(|s| s.id == id) {
         return Err(Fault::arg(
             "Use distinct ids of 1 to 32 ASCII letters, digits, _ or -.",
         ));
     }
+    Ok(id)
+}
+
+fn step(
+    mut args: Args,
+    id: &str,
+    paths: &Preflight<'_>,
+    allowed: &[Op],
+    steps: &[Step],
+) -> Result<Step> {
+    let scope = paths.scope;
     let op = args
         .remove("op")
         .as_ref()
@@ -344,7 +404,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     {
         return Err(Fault::denied());
     }
-    step_options(op, &id, &args)?;
+    step_options(op, id, &args)?;
     let keep = match args.remove("return") {
         None => false,
         Some(v) if v == "ref" => true,
@@ -388,18 +448,19 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
             ));
         }
     }
+    let invalid_count =
+        || Fault::arg("expect_count needs a nonnegative integer or an earlier selection id.");
     let expected = match args.remove("expect_count") {
         None => None,
-        Some(v) if v.is_u64() => Some(Count::Literal(v.as_u64().unwrap())),
-        Some(v) => {
+        Some(Value::Number(n)) => Some(Count::Literal(n.as_u64().ok_or_else(invalid_count)?)),
+        Some(v) if v.as_str().is_some_and(|s| !s.is_empty()) => {
             let i = index(steps, v)?;
             if !matches!(steps[i].req.op, Op::Read | Op::Query | Op::Search) {
-                return Err(Fault::arg(
-                    "expect_count needs an integer or an earlier selection id.",
-                ));
+                return Err(invalid_count());
             }
             Some(Count::Step(i))
         }
+        _ => return Err(invalid_count()),
     };
     // A literal edit guard must reach Destination and the group binding.
     // Read dependencies are resolved separately by the execution plan.
@@ -426,8 +487,10 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         }
         _ => return Err(Fault::arg("Choose one version guard.")),
     };
+    // Switch normalization drops false, which must still override an inherited layout.
     let explicit_header = args.contains_key("no_header");
-    let mut req = Request::parse(op, args, scope.mcp)?;
+    let bom_as_data = args.get("bom_as_data").and_then(Value::as_bool);
+    let mut req = Request::parse_step(op, args, scope.mcp.then_some(scope.surface))?;
     // Automatically verify a previous output when a later step reopens
     // the same path. Never turn a preceding read into an edit credential.
     // A version guard and the output that carries the format have different
@@ -443,7 +506,17 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
                 })
         })
         .cloned();
-    let origin = layout_from.as_ref().and_then(Version::producer);
+    // A literal edit can replace a header. Do not infer a record schema
+    // or bypass normal format checks from that operation.
+    let origin = layout_from
+        .as_ref()
+        .and_then(Version::producer)
+        .filter(|&i| {
+            !matches!(
+                steps[i].edit_scan,
+                Some(crate::transfer::edit::EditScan::Text)
+            )
+        });
     let version = if matches!(op, Op::Write | Op::Edit) {
         None
     } else {
@@ -478,12 +551,20 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
     } else {
         record_hint(&req, origin.and_then(|i| steps[i].records), explicit_header)?
     };
-    let logical = Logical::classify(&req, keep, &id, inherited)?;
+    let logical = Logical::classify(&req, keep, id, inherited)?;
     let guard_member = Logical::guard_member(logical, &req, version.as_ref(), steps)?;
-    if op == Op::Read && (!keep || req.selection()?.is_none()) {
-        return Err(Fault::arg(
-            "Read requires return:ref and one bytes, lines, rows or path selector.",
-        ));
+    if op == Op::Read {
+        let Some((view, span)) = req.selection()?.filter(|_| keep) else {
+            return Err(Fault::arg(
+                "Read requires return:ref and one bytes, lines, rows or path selector.",
+            ));
+        };
+        // A reference promises data. Equal offsets remain valid for edit insertions.
+        if view == "bytes" && span.start == span.end {
+            return Err(Fault::arg(
+                "Pipeline byte references must be nonempty. Use 0:1 for the first byte.",
+            ));
+        }
     }
     if let Some(kind) = req.s("as") {
         let valid = match op {
@@ -498,12 +579,20 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
             ));
         }
     }
-    for selector in ["array", "path"] {
-        if let Some(ptr) = req.s(selector) {
-            crate::query::validate_pointer(ptr)?;
-        }
+    if let Some(ptr) = req.s("path") {
+        crate::query::validate_pointer(ptr)?;
     }
-    crate::query::validate_predicates(&req)?;
+    // A direct query accepts an empty filter. A plan, which may publish
+    // the selection, requires an explicit condition or no where key.
+    if req
+        .args
+        .get("where")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        return Err(Fault::arg("Supply at least one condition with where."));
+    }
+    crate::query::validate_predicates(&req, records.map(|r| r.kind))?;
     if keep {
         req.retain_spans();
     }
@@ -525,17 +614,20 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
             req.s("backup")
         };
         if let Some(name) = created {
-            if (op == Op::Edit && same_path(name, req.resource()))
-                || steps.iter().any(|prior| {
-                    prior.publishes()
-                        && (same_path(name, prior.req.resource())
-                            || prior
-                                .req
-                                .s("backup")
-                                .is_some_and(|old| same_path(name, old)))
-                })
-            {
-                return Err(Fault::arg("Choose distinct create and backup paths."));
+            let distinct = |other: &str| {
+                if scope.output_conflict(name, other)? {
+                    return Err(Fault::arg("Choose distinct create and backup paths."));
+                }
+                Ok(())
+            };
+            if op == Op::Edit {
+                distinct(req.resource())?;
+            }
+            for prior in steps.iter().filter(|step| step.publishes()) {
+                distinct(prior.req.resource())?;
+                if let Some(backup) = prior.req.s("backup") {
+                    distinct(backup)?;
+                }
             }
         }
     }
@@ -558,7 +650,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         path(paths, other, false, steps)?;
     }
     Ok(Step {
-        id,
+        id: id.to_owned(),
         req,
         size_hint,
         logical,
@@ -566,6 +658,7 @@ fn step(mut args: Args, paths: &Preflight<'_>, allowed: &[Op], steps: &[Step]) -
         keep,
         for_copy: false,
         explicit_header,
+        bom_as_data,
         layout_from,
         records,
         selected: false,

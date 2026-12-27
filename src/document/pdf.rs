@@ -13,6 +13,7 @@ use crate::{
 use layout::{number, Cursor, Matrix, Pen, State};
 use lopdf::{content::Content, Dictionary, Document, Encoding, Object, ObjectId};
 use metrics::Metrics;
+pub(super) use metrics::HELVETICA;
 use std::{collections::HashMap, ptr, rc::Rc};
 
 const MAX_FORM_DEPTH: usize = 32;

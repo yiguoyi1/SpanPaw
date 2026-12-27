@@ -18,6 +18,76 @@ fn reject(p: &Path, args: &[&str], exit: i32, code: &str) {
     assert_eq!(v["committed"], false, "{v}");
 }
 
+#[cfg(windows)]
+#[test]
+fn sharing_violation_reports_a_busy_file_without_claiming_the_version_changed() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    let tmp = workspace();
+    let root = tmp.path();
+    let path = root.join("busy.txt");
+    fs::write(&path, b"one\n").unwrap();
+    let mut args = vec!["edit", "busy.txt", "--old", "one", "--new", "two"];
+    args.push("--dry-run");
+    let preview = run(root, &args);
+    args.pop();
+    args.extend(["--if-plan", preview["plan"].as_str().unwrap(), "--verify"]);
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&path)
+        .unwrap();
+    let blocked = decode(&cmd(root, &args).output().unwrap(), 4);
+    assert_eq!(blocked["committed"], false);
+    assert_eq!(blocked["error"]["code"], "VERSION_CONFLICT");
+    let message = blocked["error"]["message"].as_str().unwrap();
+    assert!(message.contains("in use"), "{message}");
+    assert_eq!(fs::read(&path).unwrap(), b"one\n");
+    drop(handle);
+    let result = run(root, &args);
+    assert_eq!(result["verified"], true);
+    assert_eq!(fs::read(path).unwrap(), b"two\n");
+}
+
+#[cfg(windows)]
+#[test]
+fn sharing_violation_at_install_keeps_the_backup_and_reports_the_busy_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let (tmp, _) = setup("busy.txt", b"red\n");
+    let root = tmp.path();
+    let mut args = vec![
+        "edit",
+        "busy.txt",
+        "--old",
+        "red",
+        "--new",
+        "blue",
+        "--backup",
+        "busy.bak",
+        "--dry-run",
+    ];
+    let pre = run(root, &args);
+    args.pop();
+    args.extend(["--if-plan", pre["plan"].as_str().unwrap(), "--verify"]);
+    let _open = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(root.join("busy.txt"))
+        .unwrap();
+    let denied = decode(&cmd(root, &args).output().unwrap(), 4);
+    assert_eq!(denied["error"]["code"], "VERSION_CONFLICT");
+    assert!(denied["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("in use"));
+    assert_eq!(denied["committed"], false);
+    assert_eq!(denied["backup"], "busy.bak");
+    assert_eq!(fs::read(root.join("busy.txt")).unwrap(), b"red\n");
+    assert_eq!(fs::read(root.join("busy.bak")).unwrap(), b"red\n");
+}
+
 #[test]
 fn review_exact_ranges_without_leaking_values_then_apply_once() {
     let source = "\u{feff}机密=abcd\r\nport=8080\r\nend";
@@ -848,4 +918,132 @@ fn structured_edits_keep_the_result_within_the_json_reader_limit() {
         assert_eq!(fs::read(p.join("doc.json")).unwrap(), data);
         assert!(!p.join("before").exists());
     }
+}
+
+#[cfg(windows)]
+fn set_fixture_attributes(path: &Path, flags: u32) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::SetFileAttributesW;
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the test path is terminated and live through the call.
+    assert_ne!(unsafe { SetFileAttributesW(wide.as_ptr(), flags) }, 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_edits_and_backups_preserve_file_indexing_independently_of_parent() {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL as NORMAL, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED as EXCLUDED,
+    };
+    let excluded = |p: &Path| fs::metadata(p).unwrap().file_attributes() & EXCLUDED != 0;
+    for parent in [NORMAL, EXCLUDED] {
+        for original in [NORMAL, EXCLUDED] {
+            let w = workspace();
+            let root = w.path();
+            set_fixture_attributes(root, parent);
+            let target = root.join("config.ini");
+            fs::write(&target, b"port=8080\n").unwrap();
+            set_fixture_attributes(&target, original);
+            let expected = original == EXCLUDED;
+            assert_eq!(excluded(root), parent == EXCLUDED);
+            assert_eq!(excluded(&target), expected);
+            let mut edit = vec![
+                "edit",
+                "config.ini",
+                "--old",
+                "8080",
+                "--new",
+                "9090",
+                "--backup",
+                "saved.ini",
+                "--dry-run",
+            ];
+            let preview = run(root, &edit);
+            assert_eq!(preview["committed"], false);
+            assert!(!root.join("saved.ini").exists());
+            assert_eq!(excluded(&target), expected);
+            assert_eq!(fs::read(&target).unwrap(), b"port=8080\n");
+            edit.pop();
+            edit.extend(["--if-plan", preview["plan"].as_str().unwrap(), "--verify"]);
+            let receipt = run(root, &edit);
+            assert_eq!(receipt["verified"], true);
+            assert_eq!(receipt["committed"], true);
+            assert_eq!(fs::read(&target).unwrap(), b"port=9090\n");
+            assert_eq!(fs::read(root.join("saved.ini")).unwrap(), b"port=8080\n");
+            assert_eq!(
+                excluded(&target),
+                expected,
+                "parent={parent}, file={original}"
+            );
+            assert_eq!(excluded(&root.join("saved.ini")), expected);
+            assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_unindexed_does_not_grant_permission_to_discard_other_metadata() {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    };
+    let w = workspace();
+    let root = w.path();
+    fs::write(root.join("hidden"), b"").unwrap();
+    set_fixture_attributes(
+        &root.join("hidden"),
+        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+    );
+    reject(
+        root,
+        &[
+            "write",
+            "hidden",
+            "--mode",
+            "append",
+            "--text",
+            "x",
+            "--dry-run",
+        ],
+        3,
+        "UNSUPPORTED",
+    );
+    assert!(fs::read(root.join("hidden")).unwrap().is_empty());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_inherited_exclusion_survives_create_and_both_append_strategies() {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NOT_CONTENT_INDEXED as EXCLUDED;
+    let w = workspace();
+    let root = w.path();
+    let dir = root.join("scratch");
+    fs::create_dir(&dir).unwrap();
+    set_fixture_attributes(&dir, EXCLUDED);
+    let file = dir.join("events.log");
+    let excluded = || fs::metadata(&file).unwrap().file_attributes() & EXCLUDED != 0;
+    let mut receipt = run(root, &["write", "scratch/events.log", "--text", "one\n"]);
+    assert!(excluded());
+    for strategy in ["staged", "direct"] {
+        receipt = run(
+            root,
+            &[
+                "write",
+                "scratch/events.log",
+                "--mode",
+                "append",
+                "--strategy",
+                strategy,
+                "--text",
+                "row\n",
+                "--if-version",
+                receipt["version"].as_str().unwrap(),
+            ],
+        );
+        assert_eq!(receipt["committed"], true);
+        assert!(excluded(), "{strategy}");
+    }
+    assert_eq!(fs::read(file).unwrap(), b"one\nrow\nrow\n");
 }

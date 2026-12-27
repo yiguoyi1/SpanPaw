@@ -5,7 +5,13 @@ use super::{
     xml::{self, Patch, Tag, X},
     Cells, Grid, Key, Rect,
 };
-use crate::error::{Fault, Result};
+use crate::{
+    error::{Fault, Result},
+    office::{
+        package::{Kind, Package},
+        xml::{rel_id, walk, Node, Ns},
+    },
+};
 use std::collections::BTreeSet;
 
 pub(super) fn workbook(xml: &[u8]) -> Result<Vec<u8>> {
@@ -244,7 +250,44 @@ impl Patcher {
     }
 }
 
+// A cell patch cannot also rewrite table column names, references or totals.
+// Consult only tables linked by the selected sheet, and only when changing cells.
+fn check_table(keys: &BTreeSet<Key>, part: &[u8]) -> Result<()> {
+    walk(part, Ns::Sheet, b"table", |depth, node| {
+        if let (1, Node::Start(t)) = (depth, node) {
+            let rect = Rect::parse(Some(&t.required(b"ref")?)).map_err(|_| bad())?;
+            let headers = t
+                .attr(b"headerRowCount")?
+                .map_or(Ok(1u64), |s| s.parse().map_err(|_| bad()))?;
+            let totals = t
+                .attr(b"totalsRowCount")?
+                .map_or(Ok(0u64), |s| s.parse().map_err(|_| bad()))?;
+            let height = rect.last - rect.first + 1;
+            if headers > height || totals > height - headers {
+                return Err(bad());
+            }
+            let hits = |from, end| {
+                keys.range((from, 0)..(end, 0))
+                    .any(|&(_, col)| (rect.left..=rect.right).contains(&col))
+            };
+            if hits(rect.first, rect.first + headers) {
+                return Err(Fault::unsupported(
+                    "Cannot edit an Excel table header as a cell. Rename the column with a spreadsheet editor to update structured references.",
+                ));
+            }
+            if hits(rect.last + 1 - totals, rect.last + 1) {
+                return Err(Fault::unsupported(
+                    "Cannot edit an Excel table totals row as cells. Use a spreadsheet editor to update the table's labels and formulas.",
+                ));
+            }
+        }
+        Ok(())
+    })
+}
+
 pub(super) fn sheet(
+    pkg: &mut Package,
+    path: &str,
     xml: &[u8],
     grid: Grid,
     active: bool,
@@ -256,8 +299,20 @@ pub(super) fn sheet(
     let mut cached = None;
     let mut seen = false;
     let mut protected_sheet = false;
-    xml::visit(xml, |parents, t, close, end| {
+    let mut tables = None;
+    xml::visit_parts(xml, false, |parents, t, close, end, resolver| {
         let parent = parents.last();
+        if !p.keys.is_empty()
+            && t.is(X, "tablePart")
+            && parent.is_some_and(|a| a.is(X, "tableParts"))
+        {
+            if tables.is_none() {
+                tables = Some(pkg.links(Kind::Tables(path))?);
+            }
+            let id = rel_id(&t.raw, resolver)?;
+            let table = tables.as_mut().ok_or_else(bad)?.take(&id)?;
+            check_table(&p.keys, &pkg.part(&table.path)?)?;
+        }
         let is_cell = parents.len() == 3
             && t.is(X, "c")
             && parents[2].is(X, "row")

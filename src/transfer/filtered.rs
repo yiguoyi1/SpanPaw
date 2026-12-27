@@ -2,11 +2,13 @@
 use super::Sink;
 use crate::{
     contract::{Request, Span},
+    delimited::RecordJoins,
     error::{Fault, Result},
     line_scan::LineScan,
     query::{Record, Records},
     scope::Scope,
     source::{self, Input},
+    spans::Reopen,
 };
 use memchr::memmem::Finder;
 use serde_json::{json, Value};
@@ -121,7 +123,7 @@ pub(super) fn deliver(
 ) -> Result<()> {
     if let Some(path) = req.s("path") {
         let doc = crate::query::document::Document::read(input)?;
-        let (start, raw) = doc.raw_node(path)?;
+        let (start, raw) = doc.raw_node(path, req)?;
         sink.send(raw)?;
         receipt["at"] = json!({"path":path,"start":start,"end":start+raw.len()});
         return Ok(());
@@ -130,8 +132,23 @@ pub(super) fn deliver(
     let expected =
         (!req.args.contains_key("all_matches")).then(|| req.num("expect_matches").unwrap_or(1));
     let include_header = req.args.contains_key("include_header");
+    let mut layout = Reopen::default();
+    let mut joins = RecordJoins::default();
     let mut records = if req.args.contains_key("where") || rows.is_some() {
-        let kind = input.format(req.s("from").expect("validated source"), req)?;
+        let source = req.s("from").expect("validated source");
+        if req.s("as").is_none() && crate::office::format(source) == Some("xlsx") {
+            return Err(Fault::unsupported(match req.mcp {
+                None => "Cannot copy XLSX rows as raw records. Use read --rows or query for values, or omit the selector to copy the workbook.",
+                Some(s) if s.has(crate::contract::Op::Read) => {
+                    "Cannot copy XLSX rows as raw records. Use io_read with rows for values."
+                }
+                Some(s) if s.has(crate::contract::Op::Query) => {
+                    "Cannot copy XLSX rows as raw records. Use io_query for values."
+                }
+                _ => "Cannot copy XLSX rows as raw records. Omit the selector to copy the workbook.",
+            }));
+        }
+        let kind = input.format(source, req)?;
         if include_header && !matches!(kind, "csv" | "tsv") {
             return Err(Fault::arg("include_header requires CSV or TSV."));
         }
@@ -162,9 +179,12 @@ pub(super) fn deliver(
             }
             return Ok(());
         }
+        layout = Reopen::for_records(req, kind);
         let records = if include_header {
+            let enc = input.encoding()?;
             let (records, prefix, tail) =
                 input.capture_record(|source| Records::new(source, kind, req))?;
+            joins.push(enc, prefix, tail, false);
             sink.send(prefix)?;
             sink.send(tail)?;
             receipt["include_header"] = true.into();
@@ -173,12 +193,18 @@ pub(super) fn deliver(
             Records::new(input, kind, req)?
         };
         if let Some(span) = rows {
-            return range(input, records, span, sink, receipt);
+            return range(input, records, span, sink, receipt, layout, joins);
         }
         Some(records)
     } else {
         None
     };
+    // An empty physical line can only be a complete record in a one-column table.
+    let single_column = records
+        .as_ref()
+        .and_then(Records::header)
+        .is_some_and(|h| h.len() == 1);
+    let data_start = input.starts_in_data;
     let enc = input.encoding()?;
     let parallel = req.num("max_scan_bytes").is_none().then_some(scope);
     let mut scan = req
@@ -193,6 +219,9 @@ pub(super) fn deliver(
         let mut hit = |start: u64, data: &[u8], row: u64, n: u64| {
             sink.send(data)?;
             let previous = matches;
+            if previous == 0 {
+                layout.describe_export(enc, data_start || start != 0, data, &[], receipt);
+            }
             matches += n;
             if matches == 1 {
                 receipt["at"] = json!({(unit):row,"start":start,"end":start+data.len() as u64});
@@ -237,6 +266,13 @@ pub(super) fn deliver(
         if expected.is_some_and(|n| matches > n) {
             return Err(mismatch(expected, matches));
         }
+        if single_column {
+            joins.push(enc, prefix, tail, matches == 1);
+            joins.check(include_header)?;
+        }
+        if matches == 1 {
+            layout.describe_export(enc, data_start || start != 0, prefix, tail, receipt);
+        }
         sink.send(prefix)?;
         sink.send(tail)?;
         if matches == 1 {
@@ -272,19 +308,28 @@ fn range(
     span: Span,
     sink: &mut Sink<'_>,
     receipt: &mut Value,
+    layout: Reopen,
+    mut joins: RecordJoins,
 ) -> Result<()> {
-    input.encoding()?;
+    let enc = input.encoding()?;
     for row in 0..span.start {
         if matches!(records.next(input, row + 1, false, None)?, Record::End) {
             return Err(super::short());
         }
     }
     let start = input.position();
+    let data_start = input.starts_in_data || start != 0;
     for row in span.start..span.end {
         let (event, prefix, tail) =
             input.capture_record(|i| records.next(i, row + 1, false, None))?;
         if matches!(event, Record::End) {
             return Err(super::short());
+        }
+        if row == span.start {
+            // All subsequent rows are contiguous in the original.
+            joins.push(enc, prefix, tail, true);
+            joins.check(true)?;
+            layout.describe_export(enc, data_start, prefix, tail, receipt);
         }
         sink.send(prefix)?;
         sink.send(tail)?;

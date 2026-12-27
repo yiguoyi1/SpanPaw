@@ -28,11 +28,15 @@ pub(super) fn search(
         let mut page = Page::new(req, budget, "tree", Some(version), None)?;
         // A done page can be the tail of an earlier selection. Mark it
         // inside the envelope so the normal byte and token caps include it.
+        let mut metadata = json!({"files":file_count});
         if page.resume.is_some() {
-            page.annotate(json!({"files":file_count,"continued":true}));
-        } else {
-            page.annotate(json!({"files":file_count}));
+            metadata["continued"] = true.into();
         }
+        // A later edit cannot infer an explicit encoding from ASCII-only hits.
+        if let Some(enc) = req.encoding {
+            metadata["encoding"] = enc.name().into();
+        }
+        page.annotate(metadata);
         Ok(page)
     };
     // gather uses the byte width only. The actual version is mandatory for
@@ -59,7 +63,7 @@ pub(super) fn search(
                 input.verify(scope)?;
                 match result {
                     Err(e) if e.code == "SCAN_LIMIT" => return page.count_result(count, false),
-                    other => other?,
+                    other => other.map_err(|e| e.at_tree_file(&file.name))?,
                 }
             }
         }
@@ -89,10 +93,16 @@ pub(super) fn search(
         let file = &mut tree.sources[index];
         if active.is_none() {
             let input = file.open(req, &scan)?;
-            active = Some(Reader::new(input, req, std::mem::take(&mut resume))?);
+            active = Some(
+                Reader::new(input, req, std::mem::take(&mut resume))
+                    .map_err(|e| e.at_tree_file(&file.name))?,
+            );
         }
         let reader = active.as_mut().unwrap();
-        if let Some((mut pos, mut item)) = reader.next(req, &needle)? {
+        if let Some((mut pos, mut item)) = reader
+            .next(req, &needle)
+            .map_err(|e| e.at_tree_file(&file.name))?
+        {
             pos.other += index as u64 * FILE_UNIT;
             item["at"]["path"] = Value::String(file.name.clone());
             if !req.packed() {

@@ -3,14 +3,14 @@
 </p>
 
 <p align="center">
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8">v0.9.8</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-source.zip">源码</a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9">v0.9.9</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-source.zip">源码</a>
 </p>
 
 # SpanPaw 使用说明
 
 SpanPaw 让你和 AI 助手在本地读写文件、目录和标准流。可以**只改搜索命中的行**，也可以从 **ZIP 里的 Excel** 查到日志原文，带着位置和版本继续核对。一个 Rust 程序提供 CLI 和 MCP，基础读写无需 Python 或 API 密钥。
 
-**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SHA256SUMS)
+**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS)
 
 Windows 程序未提供发布者签名。核对下载来源和校验值后，将 ZIP 解压到新目录，在 `SpanPaw` 文件夹打开 PowerShell。命令行可离线运行。
 
@@ -87,10 +87,10 @@ WARN using the default target
 <details>
 <summary><strong>下载、校验和源码编译步骤</strong></summary>
 
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.8/SpanPaw-v0.9.8-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell
-$zip = 'SpanPaw-v0.9.8-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.9.9-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -112,7 +112,7 @@ cargo build --release --locked
 .\target\release\spanpaw.exe help --agent
 ```
 
-macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 核对版本。本版应显示 `spanpaw 0.9.8`。
+macOS 和 Linux 使用 `./target/release/spanpaw`。Windows 从源码构建后，请把下文的 `.\spanpaw.exe` 换成 `.\target\release\spanpaw.exe`。升级便携包时解压到新目录，运行 `.\spanpaw.exe --version` 核对版本。本版应显示 `spanpaw 0.9.9`。
 
 </details>
 
@@ -195,6 +195,17 @@ $hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --
 </p>
 
 **请求 20，HTTP 503。** PDF 第 2 页、幻灯片第 3 页、Excel `Requests!C22` 和日志第 21 行说的是同一次故障。工作表首行有表头，所以数据行号差一。
+
+**拿到 `Requests!C22`，可以直接读吗？** 在 v0.9.9 便携包里试试这两条命令。第一条按坐标取值，第二条从 ZIP 里筛出所有失败的 web 请求。
+
+```powershell
+.\spanpaw.exe read examples/incident.zip --cells Requests!C22
+.\spanpaw.exe query examples/incident.zip --sheet Requests --where service=web --where "status>=500" --select request,status
+```
+
+第一条读到 `503`，第二条只返回第 22 行的 `request=20` 和 `status=503`。两条回复都给出 `reports/traffic.xlsx`、工作表和同一个版本号。包内有多份 Excel 或准备编辑时，用 `--member` 指定成员。
+
+**只知道筛选条件，想先找出行号？** 也可以查随包提供的独立工作簿。
 
 ```powershell
 .\spanpaw.exe query examples/traffic.xlsx `
@@ -352,6 +363,7 @@ MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF
 
 - **看配置改了什么**　按行比较，第 1 行的 `workers=2` 改为 `workers=4`，第 3 行只在右侧有 `retry=1`。
 - **定位原始差异**　默认按相同偏移比较字节。`[8,9)` 是 `2 → 4`，`[22,30)` 只有右侧有数据。`left_b64` 和 `right_b64` 可分别解码。若中间插入内容，后面的差异也可能只是位置移了。
+- **确认一致**　单独调用 `diff` 或 `io_diff` 时，每一页的 `items` 都为空，且末页 `state` 为 `done`，才说明所选范围在这个视图下一致。`partial` 不能证明一致。
 
 ### 按字段筛选、分组、排名
 
@@ -379,6 +391,8 @@ MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF
 
 第一份计划给出 **6、2、1**。第二份把 JSONL、gzip、Excel、ZIP 内工作簿对齐，四处都应有 **1** 次 web 故障。这只能证明数量一致。要验证同一条原文，用[写前核验](#proof)。
 
+第一份计划里，顶层的 `"return":["failed","recent","web"]` 选出这三组结果。省略它，三步仍然执行，成功后只返回末步 `web` 的结果。
+
 <details>
 <summary>没有表头的 CSV、Notebook 代码和未知下标的 JSON</summary>
 
@@ -392,6 +406,8 @@ MCP 不接受标准流 `-`。暂不支持远程地址。结构化解析时，PDF
 ```
 
 CSV 和 TSV 默认把第一条记录当作列名。**表头未知且内容敏感时，先用 `inspect 文件名 --fields --no-header`。** 这样会返回 `col1`、`col2` 等列名。确认表头后再按实际列名查。检查和计数中的 `header`、`delimiter` 表明采用了什么规则，`delimiter_hint` 只提示可能的分隔符。`exact=true` 表示在这些规则下计数完整。
+
+按记录导出 CSV/TSV 后，副本可用 `.dat` 等普通扩展名，按回执的 `format`、`delimiter` 和 `encoding`（默认 UTF-8）重读。`.gz` 会触发解压。`header:false` 时用 `--no-header`，若还有 `bom_as_data:true`，再加 `--bom-as-data` 保留首字符。核对副本的 `version`。
 
 ### 只看 Notebook 里的代码，能跳过输出吗？
 
@@ -735,7 +751,7 @@ if (-not ($saved.committed -and $saved.range_verified)) { throw 'Inspect the fil
 <details>
 <summary>演示丢弃一次回复，再查询同一操作键</summary>
 
-**v0.9.8** · 在空目录放一份 `spanpaw.exe`。这段 PowerShell 把追加时的回复丢掉，再用同一个操作键查询并重发。两个目录都是这次演示新建的。
+**v0.9.9** · 在空目录放一份 `spanpaw.exe`。这段 PowerShell 把追加时的回复丢掉，再用同一个操作键查询并重发。两个目录都是这次演示新建的。
 
 ```powershell
 New-Item -ItemType Directory -Path work,receipts -ErrorAction Stop | Out-Null
@@ -811,7 +827,7 @@ $plan | .\spanpaw.exe pipeline --stdin --max-ranges 1
 
 > 哪次 web 请求失败了？请核对报告、压缩包里的工作簿和日志，给我能复查的页码、单元格、行号和原始字节范围。不要创建或修改文件。
 
-- **CLI**　`.\spanpaw.exe help --agent` 给出 20 条命令模板。需要哪个参数再查 `.\spanpaw.exe edit --help`。
+- **CLI**　`.\spanpaw.exe help --agent` 给出可直接套用的命令。`.\spanpaw.exe query --help` 列出所有查询选项。只想查一个选项时，用 `.\spanpaw.exe help --agent query --where` 查看筛选语法。
 - **Skill**　复制整个 [`query-local-files`](skills/query-local-files/SKILL.md) 目录到项目的 `.agents/skills/`。保留 `agents`、`references`，提供可信程序或 MCP 连接。便携包已经带有项目副本。
 - **MCP**　只要读文件可安装只读 MCPB，或打印客户端配置。根目录是 `examples` 时，工具调用里的路径直接写 `traffic.xlsx`。
 
@@ -904,7 +920,7 @@ $plan | .\spanpaw.exe pipeline --stdin --max-ranges 1
 | 复用片段、核验导出、合并计数或一起审批多文件修改 | `pipeline` | `io_pipeline` |
 | 查询操作键的历史回执，按需核对目标或备份（v0.9.7） | `status` | `io_status` |
 | 以指定权限启动本地服务或打印客户端配置 | `mcp` | — |
-| 查看具体命令。用 help --agent 获取速查 | `help` | — |
+| 用 help --agent 速查，追加命令名或参数名可单独查询 | `help` | — |
 
 <!-- /spanpaw:commands -->
 

@@ -1,6 +1,6 @@
 //! CLI examples run from the portable kit root. Keep selectors and flags
 //! in the shared contract. Only presentation belongs here.
-use crate::contract::Op;
+use crate::{contract::Op, error::Fault};
 
 // Resolve the binary beside the bundled examples, even on a clean PATH.
 #[cfg(windows)]
@@ -18,7 +18,8 @@ macro_rules! example {
 }
 
 pub const MAIN: &str = concat!(
-    "Start in the kit folder. See 'spanpaw help --agent' for a short reference.\n",
+    "Start in the kit folder. Use 'spanpaw help --agent' for a short reference.\n",
+    "Focus on one command or flag with 'spanpaw help --agent query [--where]'.\n",
     "Use one command for one task. Batch files with the same options. Use a\n",
     "pipeline when a later step needs an earlier result. Check each state.\n\n",
     "Find a failed request across files\n",
@@ -57,8 +58,9 @@ pub fn operation(op: Op) -> &'static str {
             example!("read examples/build.log --lines 1-5 --packed --compact"),
             example!("read examples/incident.pdf --pages 2"),
             example!("read examples/incident.docx --paragraphs 14"),
-            example!("read examples/incident.zip --member reports/traffic.xlsx --cells C22"),
+            example!("read examples/incident.zip --cells Requests!C22"),
             example!("read examples/settings.json --full --compact"),
+            example!("read examples/settings.json --path /targets/0/name"),
             example!("read examples/build.log --since end"),
             "For an append-only log, pass checkpoint as --since on every poll.\n",
             "With --full, keep the same version. Join text or decode data_b64 per\n",
@@ -71,7 +73,10 @@ pub fn operation(op: Op) -> &'static str {
             "A sample cannot establish absence. Use read --full for the whole source.",
         ),
         Op::Search => concat!(
-            "Search literal text (-e) in one file, a path list or a directory (-g)\n",
+            "Use search FILE -e TEXT to find a literal. For a leading dash use -e=--flag.\n",
+            example!("search examples/build.log -e ERROR --first"),
+            example!("search examples/incident.zip --view pages -e web --count"),
+            "A ZIP search defaults to entry names (names_only). The pages view searches a unique PDF.\n",
             example!("search examples/build.log --contains ERROR --reverse --first --context 1"),
             example!("search examples/jobs.csv examples/traffic.jsonl --contains failed --count"),
             "A first hit does not prove uniqueness. For each count check exact.\n",
@@ -83,6 +88,9 @@ pub fn operation(op: Op) -> &'static str {
             "Filter first. Choose projected rows, a count or a ranking\n",
             example!("query examples/jobs.csv --where status=failed --select job,code --packed"),
             example!(r#"query examples/traffic.jsonl --pointers --where "/http/status >= 500" --count-by service --limit 2"#),
+            example!("query examples/settings.json --array /targets --count"),
+            example!(r#"query examples/incident.zip --sheet Requests --where service=web --where "status>=500" --select request,status"#),
+            "Use read --path /targets/0/name for one JSON value.\n",
             "Repeat --where for AND. JSON keys are literal unless --pointers is set.\n",
             "Check exact, other and missing before reporting a ranking.",
         ),
@@ -96,9 +104,11 @@ pub fn operation(op: Op) -> &'static str {
         Op::Write => concat!(
             "Preview one export. The receipt shows two fields. The copy keeps every field.\n",
             example!("write failed-copy.txt --from examples/jobs.csv --where status=failed --report-fields job,code --dry-run"),
-            "By default a filter must match once. Use --all-matches for all matching\n",
-            "lines or records. Use '-' as the destination for raw stdout. With a\n",
-            "file destination, review the plan and check committed before retrying.\n",
+            "Filters, --rows and --path require a local source and a new file.\n",
+            "A filter must match once by default. Use --all-matches to copy every hit.\n",
+            "For raw stdout, use '-' with an unfiltered copy, --lines or --bytes.\n",
+            "After approval replace --dry-run with --if-plan PLAN. Keep the other arguments.\n",
+            "Check committed before retrying.\n",
             "Only for authorized direct append, use --mode append --strategy direct\n",
             "with --if-version. Check range_verified. Never replay an uncertain write.",
         ),
@@ -108,6 +118,7 @@ pub fn operation(op: Op) -> &'static str {
             "Limit a repeated value to the canary section, or explicitly preview all occurrences\n",
             example!("edit examples/canary/routes.ini --lines 4-5 --old channel=blue --new channel=green --dry-run"),
             example!("edit examples/canary/routes.ini --replace blue green --all-matches --dry-run"),
+            "For leading dashes use --old=--old-name --new=--new-name.\n",
             "Count occurrences in change_count. Search counts lines.\n",
             "Preview a numeric cell change in a new copy\n",
             example!("edit examples/traffic.xlsx --sheet Requests --cells C22 --json 200 --output review.xlsx --dry-run --show-changes"),
@@ -117,6 +128,13 @@ pub fn operation(op: Op) -> &'static str {
         ),
     }
 }
+
+pub const STATUS: &str = concat!(
+    "Use the same root, receipt directory and key as the original write.\n",
+    example!("--root work status job-42 --receipt-dir receipts --check events.log"),
+    "Read receipt.state and receipt.committed for the original operation.\n",
+    "With --check, observed describes the file now.",
+);
 
 pub const NEXT: &str = concat!(
     "After creating page2.spanpaw with the --save-next example in 'spanpaw --help'\n",
@@ -182,9 +200,8 @@ pub const PIPELINE: &str = concat!(
 /// Group the flags of the selected command only. Avoid a second argument list.
 pub fn heading(key: &str) -> &'static str {
     match key {
-        "as" | "encoding" | "delimiter" | "no_header" | "member" | "sheet" | "view" => {
-            "Source and format"
-        }
+        "as" | "encoding" | "delimiter" | "no_header" | "bom_as_data" | "member" | "sheet"
+        | "view" => "Source and format",
         "lines" | "rows" | "pages" | "slides" | "paragraphs" | "cells" | "bytes" | "path"
         | "array" | "reverse" | "full" | "since" => "Selection",
         "where" | "pointers" | "contains" | "first" | "glob" | "context" | "snippet" => "Matching",
@@ -200,61 +217,167 @@ pub fn heading(key: &str) -> &'static str {
     }
 }
 
+/// The lookup stays in sync with clap, including global options, deferred
+/// commands, repeatable pairs and CLI-only flags such as --receipt-dir.
+pub fn agent_topic(mut app: clap::Command, words: &[std::ffi::OsString]) -> Result<String, String> {
+    let usage = || "Use help --agent COMMAND [--option].".to_owned();
+    let ([topic] | [topic, _]) = words else {
+        return Err(usage());
+    };
+    let name = topic.to_str().filter(|s| *s != "help").ok_or_else(usage)?;
+    app.build();
+    let cmd = app.find_subcommand_mut(name).ok_or_else(usage)?;
+    let signature = |arg: &clap::Arg| match arg.get_short() {
+        Some(short) => format!("-{short}, {arg}"),
+        None => arg.to_string(),
+    };
+    if let Some(flag) = words.get(1) {
+        let flag = flag.to_str().ok_or_else(usage)?;
+        let long = flag.strip_prefix("--");
+        let short = flag
+            .strip_prefix('-')
+            .filter(|s| s.len() == 1)
+            .and_then(|s| s.chars().next());
+        let arg = cmd
+            .get_arguments()
+            .filter(|a| !a.is_hide_set())
+            .find(|a| {
+                long.is_some_and(|s| {
+                    a.get_long() == Some(s)
+                        || a.get_visible_aliases()
+                            .is_some_and(|names| names.contains(&s))
+                }) || short.is_some_and(|s| a.get_short() == Some(s))
+            })
+            .ok_or_else(|| {
+                Op::find(name)
+                    .and_then(|op| op.option_hint(long?, None))
+                    .map(|err| err.message)
+                    .unwrap_or_else(|| format!("Unknown flag. Use 'spanpaw help --agent {name}'."))
+            })?;
+        let help = arg
+            .get_long_help()
+            .or_else(|| arg.get_help())
+            .ok_or_else(usage)?;
+        let mut text = format!("{name} {}\n{help}\n", signature(arg));
+        match arg.get_long() {
+            Some("where") if cfg!(windows) => text.push_str(
+                "In Windows PowerShell 5.1 use 'ok === \\\"false\\\"' for the string and 'ok === false' for the boolean.\n",
+            ),
+            Some("from-search") => {
+                text.push_str(example!(r#"search examples/canary -g "{deploy.json,workers.csv}" -e canary --locations"#));
+                text.push_str("Require state=done. Omit --packed, --first and --cursor.\n");
+            }
+            _ => {}
+        }
+        return Ok(text);
+    }
+    let mut text = format!("{}\n", cmd.render_usage());
+    if let Some(about) = cmd.get_about() {
+        text.push_str(&format!("{about}\n"));
+    }
+    let flags = cmd
+        .get_arguments()
+        .filter(|arg| !arg.is_hide_set() && arg.get_long().is_some_and(|s| s != "help"))
+        .map(signature);
+    let mut width = 0;
+    for flag in flags {
+        if width > 0 {
+            if width + 1 + flag.len() > 88 {
+                text.push('\n');
+                width = 0;
+            } else {
+                text.push(' ');
+                width += 1;
+            }
+        }
+        text.push_str(&flag);
+        width += flag.len();
+    }
+    text.push('\n');
+    if name == "pipeline" {
+        text.push_str(concat!(
+            example!("pipeline --file examples/overlapping-counts.json"),
+            example!("pipeline examples/old.conf examples/new.conf --replace format=json format=text --dry-run"),
+            "For steps, top-level return selects result IDs. It defaults to the last step.\n",
+            "Reference earlier steps only. Review before --if-plan. Check failed and committed. No rollback.\n"
+        ));
+    } else if let Some(examples) = cmd.get_after_help() {
+        text.push_str(&format!("{examples}\n"));
+    }
+    Ok(text)
+}
+
 /// Give an unambiguous spelling or operation on common mistakes. Never
 /// execute a correction or include a supplied value in the proposed fix.
-pub fn correction(error: &clap::Error) -> Option<String> {
+pub fn correction(error: &clap::Error) -> Option<Fault> {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     if error.kind() == ErrorKind::MissingRequiredArgument {
         // clap renders names on subsequent lines. Its context contains
         // declared signatures only, so report them without argument values.
         if let Some(ContextValue::Strings(names)) = error.get(ContextKind::InvalidArg) {
-            return Some(
+            return Some(Fault::arg(
                 format!("Missing {}", names.join(", "))
                     .chars()
                     .take(256)
-                    .collect(),
-            );
+                    .collect::<String>(),
+            ));
         }
     }
-    if error.kind() != ErrorKind::UnknownArgument {
+    if !matches!(
+        error.kind(),
+        ErrorKind::UnknownArgument | ErrorKind::InvalidValue | ErrorKind::ArgumentConflict
+    ) {
         return None;
     }
     let ContextValue::String(arg) = error.get(ContextKind::InvalidArg)? else {
         return None;
     };
-    let flag = arg.strip_prefix("--")?.split('=').next()?;
-    let args: Vec<_> = std::env::args_os()
-        .skip(1)
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     let op = Op::find(error_topic(&args))?;
+    if error.kind() == ErrorKind::ArgumentConflict {
+        return (op == Op::Search && arg.starts_with("<RESOURCE>")).then(Op::search_usage);
+    }
+    if error.kind() == ErrorKind::InvalidValue {
+        return (op == Op::Search && arg.starts_with("--contains ")).then(Op::search_usage);
+    }
+    let flag = arg.strip_prefix("--")?.split('=').next()?;
     if let Some(field) = op
         .fields(false)
         .iter()
         .find(|f| f.key == flag && f.long != flag)
     {
-        return Some(format!("Use --{} with {}.", field.long, op.name()));
+        return Some(Fault::arg(format!(
+            "Use --{} with {}.",
+            field.long,
+            op.name()
+        )));
     }
-    let use_in = match (op, flag) {
-        (Op::Read | Op::Query, "contains") => "search --contains",
-        (Op::Read | Op::Search, "where") => "query --where",
-        _ => return None,
-    };
-    Some(format!("Unknown option for {}. Use {use_in}.", op.name()))
+    op.option_hint(flag, None)
+}
+
+/// Locate the subcommand for help only. Leave malformed roots and all
+/// actual file operations to clap with the original arguments intact.
+pub fn command_args<T: AsRef<std::ffi::OsStr>>(args: &[T]) -> &[T] {
+    match args {
+        [root, dir, rest @ ..]
+            if root.as_ref() == "--root"
+                && (dir.as_ref() == "-" || !dir.as_ref().as_encoded_bytes().starts_with(b"-")) =>
+        {
+            rest
+        }
+        [root, rest @ ..] if root.as_ref().as_encoded_bytes().starts_with(b"--root=") => rest,
+        _ => args,
+    }
 }
 
 /// Use only known command names in diagnostics. A path or selector can
 /// itself be a command name, so only consider the subcommand position.
-pub fn error_topic(args: &[String]) -> &str {
-    let command = match args {
-        [root, _, name, ..] if root == "--root" => name,
-        [root, name, ..] if root.starts_with("--root=") => name,
-        [name, ..] => name,
-        [] => return "--agent",
+pub fn error_topic(args: &[impl AsRef<std::ffi::OsStr>]) -> &str {
+    let Some(command) = command_args(args).first() else {
+        return "--agent";
     };
-    if Op::find(command).is_some()
-        || matches!(command.as_str(), "mcp" | "pipeline" | "next" | "status")
-    {
+    let command = command.as_ref().to_str().unwrap_or_default();
+    if Op::find(command).is_some() || matches!(command, "mcp" | "pipeline" | "next" | "status") {
         command
     } else {
         "--agent"

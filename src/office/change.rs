@@ -118,15 +118,19 @@ fn check(fmt: Format, pkg: &mut Package) -> Result<()> {
         return Err(bad());
     }
     if fmt == Format::Word && names.contains("word/settings.xml") {
-        xml::visit(&pkg.part("word/settings.xml")?, |_, tag, _, _| {
-            if tag.is(xml::W, "documentProtection")
-                || tag.is(xml::W, "writeProtection")
-                || tag.is(xml::W, "trackRevisions")
-            {
-                return Err(blocked());
-            }
-            Ok(())
-        })?;
+        xml::visit_parts(
+            &pkg.part("word/settings.xml")?,
+            false,
+            |_, tag, _, _, namespaces| {
+                if tag.is(xml::W, "documentProtection")
+                    || tag.is(xml::W, "writeProtection")
+                    || tag.is(xml::W, "trackRevisions") && !tag.explicitly_off(namespaces)?
+                {
+                    return Err(blocked());
+                }
+                Ok(())
+            },
+        )?;
     }
     Ok(())
 }
@@ -150,8 +154,8 @@ fn pack(pkg: Option<Package<'_>>, mut parts: Parts) -> Result<Vec<u8>> {
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .last_modified_time(zip::DateTime::default());
-    if let Some(package) = pkg {
-        let mut src = package.archive;
+    let mut previous = pkg.map(|p| p.archive);
+    if let Some(src) = &mut previous {
         out.set_raw_comment(src.comment().into());
         for i in 0..src.len() {
             let file = src.by_index_raw(i).map_err(|_| bad())?;
@@ -168,7 +172,7 @@ fn pack(pkg: Option<Package<'_>>, mut parts: Parts) -> Result<Vec<u8>> {
         out.start_file(name, options).map_err(|_| bad())?;
         out.write_all(&data)?;
     }
-    let bytes = out.finish().map_err(|_| bad())?.into_inner();
+    let bytes = crate::archive::finish_zip(out, previous)?;
     if bytes.len() > MAX_DOCUMENT {
         return Err(Fault::limit("Resulting document exceeds 32 MiB."));
     }

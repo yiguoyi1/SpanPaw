@@ -355,6 +355,41 @@ fn ignore_files_cannot_be_partially_applied_under_a_scan_limit() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn inherited_ignore_rules_use_the_directory_entry_spelling() {
+    let d = workspace();
+    let r = d.path();
+    fs::create_dir_all(r.join("app/child")).unwrap();
+    fs::write(r.join("app/child/local.conf"), "needle\n").unwrap();
+    fs::write(r.join("app/child/live.conf"), "needle\n").unwrap();
+    fs::write(r.join("app/.ignore"), "child/local.conf\n").unwrap();
+    for dir in ["app", "app/child", "app/CHILD", "APP/ChiLd"] {
+        if !r.join(dir).exists() {
+            continue; // Windows also supports case-sensitive directories.
+        }
+        let hit = run(r, &["search", dir, "-g", "*.conf", "-e", "needle"]);
+        assert_eq!(hit["items"].as_array().unwrap().len(), 1, "{dir}: {hit}");
+        assert_eq!(hit["items"][0]["at"]["path"], "app/child/live.conf");
+    }
+}
+
+#[test]
+fn inherited_ignore_filenames_follow_the_same_lookup_as_tree_walks() {
+    for name in [".GITIGNORE", ".Ignore"] {
+        let d = workspace();
+        let r = d.path();
+        fs::create_dir_all(r.join("app/child")).unwrap();
+        fs::write(r.join("app/child/file.rs"), "needle\n").unwrap();
+        fs::write(r.join("app").join(name), "*.rs\n").unwrap();
+        let active = r.join("app").join(name.to_ascii_lowercase()).is_file();
+        for dir in ["app", "app/child"] {
+            let hit = run(r, &["search", dir, "-g", "*.rs", "-e", "needle", "--count"]);
+            assert_eq!(hit["count"], u64::from(!active), "{name} {dir}: {hit}");
+        }
+    }
+}
+
 #[test]
 fn parent_ignores_stop_at_the_authorized_root_and_nested_negations_work() {
     let d = workspace();
@@ -548,4 +583,40 @@ fn page_resume_after_several_handle_batches_keeps_file_and_context_together() {
         assert_eq!(hit["context"]["before"][0], format!("before{i}"));
         assert_eq!(hit["context"]["after"][0], format!("after{i}"));
     }
+}
+
+#[test]
+fn recovery_hint_names_the_invalid_tree_file_without_reinterpreting_others() {
+    let d = workspace();
+    let p = d.path();
+    fs::create_dir(p.join("cfg")).unwrap();
+    fs::write(p.join("cfg/a.ini"), "title=sample\nname=café\n").unwrap();
+    fs::write(
+        p.join("cfg/b.ini"),
+        b"title=sample\nname=\xbc\xf2\xcc\xe5\n",
+    )
+    .unwrap();
+    let args = ["search", "cfg", "-g", "*.ini", "-e", "café"];
+    let error = |flags: &[&str]| {
+        let out = cmd(p, &[&args[..], flags].concat()).output().unwrap();
+        let err = decode(&out, 3)["error"].clone();
+        assert_eq!(err["code"], "INVALID_DATA");
+        err
+    };
+    for options in [
+        &[][..],
+        &["--count"],
+        &["--count", "--max-scan-bytes", "4096"],
+        &["--context", "1"],
+    ] {
+        let err = error(options);
+        assert_eq!(err["path"], "cfg/b.ini", "{err}");
+        assert!(err["message"].as_str().unwrap().contains("separately"));
+    }
+    let tiny = error(&["--max-bytes", "190"]);
+    assert!(tiny.get("path").is_none());
+    assert_eq!(
+        run(p, &["search", "cfg/a.ini", "-e", "café", "--count"])["count"],
+        1
+    );
 }

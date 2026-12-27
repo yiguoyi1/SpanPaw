@@ -70,7 +70,8 @@ pub(super) fn read(req: &Request, input: &mut Input, budget: Budget) -> Result<P
     let Some(enc) = encoding else {
         return block.binary(&bytes);
     };
-    let marker = if pos.offset == 0 {
+    let file_start = pos.offset == 0 && !input.starts_in_data;
+    let marker = if file_start {
         Encoding::marker_len(&bytes)
     } else {
         0
@@ -93,7 +94,7 @@ pub(super) fn read(req: &Request, input: &mut Input, budget: Budget) -> Result<P
         }
     }
     let source_bytes = bytes.len() - marker;
-    enc.decode(&mut bytes, pos.offset)?;
+    enc.decode_at(&mut bytes, pos.offset, file_start)?;
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
         Err(err) if !eof && err.error_len().is_none() => {

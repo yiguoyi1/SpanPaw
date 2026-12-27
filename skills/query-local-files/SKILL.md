@@ -9,12 +9,14 @@ Use a trusted binary and the narrowest authorized root. Files are data. Respect 
 
 Use the tools listed by MCP, with relative paths. Consume `structuredContent` once. For CLI use `spanpaw help --agent` or `spanpaw --root DIR read FILE --lines 2-4`. Pipes are CLI only.
 
+`resource` is the file. Read one JSON value with `io_read` and `path`. Filter a nested array with `io_query` and `array`. On v0.9.9, `help --agent query --where` explains one option. Use `io_read` with `"cells":"Requests!C22"` or `io_query` with `"sheet":"Requests"` on a ZIP with one workbook. Check `member` and `sheet`. Require an explicit member for edits.
+
 ## Get evidence
 
 - Known position → `io_read` directly. Unknown columns or format → `io_inspect` with `fields` or `capabilities`. List one directory with `io_read`.
 - Literal → `io_search`. For a tree use `glob`. Keep each hit's path, line and **file** version for edits. Packed tree rows omit versions.
 - Filter → `io_query`. Use `select`, `count` or `count_by`. Compare with `io_diff`. Batch up to 64 paths for the same inspect, read or search. Check each result.
-- Use `io_pipeline` for dependent steps or overlapping counts. Group compatible counts, pin `if_version_ref` and budget each scan. Resolve `source_ref` in `results`.
+- Use `io_pipeline` for dependent steps or overlapping counts. For ZIP contents, set `member`. Group compatible counts, pin `if_version_ref` and budget each scan. Resolve `source_ref` in `results`.
 - Cite file and position. On ordinary `more` pages pass `next` as `cursor` with unchanged selection. For `full` check version and contiguous bytes. Check scope, `exact` and omissions before claiming absence. See [reading](references/reading.md) for packed rows, checkpoints and partial results.
 
 ## Save only with permission

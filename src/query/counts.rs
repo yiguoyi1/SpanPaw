@@ -107,12 +107,15 @@ impl Records {
     }
 
     pub(super) fn finish_counts(&self, totals: Vec<u64>, masks: Vec<u64>) -> Vec<Result<u64>> {
-        // Missing fields belong to the particular step that requested them.
+        // Invalid numbers and missing fields belong only to steps that used them.
         // An unfiltered count also participates, with an empty bit mask.
         totals
             .into_iter()
             .zip(masks)
             .map(|(n, required)| {
+                if self.invalid_numbers & required != 0 {
+                    return Err(Fault::data(super::predicate::BAD_EXPONENT));
+                }
                 if self.scanned {
                     for (i, test) in self.filters.iter().enumerate() {
                         if required & (1 << i) != 0 && !test.field.seen {
@@ -128,8 +131,12 @@ impl Records {
     pub(super) fn object_bits(&mut self, obj: &serde_json::Value) -> u64 {
         let mut bits = 0;
         for (i, test) in self.filters.iter_mut().enumerate() {
-            if test.field.lookup(obj).is_some_and(|v| test.matches_json(v)) {
-                bits |= 1 << i;
+            if let Some(value) = test.field.lookup(obj) {
+                match test.matches_json(value) {
+                    Some(true) => bits |= 1 << i,
+                    Some(false) => {}
+                    None => self.invalid_numbers |= 1 << i,
+                }
             }
         }
         bits

@@ -76,14 +76,14 @@ impl Matcher {
 
     pub(in crate::query) fn record(&self, bytes: &[u8], tests: &mut [Condition]) -> Option<u64> {
         match self {
-            Self::One(path) => Some(single(path.record(bytes)?, tests)),
+            Self::One(path) => single(path.record(bytes)?, tests),
             Self::Many(_) => self.checked(json_filter::eligible(bytes)?, tests),
         }
     }
 
     pub(in crate::query) fn checked(&self, text: &str, tests: &mut [Condition]) -> Option<u64> {
         match self {
-            Self::One(path) => Some(single(path.checked_record(text)?, tests)),
+            Self::One(path) => single(path.checked_record(text)?, tests),
             Self::Many(root) => {
                 let mut decoder = serde_json::Deserializer::from_str(text);
                 let result = decoder.deserialize_map(Probe(root, tests)).ok()?;
@@ -100,7 +100,7 @@ impl Matcher {
     ) -> Option<(u64, usize)> {
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         let passed = match self {
-            Self::One(path) => single(decoder.deserialize_map(Select(&path.0)).ok()?, tests),
+            Self::One(path) => single(decoder.deserialize_map(Select(&path.0)).ok()?, tests)?,
             Self::Many(root) => decoder
                 .deserialize_map(Probe(root, tests))
                 .ok()?
@@ -110,14 +110,14 @@ impl Matcher {
     }
 }
 
-fn single(value: Option<serde_json::Value>, tests: &mut [Condition]) -> u64 {
-    let Some(value) = value else { return 0 };
+fn single(value: Option<serde_json::Value>, tests: &mut [Condition]) -> Option<u64> {
+    let Some(value) = value else { return Some(0) };
     let mut passed = 0;
     for (i, test) in tests.iter_mut().enumerate() {
         test.field.seen = true;
-        passed |= u64::from(test.matches_json(&value)) << i;
+        passed |= u64::from(test.matches_json(&value)?) << i;
     }
-    passed
+    Some(passed)
 }
 
 #[derive(Default)]
@@ -156,7 +156,7 @@ impl<'de> DeserializeSeed<'de> for Probe<'_> {
         let mut rest = self.0.mask;
         while rest != 0 {
             let i = rest.trailing_zeros() as usize;
-            passed |= u64::from(value.matches(&self.1[i])) << i;
+            passed |= u64::from(value.matches::<D::Error>(&self.1[i])?) << i;
             rest &= rest - 1;
         }
         Ok(Bits {

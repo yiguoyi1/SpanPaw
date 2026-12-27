@@ -8,6 +8,7 @@ use crate::{
     source::{Input, Scan},
     transfer,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use clap::{Arg, ArgMatches, Command};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -99,6 +100,10 @@ pub fn check_destination(scope: &Scope, req: &Request, name: &str) -> Result<()>
     if dest.try_exists()? {
         return Err(Fault::exists());
     }
+    // Tree search checks the destination against its glob and local ignores.
+    if req.s("glob").is_some() {
+        return Ok(());
+    }
     let source = scope.resolve(req.resource(), false)?;
     if source.is_dir() {
         let parent = dest.parent().ok_or_else(Fault::denied)?;
@@ -128,7 +133,9 @@ pub fn save(scope: &Scope, req: &Request, name: &str, page: &Payload) -> Result<
         Op::Write,
         Map::from_iter([
             ("resource".into(), name.into()),
-            ("text".into(), data.into()),
+            // The verbatim input path bypasses extension-based document
+            // creation and compression. load() always reads plain JSON.
+            ("base64".into(), STANDARD.encode(data).into()),
         ]),
         false,
     )?;

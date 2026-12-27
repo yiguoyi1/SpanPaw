@@ -9,6 +9,42 @@ use quick_xml::{
 };
 use std::borrow::Cow;
 
+pub(crate) const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+
+// Text extraction and editing expose one representation, never the
+// concatenation of mutually exclusive choices. This is a deterministic
+// first-branch view, independent of the installed Office version.
+#[derive(Default)]
+pub(crate) struct Alternatives(Vec<(usize, bool)>);
+impl Alternatives {
+    pub(crate) fn include(&mut self, depth: usize, name: &[u8]) -> Result<bool> {
+        match name {
+            b"AlternateContent" => self.0.push((depth, false)),
+            b"Choice" | b"Fallback" => {
+                let Some((_, selected)) =
+                    self.0.last_mut().filter(|(parent, _)| *parent + 1 == depth)
+                else {
+                    return Err(Fault::data(
+                        "Expected a compatibility branch directly inside AlternateContent.",
+                    ));
+                };
+                if *selected {
+                    return Ok(false);
+                }
+                *selected = true;
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn close(&mut self, depth: usize) {
+        if self.0.last().is_some_and(|&(level, _)| level == depth) {
+            self.0.pop();
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ns {
     Sheet,
@@ -35,7 +71,7 @@ fn ns_of(ns: ResolveResult<'_>) -> Ns {
         | b"http://purl.oclc.org/ooxml/drawingml/main" => Ns::Drawing,
         b"http://schemas.openxmlformats.org/package/2006/relationships"
         | b"http://purl.oclc.org/ooxml/package/relationships" => Ns::Package,
-        b"http://schemas.openxmlformats.org/markup-compatibility/2006" => Ns::Compatibility,
+        name if name == MC.as_bytes() => Ns::Compatibility,
         _ => Ns::Other,
     }
 }
@@ -66,26 +102,29 @@ impl<'a> Tag<'a> {
             .ok_or_else(bad)
     }
     pub fn rel_id(&self) -> Result<String> {
-        for a in self.start.attributes() {
-            let a = a.map_err(|_| bad())?;
-            if a.key.local_name().as_ref() != b"id" {
-                continue;
-            }
-            if let ResolveResult::Bound(ns) = self.resolver.resolve_attribute(a.key).0 {
-                if matches!(
-                    ns.0,
-                    b"http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-                        | b"http://purl.oclc.org/ooxml/officeDocument/relationships"
-                ) {
-                    return a
-                        .normalized_value(XmlVersion::Implicit1_0)
-                        .map(Cow::into_owned)
-                        .map_err(|_| bad());
-                }
+        rel_id(self.start, self.resolver)
+    }
+}
+pub(super) fn rel_id(start: &BytesStart<'_>, resolver: &NamespaceResolver) -> Result<String> {
+    for a in start.attributes() {
+        let a = a.map_err(|_| bad())?;
+        if a.key.local_name().as_ref() != b"id" {
+            continue;
+        }
+        if let ResolveResult::Bound(ns) = resolver.resolve_attribute(a.key).0 {
+            if matches!(
+                ns.0,
+                b"http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                    | b"http://purl.oclc.org/ooxml/officeDocument/relationships"
+            ) {
+                return a
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .map(Cow::into_owned)
+                    .map_err(|_| bad());
             }
         }
-        Err(bad())
     }
+    Err(bad())
 }
 
 pub(super) enum Node<'a> {

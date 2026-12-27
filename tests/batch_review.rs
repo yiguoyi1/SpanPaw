@@ -292,7 +292,23 @@ fn group_mode_rejects_aliases_conflicting_guards_and_other_operations() {
         let err = submit(r, &body, &["--dry-run"], 2);
         assert_eq!(err["error"]["code"], "INVALID_ARGUMENT", "{i} {err}");
         assert_eq!(err["committed"], json!([]));
+        assert_eq!(err["completed"], 0);
+        match i {
+            2..=4 => assert_eq!(err["failed"], "client"),
+            5 => assert_eq!(err["failed"], "read"),
+            8 => assert_eq!(err["failed"], "save"),
+            6 | 7 | 9 => assert!(err.get("failed").is_none()),
+            _ => {}
+        }
         untouched(r);
+    }
+    for id in [json!("server"), json!("not a step"), json!(""), Value::Null] {
+        let mut body = changes.clone();
+        body["steps"][1]["id"] = id;
+        body["steps"][1]["verify"] = true.into();
+        let err = submit(r, &body, &["--dry-run"], 2);
+        assert!(err.get("failed").is_none(), "{err}");
+        assert_eq!(err["committed"], json!([]));
     }
     let err = submit(r, &changes, &[], 2);
     assert_eq!(err["committed"], json!([]));
@@ -574,6 +590,7 @@ fn summary_keeps_the_review_binding_paths_counts_and_recovery() {
     // An explicit request to see values must never disappear silently.
     let conflict = submit(r, &spec, &["--dry-run", "--summary"], 2);
     assert_eq!(conflict["error"]["code"], "INVALID_ARGUMENT");
+    assert_eq!(conflict["failed"], "server");
     for s in spec["steps"].as_array_mut().unwrap() {
         s.as_object_mut().unwrap().remove("show_changes");
     }
@@ -655,6 +672,66 @@ fn via_hits(root: &Path, hits: &Value, options: &[&str], code: i32) -> Value {
 }
 
 #[test]
+fn search_approval_preserves_the_explicit_encoding_for_ambiguous_bytes() {
+    for style in ["--locations", "--compact"] {
+        let d = workspace();
+        let root = d.path();
+        let path = root.join("a.ini");
+        fs::write(&path, b"city=old\r\n").unwrap();
+        let report = run(
+            root,
+            &[
+                "search",
+                ".",
+                "-g",
+                "*.ini",
+                "-e",
+                "old",
+                "--encoding",
+                "gbk",
+                style,
+            ],
+        );
+        let submit = |report: &Value, args: &[&str], code| {
+            let mut command = vec![
+                "pipeline",
+                "--from-search",
+                "-",
+                "--replace",
+                "old",
+                "北京",
+                "--compact",
+            ];
+            command.extend_from_slice(args);
+            decode(&pipe(root, &command, report.to_string().as_bytes()), code)
+        };
+        let preview = submit(&report, &["--dry-run", "--show-changes"], 0);
+        let approve = ["--if-plan", preview["plan"].as_str().unwrap()];
+        let mut altered = report.clone();
+        altered["encoding"] = "utf-8".into();
+        assert_eq!(
+            submit(&altered, &approve, 4)["error"]["code"],
+            "PLAN_CONFLICT"
+        );
+        for invalid in [json!("not-a-codec"), Value::Null, json!(["gbk"])] {
+            altered["encoding"] = invalid;
+            assert_eq!(submit(&altered, &["--dry-run"], 2)["committed"], json!([]));
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"city=old\r\n");
+        let done = submit(&report, &approve, 0);
+        assert_eq!(done["results"]["file1"]["encoding"], "gbk");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"city=\xb1\xb1\xbe\xa9\r\n",
+            "{done}"
+        );
+        assert_eq!(done["results"]["file1"]["verified"], true);
+        assert_eq!(report["encoding"], "gbk");
+        assert_eq!(preview["results"]["file1"]["encoding"], "gbk");
+    }
+}
+
+#[test]
 fn search_rows_group_by_file_pin_versions_and_only_edit_selected_lines() {
     let d = workspace();
     let root = d.path();
@@ -700,6 +777,14 @@ fn search_rows_group_by_file_pin_versions_and_only_edit_selected_lines() {
     let mut subset = hits.clone();
     subset["items"].as_array_mut().unwrap().remove(1);
     let key = preview["plan"].as_str().unwrap();
+    let leftover = via_hits(root, &hits, &["--if-plan", key, "--show-changes"], 2);
+    let message = leftover["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("--show-changes") && message.contains("--if-plan"),
+        "{message}"
+    );
+    assert!(!message.contains(key));
+    assert_eq!(fs::read_to_string(root.join("a.conf")).unwrap(), before);
     let wrong = via_hits(root, &subset, &["--if-plan", key], 4);
     assert_eq!(wrong["error"]["code"], "PLAN_CONFLICT");
     assert_eq!(wrong["committed"], json!([]));

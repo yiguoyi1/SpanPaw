@@ -17,12 +17,15 @@ pub(super) enum Scalar<'a> {
 }
 
 impl Scalar<'_> {
-    pub(super) fn matches(&self, test: &Condition) -> bool {
+    pub(super) fn matches<E: serde::de::Error>(&self, test: &Condition) -> Result<bool, E> {
+        // A failed fast probe falls back to the full object reader. It resolves
+        // duplicate keys before deciding whether an exponent is unsupported.
         match self {
-            Self::Text(text) => test.matches_string(text),
+            Self::Text(text) => Some(test.matches_string(text)),
             Self::Integer(n) => test.matches_integer(*n),
             Self::Other(v) => test.matches_json(v),
         }
+        .ok_or_else(|| E::custom(super::predicate::BAD_EXPONENT))
     }
 }
 
@@ -102,7 +105,7 @@ impl<'de> Visitor<'de> for Matches<'_, 'de> {
                     if test.field.name == key {
                         let bit = 1u64 << i;
                         test.field.seen = true;
-                        let ok = value.matches(test);
+                        let ok = value.matches::<A::Error>(test)?;
                         if ok {
                             passed |= bit;
                         } else {
@@ -452,7 +455,7 @@ mod tests {
                 let (pass, value) = group(raw.as_bytes(), "n", &mut [test.clone()]).unwrap();
                 assert!(matches!(value,Some(Scalar::Integer(v)) if v==n));
                 let expected: Value = serde_json::from_str(&n.to_string()).unwrap();
-                assert_eq!(pass, test.matches_json(&expected), "{expr}, {n}");
+                assert_eq!(Some(pass), test.matches_json(&expected), "{expr}, {n}");
             }
         }
     }

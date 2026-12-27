@@ -3,7 +3,7 @@
 use super::{text::preview, Patches, MAX_PATCHES};
 use crate::{
     contract::{Request, Span},
-    delimited::Dialect,
+    delimited::{self, Dialect},
     encoding::Encoding,
     error::{Fault, Result},
     query::{
@@ -26,6 +26,11 @@ pub(super) fn requested(req: &Request) -> Result<bool> {
             return Err(Fault::arg("Use record options with a where condition."));
         }
         return Ok(false);
+    }
+    if req.s("field").is_some_and(|name| name.trim().is_empty()) {
+        return Err(Fault::arg(
+            "Use a nonblank CSV or TSV column name for field.",
+        ));
     }
     if req.args["where"].as_array().is_none_or(Vec::is_empty)
         || [
@@ -93,8 +98,12 @@ impl Target<'_> {
             0
         };
         enc.decode(&mut data, start)?;
-        let text = source::text(source::strip_eol(&data), start)?;
-        let (before, after) = match self {
+        let body = match self {
+            Self::Column { .. } => delimited::strip_terminator(&data),
+            Self::Node { .. } => source::strip_eol(&data),
+        };
+        let text = source::text(body, start)?;
+        let (before, mut after) = match self {
             Self::Column { sep, index, value } => {
                 let before = cell(text, *sep, *index)?;
                 let needs_quotes = before.starts_with('"')
@@ -116,7 +125,16 @@ impl Target<'_> {
         if end > start + raw_len as u64 {
             return Err(Fault::conflict());
         }
-        let replacement = enc.encode(&after)?;
+        let mut replacement = enc.encode(&after)?;
+        // Only at byte zero could the encoded field become a file marker.
+        // A quoted field cannot start with a marker in any supported encoding.
+        if from == 0
+            && matches!(self, Self::Column { .. })
+            && Encoding::marker(&replacement).is_some()
+        {
+            after = format!("\"{after}\"");
+            replacement = enc.encode(&after)?;
+        }
         if raw_len - removed + replacement.len() > MAX_RECORD
             || data.len() - before.len() + after.len() > MAX_RECORD
         {
@@ -138,6 +156,30 @@ fn mismatch(count: usize) -> Fault {
         format!("Expected exactly {count} matching records. Check the filter before editing."),
         4,
     )
+}
+
+// Share checks that depend on the chosen record format, not on a row.
+pub(super) fn check_target<'a>(req: &'a Request, kind: Option<&str>) -> Result<Option<&'a str>> {
+    let Some(path) = req.s("path") else {
+        if matches!(kind, Some("json" | "jsonl")) {
+            return Err(Fault::arg("Use path to update a JSON record."));
+        }
+        return Ok(None);
+    };
+    if kind.is_some_and(|k| !matches!(k, "json" | "jsonl")) {
+        return Err(Fault::arg(
+            "A relative path with where requires JSON or JSONL.",
+        ));
+    }
+    let Some(raw) = req.s("json") else {
+        return Ok(None);
+    };
+    let array = (kind == Some("json")).then_some(req.s("array").unwrap_or_default());
+    let value = query::unique::replacement(raw, path, array)?;
+    if kind == Some("jsonl") && value.contains(['\n', '\r']) {
+        return Err(Fault::arg("Use a single-line JSON value for JSONL."));
+    }
+    Ok(Some(value))
 }
 
 pub(super) fn locate(
@@ -177,19 +219,10 @@ pub(super) fn locate(
     let enc = input.encoding()?;
     receipt["encoding"] = enc.name().into();
     receipt["format"] = kind.into();
+    let json = check_target(req, Some(kind))?;
     let node = if let Some(path) = req.s("path") {
-        if !matches!(kind, "json" | "jsonl") {
-            return Err(Fault::arg(
-                "A relative path with where requires JSON or JSONL.",
-            ));
-        }
-        let value = if let Some(raw) = req.s("json") {
-            let array = (kind == "json").then_some(req.s("array").unwrap_or_default());
-            let value = query::unique::replacement(raw, path, array)?;
-            if kind == "jsonl" && value.contains(['\n', '\r']) {
-                return Err(Fault::arg("Use a single-line JSON value for JSONL."));
-            }
-            value.to_owned()
+        let value = if let Some(checked) = json {
+            checked.to_owned()
         } else {
             json!(value).to_string()
         };
@@ -219,7 +252,7 @@ pub(super) fn locate(
             let index = records
                 .header()
                 .and_then(|h| h.iter().position(|s| s == field))
-                .ok_or_else(|| dialect.missing_column(None))?;
+                .ok_or_else(|| dialect.missing_column(req, None))?;
             dialect.describe(receipt);
             Target::Column {
                 sep: dialect.sep,

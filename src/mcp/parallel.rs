@@ -22,7 +22,7 @@ fn foreground(message: &Value) -> bool {
     if !args.get("resource").is_some_and(Value::is_string)
         || args
             .get("max_bytes")
-            .is_some_and(|v| !v.as_u64().is_some_and(|n| n <= 65536))
+            .is_some_and(|v| crate::query::exact_u64(v).is_none_or(|n| n > 65536))
     {
         return false;
     }
@@ -30,7 +30,12 @@ fn foreground(message: &Value) -> bool {
         Some("io_inspect") => args.keys().all(|k| {
             matches!(
                 k.as_str(),
-                "resource" | "max_bytes" | "max_tokens" | "max_scan_bytes" | "capabilities"
+                "resource"
+                    | "max_bytes"
+                    | "max_tokens"
+                    | "max_scan_bytes"
+                    | "capabilities"
+                    | "compact"
             )
         }),
         Some("io_read") => {
@@ -147,6 +152,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn compact_single_file_inspections_still_use_the_short_read_lane() {
+        let mut call = json!({"method":"tools/call","params":{"name":"io_inspect",
+            "arguments":{"resource":"config.txt","compact":true}}});
+        assert!(foreground(&call));
+        call["params"]["arguments"]["fields"] = json!(true);
+        assert!(!foreground(&call));
+    }
+
+    #[test]
     fn packed_explicit_lines_keep_foreground_eligibility() {
         let mut call = json!({"method":"tools/call", "params":{"name":"io_read",
             "arguments":{"resource":"config.txt", "lines":"1-3", "compact":true}}});
@@ -155,6 +169,10 @@ mod tests {
         assert!(foreground(&call));
         call["params"]["arguments"]["max_bytes"] = json!(65536);
         assert!(foreground(&call));
+        call["params"]["arguments"]["max_bytes"] = json!(65536.0);
+        assert!(foreground(&call));
+        call["params"]["arguments"]["max_bytes"] = json!(65536.01);
+        assert!(!foreground(&call));
         call["params"]["arguments"]["max_bytes"] = json!(65537);
         assert!(!foreground(&call));
 

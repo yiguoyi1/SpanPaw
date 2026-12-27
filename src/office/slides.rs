@@ -1,7 +1,7 @@
 use super::{
     bad,
     package::{Kind, Package},
-    xml::{walk, Node, Ns},
+    xml::{walk, Alternatives, Node, Ns},
 };
 use crate::{
     contract::{Request, Span},
@@ -41,9 +41,11 @@ pub(super) fn order(pkg: &mut Package) -> Result<Vec<String>> {
 pub(super) fn slide(xml: &[u8]) -> Result<(String, Details)> {
     let mut details = Details::default();
     let mut math = Math::default();
-    let mut alternatives = Vec::new();
+    let mut alternatives = Alternatives::default();
     let (mut shapes, mut paragraph, mut text, mut skip) = (0, 0, 0, 0);
     let (mut row, mut cell) = (0, 0);
+    // A blank paragraph or single-cell row still occupies a line.
+    let mut have_block = false;
     let (mut first_cell, mut first_paragraph) = (true, true);
     let mut value = String::new();
     let mut seen = false;
@@ -65,17 +67,9 @@ pub(super) fn slide(xml: &[u8]) -> Result<(String, Details)> {
                     seen = true;
                 }
                 (Ns::Presentation | Ns::Drawing, b"extLst") => skip = depth,
-                (Ns::Compatibility, b"AlternateContent") => alternatives.push((depth, false)),
-                (Ns::Compatibility, b"Choice" | b"Fallback") => {
-                    if let Some((level, selected)) = alternatives.last_mut() {
-                        if depth != *level + 1 {
-                            return Err(bad());
-                        }
-                        if *selected {
-                            skip = depth;
-                        } else {
-                            *selected = true;
-                        }
+                (Ns::Compatibility, key) => {
+                    if !alternatives.include(depth, key)? {
+                        skip = depth;
                     }
                 }
                 (Ns::Math, key) if paragraph != 0 && (math.active() || key == b"oMath") => {
@@ -93,9 +87,10 @@ pub(super) fn slide(xml: &[u8]) -> Result<(String, Details)> {
                     }
                     row = depth;
                     first_cell = true;
-                    if !value.is_empty() {
+                    if have_block {
                         value.push('\n');
                     }
+                    have_block = true;
                 }
                 (Ns::Drawing, b"tc") if row != 0 && depth == row + 1 => {
                     if !first_cell {
@@ -115,8 +110,11 @@ pub(super) fn slide(xml: &[u8]) -> Result<(String, Details)> {
                             value.push('\u{2028}');
                         }
                         first_paragraph = false;
-                    } else if !value.is_empty() {
-                        value.push('\n');
+                    } else {
+                        if have_block {
+                            value.push('\n');
+                        }
+                        have_block = true;
                     }
                 }
                 (Ns::Drawing, b"br") if paragraph != 0 => {
@@ -127,12 +125,7 @@ pub(super) fn slide(xml: &[u8]) -> Result<(String, Details)> {
             },
             Node::Text(s) if depth == text && text != 0 => value.push_str(s),
             Node::End => {
-                if alternatives
-                    .last()
-                    .is_some_and(|(level, _)| *level == depth)
-                {
-                    alternatives.pop();
-                }
+                alternatives.close(depth);
                 if math.active() {
                     details.math_omitted |= math.close(depth, &mut value);
                 }

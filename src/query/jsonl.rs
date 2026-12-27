@@ -208,7 +208,7 @@ impl Records {
         field: &str,
         totals: &mut Histogram,
     ) -> Result<u64> {
-        if self.pointers || self.first_only || self.projection.len() != 1 {
+        if self.pointers || self.projection.len() != 1 {
             return Ok(0);
         }
         self.windows(input, Collect::Ranks(field, totals))
@@ -460,7 +460,7 @@ mod tests {
                 if test
                     .field
                     .lookup(&obj)
-                    .is_some_and(|v| test.matches_json(v))
+                    .is_some_and(|v| test.matches_json(v).unwrap())
                 {
                     want |= 1 << i;
                 }

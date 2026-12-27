@@ -56,7 +56,10 @@ struct Outcome {
 impl Outcome {
     // The shared write/edit engine produces a publication receipt, including
     // on preview or a no-op. Extract the small dependency once at its boundary.
-    fn publication(summary: Value, reopen: Option<Reopen>) -> Self {
+    fn publication(summary: Value, mut reopen: Option<Reopen>) -> Self {
+        if let Some(layout) = &mut reopen {
+            layout.starts_in_data |= summary["bom_as_data"] == true;
+        }
         let version = summary["version"].as_str().map(str::to_owned);
         let backup_version = summary["backup_version"].as_str().map(str::to_owned);
         Self {
@@ -318,15 +321,18 @@ fn execute(
         budget
     };
     let mut inherited;
-    let req = if let Some(i) = step.layout_from.as_ref().and_then(Version::producer) {
+    let (req, starts_in_data) = if let Some(i) =
+        step.layout_from.as_ref().and_then(Version::producer)
+    {
+        let layout = plan.done[i].reopen.ok_or_else(Fault::conflict)?;
         inherited = step.req.clone();
-        plan.done[i]
-            .reopen
-            .ok_or_else(Fault::conflict)?
-            .apply(&mut inherited, step.explicit_header);
-        &inherited
+        layout.apply(&mut inherited, step.explicit_header);
+        // An edit's original backup can share the encoding, but the
+        // new leading bytes only belong to the published result.
+        let literal = layout.starts_in_data && matches!(step.layout_from, Some(Version::Step(_)));
+        (&inherited, step.starts_in_data(literal))
     } else {
-        &step.req
+        (&step.req, false)
     };
     let source = step.from.map(|i| {
         plan.done[i]
@@ -377,6 +383,7 @@ fn execute(
         if version(&input)? != origin.resolve(&plan.done)? {
             return Err(Fault::conflict());
         }
+        input.starts_in_data = starts_in_data;
     }
     if let Some(expected) = step.version.as_ref().filter(|_| !step.guard_member) {
         let target = expected.resolve(&plan.done)?;
@@ -573,15 +580,10 @@ impl<'a> Report<'a> {
         }
         self.completed += 1;
     }
-    /// Size the requested success envelope before publishing. Future read
-    /// steps may not have run yet. A version is always 22 base64url bytes;
-    /// alternating digits and letters also budget for single-byte tokens.
-    /// Use known versions for a pinned verification of this exact export.
-    fn projected<'b>(&'b self, steps: &'b [Step], receipt: &Value) -> Report<'b> {
-        const STAMP: &str = "X0X0X0X0X0X0X0X0X0X0X0";
+    fn borrowed(&self) -> Report<'_> {
         // Earlier previews may contain many changes. A projection only needs
         // to borrow those values until the pre-publication check completes.
-        let mut pending = Report {
+        Report {
             committed: self.committed.clone(),
             completed: self.completed,
             results: self
@@ -592,7 +594,35 @@ impl<'a> Report<'a> {
             op: self.op,
             state: self.state,
             v: self.v,
-        };
+        }
+    }
+
+    // Size both pre-publication projections and actual replies the same way.
+    // Never change the full metadata used to deduplicate later counts.
+    fn pack(&self, budget: Budget) -> Result<crate::budget::Payload> {
+        budget.pack_done(self).or_else(|err| {
+            if !self.results.values().any(|v| v["names_only"] == true) {
+                return Err(err);
+            }
+            let mut lean = self.borrowed();
+            for item in lean
+                .results
+                .values_mut()
+                .filter(|v| v["names_only"] == true)
+            {
+                crate::archive::omit_listing_details(item.to_mut());
+            }
+            budget.pack_done(&lean)
+        })
+    }
+
+    /// Size the requested success envelope before publishing. Future read
+    /// steps may not have run yet. A version is always 22 base64url bytes;
+    /// alternating digits and letters also budget for single-byte tokens.
+    /// Use known versions for a pinned verification of this exact export.
+    fn projected<'b>(&'b self, steps: &'b [Step], receipt: &Value) -> Report<'b> {
+        const STAMP: &str = "X0X0X0X0X0X0X0X0X0X0X0";
+        let mut pending = self.borrowed();
         let current = pending.completed;
         let step = &steps[current];
         if step.selected {
@@ -614,6 +644,9 @@ impl<'a> Report<'a> {
             let ver = next
                 .version
                 .as_ref()
+                // An archive pins the bytes but its member has a distinct
+                // version with an unknown token cost.
+                .filter(|_| next.member().is_none())
                 .and_then(|link| link.projected(current, receipt))
                 .unwrap_or(STAMP);
             let mut summary = match next.req.op {
@@ -662,6 +695,10 @@ impl<'a> Report<'a> {
                 }
                 Op::Sample => unreachable!(),
             };
+            // A later headerless export may need a BOM disambiguation hint.
+            if next.req.op == Op::Write && next.headerless_table() {
+                summary["bom_as_data"] = true.into();
+            }
             if let Some(name) = next.req.s("backup") {
                 summary["backup"] = name.into();
                 summary["backup_version"] = STAMP.into();
@@ -694,12 +731,47 @@ impl<'a> Report<'a> {
         }
         v["completed"] = self.completed.into();
         v["failed"] = id.into();
-        if let Ok(payload) = budget.pack(v.clone()) {
-            return (Some(payload), exit);
+        // Preserve the read settings of selected outputs on partial success.
+        // Under a tight budget, give versions and verification priority.
+        let mut has_settings = false;
+        for &step in &self.committed {
+            let Some(result) = self.results.get(step) else {
+                continue;
+            };
+            if let Some(version) = result["version"].as_str() {
+                let settings = crate::receipt::reopen_settings(result);
+                has_settings |= !settings.is_empty();
+                let mut facts = Value::Object(settings);
+                facts["version"] = version.into();
+                if let Some(verified) = result["verified"].as_bool() {
+                    facts["verified"] = verified.into();
+                }
+                v["steps"][step] = facts;
+            }
         }
-        v["error"] = json!({"code":err.code});
-        v.as_object_mut().expect("error").remove("next");
-        if let Ok(payload) = budget.pack(v) {
+        if has_settings {
+            v = match budget.try_pack(v) {
+                Ok(payload) => return (Some(payload), exit),
+                Err(mut full) => {
+                    for step in full["steps"].as_object_mut().unwrap().values_mut() {
+                        step.as_object_mut()
+                            .unwrap()
+                            .retain(|k, _| matches!(k.as_str(), "version" | "verified"));
+                    }
+                    full
+                }
+            };
+        }
+        if v.get("steps").is_some() {
+            v = match budget.try_pack(v) {
+                Ok(payload) => return (Some(payload), exit),
+                Err(mut full) => {
+                    full.as_object_mut().unwrap().remove("steps");
+                    full
+                }
+            };
+        }
+        if let Some(payload) = super::pack_failure(budget, v, err, None) {
             return (Some(payload), exit);
         }
         if verified_failure {
@@ -885,7 +957,7 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                 // installation. For reads keep the first overflow observable,
                 // and deliver the last successful serialization directly.
                 if last || step.selected && !published {
-                    match budget.pack_done(&report) {
+                    match report.pack(budget) {
                         Ok(body) if last => return (Some(body), 0),
                         Ok(_) => {}
                         Err(err) => {
@@ -914,6 +986,39 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
 mod tests {
     use super::*;
     use crate::{contract::OPS, source::LOADED};
+
+    #[test]
+    fn projected_member_version_reserves_its_own_token_budget() {
+        let root = tempfile::tempdir_in(
+            std::env::var_os("TEST_TMPDIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir),
+        )
+        .unwrap();
+        let scope = Scope::open(root.path(), false, None).unwrap();
+        std::fs::write(root.path().join("input.zip"), b"x").unwrap();
+        let body = json!({"steps":[
+            {"id":"a","op":"read","resource":"input.zip","bytes":"0:1","return":"ref"},
+            {"id":"w","op":"write","resource":"copy.zip","from_ref":"a"},
+            {"id":"outer","op":"inspect","resource":"copy.zip"},
+            {"id":"inner","op":"query","resource":"copy.zip","member":"rows.jsonl","count":true}
+        ],"return":["outer","inner"]});
+        let plan = Plan::parse(body.as_object().unwrap().clone(), &scope, &OPS).unwrap();
+        let report = Report {
+            committed: vec![],
+            completed: 1,
+            op: "pipeline",
+            results: BTreeMap::new(),
+            state: "done",
+            v: 1,
+        };
+        let receipt = json!({"committed":true,"version":"aaaaaaaaaaaaaaaaaaaaaa"});
+        let pending = report.projected(&plan.steps, &receipt);
+        assert_eq!(pending.results["outer"]["version"], receipt["version"]);
+        let tag = pending.results["inner"]["version"].as_str().unwrap();
+        assert_eq!(tag.len(), 22);
+        assert_eq!(crate::tokens::measure(tag), 22);
+    }
 
     #[test]
     fn release_budget_fallback_shares_metered_sheet_bytes_and_rejects_changes() {
@@ -972,12 +1077,48 @@ mod tests {
     }
 
     #[test]
+    fn partial_receipt_prioritizes_version_and_verification_over_read_settings() {
+        let saved = json!({"resource":"private.csv","format":"csv","header":false,
+            "bom_as_data":true,"version":"stamp","verified":true});
+        let report = Report {
+            completed: 1,
+            committed: vec!["save"],
+            op: "pipeline",
+            results: BTreeMap::from([("save", Cow::Owned(saved))]),
+            state: "done",
+            v: 1,
+        };
+        let failure = |cap: usize| -> Value {
+            let budget = Budget::new(json!({"max_bytes":cap}).as_object().unwrap());
+            let (reply, exit) = report.failure("check", &Fault::conflict(), budget);
+            assert_eq!(exit, 5);
+            serde_json::from_str(reply.unwrap().as_json()).unwrap()
+        };
+        let mut expected = failure(8192);
+        assert_eq!(expected["committed"], json!(["save"]));
+        assert_eq!(expected["steps"]["save"]["bom_as_data"], true);
+        assert!(!expected.to_string().contains("private.csv"));
+        expected["steps"]["save"] = json!({"version":"stamp","verified":true});
+        // Fit exactly the essential facts and the trailing LF.
+        assert_eq!(failure(expected.to_string().len() + 1), expected);
+    }
+
+    #[test]
     fn contract_post_commit_failure_always_includes_current_id_and_verification() {
         let report = Report {
             completed: 2,
             committed: vec!["earlier"],
             op: "pipeline",
-            results: BTreeMap::new(),
+            results: BTreeMap::from([
+                (
+                    "earlier",
+                    Cow::Owned(json!({"version":"stamp","resource":"hidden"})),
+                ),
+                (
+                    "read",
+                    Cow::Owned(json!({"version":"other","value":"secret"})),
+                ),
+            ]),
             state: "done",
             v: 1,
         };
@@ -992,6 +1133,11 @@ mod tests {
             assert_eq!(v["verified"], false);
             assert_eq!(v["backup"], "safe.bak");
             assert_eq!(v["failed"], "published");
+            if cap == 8192 {
+                assert_eq!(v["steps"], json!({"earlier":{"version":"stamp"}}));
+            } else {
+                assert!(v.get("steps").is_none());
+            }
         }
     }
 

@@ -90,6 +90,23 @@ fn explicit_bookmarks_replay_exact_selections_with_no_source_values() {
 }
 
 #[test]
+fn bookmark_round_trips_without_destination_format_conversion() {
+    let d = workspace();
+    let root = d.path();
+    fs::write(root.join("story.log"), "morning\n午后\n").unwrap();
+    for suffix in [
+        "spanpaw", "json.gz", "xlsx", "docx", "pptx", "pdf", "zip", "jpg",
+    ] {
+        let name = format!("page.{suffix}");
+        let args = ["read", "story.log", "--limit", "1", "--save-next", &name];
+        assert_eq!(run(root, &args)["state"], "more");
+        let next = run(root, &["next", &name]);
+        assert_eq!(next["items"][0]["value"], "午后", "{name}: {next}");
+        assert_eq!(error(root, &args, 4), "EXISTS");
+    }
+}
+
+#[test]
 fn untrusted_page_files_cannot_enable_writes_streams_or_root_changes() {
     let w = workspace();
     let r = w.path();
@@ -247,4 +264,80 @@ fn spanpaw_writes_a_new_bookmark_and_accepts_legacy_page_v1() {
     page["agentio_page"] = json!(2);
     fs::write(root.join("unknown"), page.to_string()).unwrap();
     assert_eq!(error(root, &["next", "unknown"], 2), "INVALID_ARGUMENT");
+}
+
+#[test]
+fn tree_bookmarks_cannot_change_the_search_they_resume() {
+    let w = workspace();
+    let d = w.path();
+    fs::create_dir_all(d.join("src/lib")).unwrap();
+    fs::write(d.join("src/lib/input.rs"), "hit 1\nhit 2\n").unwrap();
+    for (glob, mark) in [
+        ("*.rs", "src/lib/page.rs"),
+        ("lib/*", "src/lib/page.spanpaw"),
+        ("*.rs", "src/lib/.ignore"),
+        ("*.rs", ".gitignore"),
+        #[cfg(windows)]
+        ("lib/*.rs", "SRC/LIB/page.rs"),
+    ] {
+        let args = [
+            "search",
+            "src",
+            "-g",
+            glob,
+            "-e",
+            "hit",
+            "--limit",
+            "1",
+            "--save-next",
+            mark,
+        ];
+        assert_eq!(error(d, &args, 2), "INVALID_ARGUMENT", "{mark}");
+        assert!(!d.join(mark).exists());
+    }
+}
+
+#[test]
+fn tree_bookmarks_can_use_unselected_paths_and_next_checks_its_destination() {
+    let w = workspace();
+    let d = w.path();
+    fs::create_dir_all(d.join("src/lib")).unwrap();
+    fs::write(d.join("src/lib/data.rs"), "hit 1\nhit 2\nhit 3\n").unwrap();
+    fs::write(d.join("src/lib/.ignore"), "ignored.rs\n").unwrap();
+    for mark in [
+        "src/p.spanpaw",
+        "src/lib/p.spanpaw",
+        "src/lib/ignored.rs",
+        "src/lib/.p.rs",
+        "outside.rs",
+    ] {
+        let r = run(
+            d,
+            &[
+                "search",
+                "src",
+                "-g",
+                "*.rs",
+                "-e",
+                "hit",
+                "--limit",
+                "1",
+                "--save-next",
+                mark,
+            ],
+        );
+        assert_eq!(r["state"], "more");
+        let next = run(d, &["next", mark]);
+        assert_eq!(next["items"][0]["at"]["line"], 2, "{mark}");
+        assert_eq!(next["version"], r["version"]);
+    }
+    assert_eq!(
+        error(
+            d,
+            &["next", "outside.rs", "--save-next", "src/lib/bad.rs"],
+            2
+        ),
+        "INVALID_ARGUMENT"
+    );
+    assert!(!d.join("src/lib/bad.rs").exists());
 }

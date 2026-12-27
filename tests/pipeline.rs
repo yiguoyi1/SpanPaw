@@ -142,6 +142,82 @@ fn failure_before_and_after_publish_are_distinct_and_stop_the_plan() {
 }
 
 #[test]
+fn preflight_identifies_only_validated_step_ids_and_preserves_the_empty_prefix() {
+    let w = workspace();
+    let root = w.path();
+    traffic(root);
+    let mut body = example();
+    body["steps"][2]["where"] = json!("private=hidden");
+    for (cap, identity, reason) in [
+        (512, true, true),
+        (180, true, true),
+        (144, false, true),
+        (120, true, false),
+        (89, false, false),
+    ] {
+        body["max_bytes"] = cap.into();
+        let v = plan(root, &body, 2);
+        assert_eq!(v["error"]["code"], "INVALID_ARGUMENT", "{v}");
+        assert_eq!(v["committed"], json!([]), "{v}");
+        assert_eq!(v["completed"], 0, "{v}");
+        if identity {
+            assert_eq!(v["failed"], "verify", "{v}");
+        }
+        if reason {
+            assert!(
+                v["error"]["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("where") && s.contains("array")),
+                "{v}"
+            );
+        }
+        assert!(!v.to_string().contains("hidden"));
+        assert!(!root.join("failed.jsonl").exists());
+    }
+    body["max_bytes"] = 512.into();
+    for id in [
+        "",
+        "errors",
+        "private/hidden",
+        "long_id_which_is_more_than_32_characters",
+    ] {
+        body["steps"][2]["id"] = id.into();
+        let v = plan(root, &body, 2);
+        assert!(v.get("failed").is_none(), "{v}");
+        assert!(!v.to_string().contains("hidden"));
+    }
+    let mut invalid_return = example();
+    invalid_return["return"] = json!(["missing"]);
+    assert!(plan(root, &invalid_return, 2).get("failed").is_none());
+    assert!(!root.join("failed.jsonl").exists());
+}
+
+#[test]
+fn preflight_rejects_line_conflicts_before_an_earlier_export() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    let original = b"one\r\ntwo\r\nthree";
+    fs::write(root.join("note"), original).unwrap();
+    for edits in [
+        json!([{"lines":"2","text":"x"},{"lines":"1-2","delete":true}]),
+        json!([{"lines":"1-2","text":"x"},{"lines":"2","insert":"before","text":"y"}]),
+        json!([{"lines":"1","insert":"after","text":"x"},{"lines":"2","insert":"before","text":"y"}]),
+        json!([{"lines":"2","delete":true},{"lines":"1","insert":"after","text":"x"}]),
+    ] {
+        let mut body = example();
+        body["steps"].as_array_mut().unwrap().push(json!({
+            "id":"patch","op":"edit","resource":"note","edits":edits,"if_plan":"invalid"
+        }));
+        let v = plan(root, &body, 4);
+        assert_eq!(v["error"]["code"], "OVERLAP", "{v}");
+        assert_eq!(v["completed"], 0);
+        assert!(!root.join("failed.jsonl").exists());
+        assert_eq!(fs::read(root.join("note")).unwrap(), original);
+    }
+}
+
+#[test]
 fn preflight_rejects_unexecutable_plans_without_creating_earlier_files() {
     let tmp = workspace();
     let root = tmp.path();
@@ -396,6 +472,17 @@ fn mcp_pipeline_is_opt_in_and_cannot_grant_itself_tools_or_writes() {
         [FIRST, LAST].concat()
     );
     assert!(!res[2].to_string().contains("private-token"));
+
+    // The read root may contain a different file with the same leaf name.
+    body["steps"][1]["resource"] = "out/traffic.jsonl".into();
+    body["steps"][2]["resource"] = "traffic.jsonl".into();
+    let res = session(root, &opts, &body);
+    let receipt = &res[2]["result"]["structuredContent"];
+    assert_eq!(receipt["results"]["verify"]["count"], 3, "{receipt}");
+    assert_eq!(
+        fs::read(root.join("out/traffic.jsonl")).unwrap(),
+        [FIRST, LAST].concat()
+    );
 }
 
 #[test]
@@ -414,6 +501,63 @@ fn selecting_a_table_range_and_rechecking_a_copy() {
     let mut body = json!({"steps":[steps[0]]});
     body["steps"][0]["rows"] = "2-4".into();
     assert_eq!(plan(root, &body, 3)["error"]["code"], "INVALID_DATA");
+}
+
+#[test]
+fn zip_count_keeps_its_scope_in_the_pipeline_envelope() {
+    let root = Path::new("examples");
+    let mut body = json!({"steps":[{"id":"s","op":"search","resource":"incident.zip","contains":"web","count":true}]});
+    let mut required = plan(root, &body, 0);
+    let count = required["results"]["s"].as_object_mut().unwrap();
+    assert_eq!(count.remove("format").unwrap(), "zip");
+    assert_eq!(count.remove("entries").unwrap(), 5);
+    assert_eq!(count["names_only"], true);
+    let bytes = required.to_string().len() + 1;
+    let tokens = tiktoken_rs::o200k_base_singleton()
+        .encode_ordinary(&format!("{required}\n"))
+        .len();
+    body["max_bytes"] = 200.into();
+    let v = plan(root, &body, 0);
+    assert_eq!(v["results"]["s"]["names_only"], true);
+    assert_eq!(v["results"]["s"]["count"], 0);
+    assert_eq!(v["results"]["s"]["exact"], true);
+    body["max_bytes"] = bytes.into();
+    body["max_tokens"] = tokens.into();
+    assert_eq!(plan(root, &body, 0), required);
+    body["max_bytes"] = (bytes - 1).into();
+    let denied = plan(root, &body, 2);
+    assert_eq!(denied["error"]["code"], "BUDGET_TOO_SMALL");
+    assert_eq!(denied["committed"], json!([]));
+}
+
+#[test]
+fn zip_count_reserves_the_same_required_fields_before_publication() {
+    let w = workspace();
+    let d = w.path();
+    let size = fs::copy("examples/incident.zip", d.join("case.zip")).unwrap();
+    let mut body = json!({"steps":[
+        {"id":"r","op":"read","resource":"case.zip","bytes":format!("0:{size}"),"return":"ref"},
+        {"id":"save","op":"write","resource":"copy.zip","from_ref":"r"},
+        {"id":"s","op":"search","resource":"copy.zip","contains":"web","count":true,"expect_count":0}
+    ]});
+    let mut expected = json!({"v":1,"op":"pipeline","state":"done","completed":3,"committed":["save"],
+        "results":{"s":{"view":"entries","count":0,"version":"x".repeat(22),"exact":true,"names_only":true}}});
+    let bytes = expected.to_string().len() + 1;
+    body["max_bytes"] = (bytes - 1).into();
+    let denied = plan(d, &body, 2);
+    assert_eq!(denied["error"]["code"], "BUDGET_TOO_SMALL");
+    assert_eq!(denied["failed"], "save");
+    assert_eq!(denied["committed"], json!([]));
+    assert!(!d.join("copy.zip").exists());
+    body["max_bytes"] = bytes.into();
+    let done = plan(d, &body, 0);
+    assert_eq!(done["results"]["s"]["version"].as_str().unwrap().len(), 22);
+    expected["results"]["s"]["version"] = done["results"]["s"]["version"].clone();
+    assert_eq!(done, expected);
+    assert_eq!(
+        fs::read(d.join("case.zip")).unwrap(),
+        fs::read(d.join("copy.zip")).unwrap()
+    );
 }
 
 #[test]
@@ -891,6 +1035,279 @@ fn verification_inherits_the_written_layout_even_without_a_bom_or_extension() {
 }
 
 #[test]
+fn copied_records_keep_a_literal_marker_through_a_second_export() {
+    for (enc, marker) in [
+        ("utf-8", "\u{feff}"),
+        ("utf-16le", "\u{feff}"),
+        ("utf-16be", "\u{feff}"),
+        ("windows-1252", "ÿþ"),
+    ] {
+        let tmp = workspace();
+        let root = tmp.path();
+        let encode = |s: &str| -> Vec<u8> {
+            match enc {
+                "utf-16le" => s.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                "utf-16be" => s.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+                "windows-1252" => s.chars().map(|c| c as u8).collect(),
+                _ => s.as_bytes().to_vec(),
+            }
+        };
+        let bom = if enc == "windows-1252" { "" } else { marker };
+        let rows = format!("{marker}foo,1\r\nfoo,2");
+        let original = encode(&format!("{bom}id,n\r\n{rows}"));
+        fs::write(root.join("input.csv"), &original).unwrap();
+        let body = json!({"steps":[
+            {"id":"rows","op":"query","resource":"input.csv","encoding":enc,"return":"ref"},
+            {"id":"all","op":"write","resource":"all.csv","from_ref":"rows"},
+            {"id":"head","op":"query","resource":"all.csv","where":["id=foo"],"count":true},
+            {"id":"save","op":"write","resource":"bare","from_ref":"rows","include_header":false},
+            {"id":"equal","op":"diff","resource":"bare","from_ref":"rows","include_header":false,"expect_equal":true},
+            {"id":"plain","op":"query","resource":"bare","where":["col1=foo"],"count":true},
+            {"id":"again","op":"query","resource":"bare","return":"ref"},
+            {"id":"copy","op":"write","resource":"second","from_ref":"again"},
+            {"id":"marked","op":"query","resource":"second","where":[format!("col1={marker}foo")],"count":true},
+            {"id":"find","op":"search","resource":"second","contains":marker,"count":true}
+        ],"return":["all","save","copy","head","plain","marked","find"]});
+        let result = plan(root, &body, 0);
+        let outputs = &result["results"];
+        assert!(outputs["all"].get("bom_as_data").is_none());
+        for id in ["save", "copy"] {
+            let receipt = &outputs[id];
+            assert_eq!(receipt["bom_as_data"], true, "{enc}: {result}");
+            assert_eq!(receipt["header"], false);
+            let reopened = run(
+                root,
+                &[
+                    "query",
+                    receipt["resource"].as_str().unwrap(),
+                    "--as",
+                    receipt["format"].as_str().unwrap(),
+                    "--no-header",
+                    "--bom-as-data",
+                    "--encoding",
+                    receipt["encoding"].as_str().unwrap_or("utf-8"),
+                    "--where",
+                    "col1=foo",
+                    "--count",
+                ],
+            );
+            assert_eq!(reopened["version"], receipt["version"]);
+            assert_eq!(reopened["count"], 1, "{enc}: {reopened}");
+            assert_eq!(reopened["exact"], true);
+        }
+        assert_eq!(fs::read(root.join("all.csv")).unwrap(), original);
+        for path in ["bare", "second"] {
+            assert_eq!(fs::read(root.join(path)).unwrap(), encode(&rows));
+        }
+        for id in ["head", "plain", "marked", "find"] {
+            let count = &result["results"][id];
+            assert_eq!(count["count"], 1, "{enc}, {id}: {result}");
+            assert_eq!(count["exact"], true);
+        }
+    }
+}
+
+#[test]
+fn partial_result_keeps_selected_bare_table_settings_for_handoff() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("in.csv"), "key;n\n\u{feff}foo;7\nfoo;7\n").unwrap();
+    let body = json!({"steps":[
+        {"id":"pick","op":"query","resource":"in.csv","delimiter":";","where":["n=7"],"return":"ref"},
+        {"id":"save","op":"write","resource":"bare.dat","from_ref":"pick","include_header":false},
+        {"id":"check","op":"query","resource":"bare.dat","where":["col1=foo"],"count":true,"expect_count":2}
+    ],"return":["save","check"]});
+    let failed = plan(root, &body, 5);
+    assert_eq!(failed["committed"], json!(["save"]));
+    let saved = &failed["steps"]["save"];
+    assert_eq!(saved["bom_as_data"], true, "{failed}");
+    assert_eq!(saved["header"], false);
+    assert_eq!(saved["format"], "csv");
+    assert_eq!(saved["delimiter"], ";");
+    let check = run(
+        root,
+        &[
+            "query",
+            "bare.dat",
+            "--as",
+            "csv",
+            "--no-header",
+            "--delimiter",
+            ";",
+            "--bom-as-data",
+            "--where",
+            "col1=foo",
+            "--count",
+        ],
+    );
+    assert_eq!(check["count"], 1);
+    assert_eq!(check["version"], saved["version"]);
+}
+
+#[test]
+fn preview_binds_a_literal_marker_even_when_the_bytes_are_identical() {
+    let w = workspace();
+    let d = w.path();
+    let bytes = "\u{feff}foo,1\nfoo,2\n".as_bytes();
+    fs::write(d.join("bare.csv"), bytes).unwrap();
+    let mut p = json!({"steps":[
+        {"id":"s","op":"read","resource":"bare.csv","rows":"1-2","no_header":true,"bom_as_data":true,"return":"ref"},
+        {"id":"w","op":"write","from_ref":"s","resource":"out.csv","dry_run":true}
+    ]});
+    let preview = plan(d, &p, 0);
+    let receipt = &preview["results"]["w"];
+    assert_eq!(receipt["bom_as_data"], true);
+    p["steps"][1].as_object_mut().unwrap().remove("dry_run");
+    p["steps"][1]["if_plan"] = receipt["plan"].clone();
+    let mut changed = p.clone();
+    changed["steps"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("bom_as_data");
+    assert_eq!(plan(d, &changed, 4)["error"]["code"], "PLAN_CONFLICT");
+    assert!(!d.join("out.csv").exists());
+    let done = plan(d, &p, 0);
+    assert_eq!(done["results"]["w"]["bom_as_data"], true);
+    assert_eq!(fs::read(d.join("out.csv")).unwrap(), bytes);
+}
+
+#[test]
+fn explicit_false_overrides_a_copied_marker_for_counts_and_exports() {
+    let w = workspace();
+    let root = w.path();
+    fs::write(root.join("in.csv"), "key\n\u{feff}Z\nZ\n").unwrap();
+    let request = json!({"steps":[
+        {"id":"rows","op":"query","resource":"in.csv","return":"ref"},
+        {"id":"out","op":"write","from_ref":"rows","resource":"bare.csv","include_header":false},
+        {"id":"auto","op":"query","resource":"bare.csv","where":["col1=Z"],"count":true},
+        {"id":"normal","op":"query","resource":"bare.csv","no_header":true,
+            "bom_as_data":false,"where":["col1=Z"],"count":true},
+        {"id":"explicit","op":"query","resource":"bare.csv","no_header":true,
+            "bom_as_data":true,"where":["col1=Z"],"count":true},
+        {"id":"pick","op":"query","resource":"bare.csv","bom_as_data":false,
+            "where":["col1=Z"],"return":"ref"},
+        {"id":"save","op":"write","resource":"selected.csv","from_ref":"pick"}
+    ],"return":["out","auto","normal","explicit","save"]});
+    let r = plan(root, &request, 0);
+    let results = &r["results"];
+    let mut fresh = request["steps"][3].clone();
+    fresh["if_version"] = results["out"]["version"].clone();
+    let new_call = plan(root, &json!({"steps":[fresh]}), 0);
+    assert_eq!(new_call["results"]["normal"]["count"], 2);
+    assert_eq!(results["normal"]["count"], 2, "{r}");
+    assert_eq!(results["auto"]["count"], 1);
+    assert_eq!(results["explicit"]["count"], 1);
+    assert_eq!(results["save"]["matches"], 2);
+    assert!(results["save"].get("bom_as_data").is_none());
+    assert_eq!(
+        fs::read(root.join("selected.csv")).unwrap(),
+        "\u{feff}Z\nZ\n".as_bytes()
+    );
+}
+
+#[test]
+fn a_literal_marker_promoted_to_a_header_cannot_be_silently_lost_on_reopen() {
+    for (encoding, prefix) in [
+        ("utf-8", "\u{feff}".as_bytes()),
+        ("windows-1252", b"\xff\xfe"),
+    ] {
+        let tmp = workspace();
+        let root = tmp.path();
+        let body = [prefix, b"id,n\nA,1\nB,2\n"].concat();
+        fs::write(
+            root.join("vendor.csv"),
+            [b"info,0\n".as_slice(), &body].concat(),
+        )
+        .unwrap();
+        let request = json!({"steps":[
+            {"id":"skip","op":"read","resource":"vendor.csv","encoding":encoding,
+                "no_header":true,"rows":"2-4","return":"ref"},
+            {"id":"chunk","op":"write","from_ref":"skip","resource":"bare.csv"},
+            {"id":"table","op":"query","resource":"bare.csv","no_header":false,
+                "where":["n>=1"],"expect_count":2,"return":"ref"},
+            {"id":"data","op":"write","from_ref":"table","resource":"rows.csv","include_header":false},
+            {"id":"unsafe","op":"write","from_ref":"table","resource":"headed.csv"}
+        ]});
+        let v = plan(root, &request, 5);
+        assert_eq!(v["failed"], "unsafe", "{v}");
+        assert_eq!(v["error"]["code"], "INVALID_DATA");
+        assert_eq!(v["committed"], json!(["chunk", "data"]));
+        assert!(!root.join("headed.csv").exists());
+        assert_eq!(fs::read(root.join("bare.csv")).unwrap(), body);
+        assert_eq!(fs::read(root.join("rows.csv")).unwrap(), b"A,1\nB,2\n");
+    }
+}
+
+#[test]
+fn pipeline_counts_keep_explicit_bom_policies_separate() {
+    let w = workspace();
+    let d = w.path();
+    fs::write(d.join("bare.csv"), "\u{feff}foo,1\nfoo,2\n").unwrap();
+    let mut steps = vec![];
+    for (id, keep) in [
+        ("normal", false),
+        ("literal", true),
+        ("again", true),
+        ("back", false),
+    ] {
+        steps.push(
+            json!({"id":id,"op":"query","resource":"bare.csv","no_header":true,
+            "bom_as_data":keep,"where":["col1=foo"],"count":true}),
+        );
+    }
+    let body = json!({"steps":steps,"return":["normal","literal","again","back"]});
+    let result = plan(d, &body, 0);
+    for (id, n) in [("normal", 2), ("literal", 1), ("again", 1), ("back", 2)] {
+        assert_eq!(result["results"][id]["count"], n, "{result}");
+    }
+}
+
+#[test]
+fn exporting_an_unnamed_table_distinguishes_a_real_bom_from_one_inside_a_record() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let record = "\u{feff}item\t2";
+    fs::write(root.join("data.tsv"), format!("\u{feff}item\t1\n{record}")).unwrap();
+    let body = json!({"steps":[
+        {"id":"a","op":"query","resource":"data.tsv","no_header":true,"return":"ref"},
+        {"id":"all","op":"write","resource":"all.tsv","from_ref":"a"},
+        {"id":"first","op":"query","resource":"all.tsv","where":["col1=item"],"count":true},
+        {"id":"b","op":"query","resource":"all.tsv","where":["col2=2"],"return":"ref"},
+        {"id":"last","op":"write","resource":"last.tsv","from_ref":"b"},
+        {"id":"check","op":"query","resource":"last.tsv","where":["col1=item"],"count":true},
+        {"id":"line","op":"search","resource":"last.tsv","contains":"\u{feff}","count":true}
+    ],"return":["first","check","line"]});
+    let out = plan(root, &body, 0);
+    assert_eq!(fs::read(root.join("last.tsv")).unwrap(), record.as_bytes());
+    assert_eq!(out["results"]["first"]["count"], 1);
+    assert_eq!(out["results"]["check"]["count"], 0);
+    assert_eq!(out["results"]["line"]["count"], 1);
+}
+
+#[test]
+fn jsonl_excerpt_counts_and_reads_agree_on_a_leading_bom() {
+    // A text slice can start at the signature of a concatenated JSONL file.
+    // Use both the row reader and a dense input large enough for window counts.
+    let row = format!("{{\"x\":1,\"v\":\"{}\"}}\n", "q".repeat(113));
+    for (name, n) in [("part.ndjson", 1), ("part.jsonl", 32768)] {
+        let tmp = workspace();
+        let root = tmp.path();
+        let bytes = format!("\u{feff}{}", row.repeat(n));
+        fs::write(root.join("all.log"), format!("header\n{bytes}")).unwrap();
+        let body = json!({"steps":[
+            {"id":"cut","op":"read","resource":"all.log","lines":format!("2-{}",n+1),"return":"ref"},
+            {"id":"save","op":"write","resource":name,"from_ref":"cut"},
+            {"id":"total","op":"query","resource":name,"count":true,"expect_count":n},
+            {"id":"row","op":"read","resource":name,"rows":"1","return":"ref","expect_count":1},
+            {"id":"check","op":"query","resource":name,"pointers":true,"count":true,"expect_count":"total"}
+        ]});
+        assert_eq!(plan(root, &body, 0)["completed"], 5);
+        assert_eq!(fs::read(root.join(name)).unwrap(), bytes.as_bytes());
+        assert_eq!(run(root, &["query", name, "--count"])["count"], n);
+    }
+}
+
+#[test]
 fn a_log_excerpt_keeps_legacy_encoding_for_search_only_within_its_plan() {
     let tmp = workspace();
     let root = tmp.path();
@@ -999,6 +1416,88 @@ fn equivalent_relative_paths_do_not_permit_duplicate_creates() {
         assert_eq!(err["state"], "error");
         assert!(!root.join("failed.jsonl").exists());
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn planned_creates_and_backups_follow_the_destination_directory_case_rules() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    fs::create_dir(root.join("out")).unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    fs::write(root.join("out/probe"), b"").unwrap();
+    let insensitive = root.join("out/PROBE").exists();
+    let mut body = example();
+    body["steps"][1]["resource"] = "out/Échec.jsonl".into();
+    body["steps"][2] =
+        json!({"id":"again","op":"write","resource":"out/ÉCHEC.JSONL","from_ref":"errors"});
+    body["return"] = json!(["export", "again"]);
+    if insensitive {
+        for target in ["out/ÉCHEC.JSONL", "./out/échec.jsonl", "out/Échec.jsonl"] {
+            for step in [
+                json!({"id":"again","op":"write","resource":target,"from_ref":"errors"}),
+                json!({"id":"again","op":"edit","resource":"traffic.jsonl","old":"500","new":"200","backup":target,"if_plan":"existing"}),
+            ] {
+                body["steps"][2] = step;
+                let err = plan(root, &body, 2);
+                assert_eq!(err["error"]["code"], "INVALID_ARGUMENT");
+                assert_eq!(err["failed"], "again");
+                assert_eq!(err["committed"], json!([]));
+                assert_eq!(err["completed"], 0);
+                assert!(!root.join("out/Échec.jsonl").exists());
+            }
+        }
+        body["steps"][2] =
+            json!({"id":"again","op":"write","resource":"other/ÉCHEC.JSONL","from_ref":"errors"});
+    }
+    let result = plan(root, &body, 0);
+    assert_eq!(result["committed"], json!(["export", "again"]));
+    for step in &body["steps"].as_array().unwrap()[1..] {
+        let dest = root.join(step["resource"].as_str().unwrap());
+        assert_eq!(fs::read(dest).unwrap(), [FIRST, LAST].concat());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_parent_alias_must_not_allow_a_second_create() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    fs::create_dir(root.join("out")).unwrap();
+    if !root.join("OUT").is_dir() {
+        return;
+    }
+    let mut body = example();
+    body["steps"][1]["resource"] = "out/result".into();
+    body["steps"][2] =
+        json!({"id":"verify","op":"write","resource":"OUT/result","from_ref":"errors"});
+    let rejected = plan(root, &body, 2);
+    assert_eq!(rejected["failed"], "verify");
+    assert_eq!(rejected["committed"], json!([]));
+    assert!(!root.join("out/result").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn group_backups_distinguish_unicode_names_that_uppercase_to_the_same_text() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("a.txt"), b"one").unwrap();
+    fs::write(root.join("b.txt"), b"two").unwrap();
+    let mut body = json!({"dry_run":true,"steps":[
+        {"id":"a","op":"edit","resource":"a.txt","old":"one","new":"1","backup":"straße.bak"},
+        {"id":"b","op":"edit","resource":"b.txt","old":"two","new":"2","backup":"STRASSE.bak"}
+    ]});
+    let preview = plan(root, &body, 0);
+    assert_eq!(preview["committed"], json!([]));
+    body.as_object_mut().unwrap().remove("dry_run");
+    body["if_plan"] = preview["plan"].clone();
+    let committed = plan(root, &body, 0);
+    assert_eq!(committed["committed"], json!(["a", "b"]));
+    assert_eq!(fs::read(root.join("straße.bak")).unwrap(), b"one");
+    assert_eq!(fs::read(root.join("STRASSE.bak")).unwrap(), b"two");
 }
 
 #[test]
@@ -2124,6 +2623,183 @@ fn release_version_references_preserve_copy_layout_through_intermediate_steps() 
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_case_alias_cannot_drop_the_header_policy_after_edit() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::create_dir(root.join("data")).unwrap();
+    let source = root.join("data/a.csv");
+    let original = b"1,no\n2,no\n";
+    fs::write(&source, original).unwrap();
+    if !root.join("data/A.csv").exists() {
+        return;
+    }
+    let mut edit = json!({"id":"e","op":"edit","resource":"data/a.csv","no_header":true,
+        "where":["col1=1"],"field":"col2","text":"yes","backup":"data/b.csv","dry_run":true});
+    let preview = plan(root, &json!({"steps":[edit]}), 0);
+    edit.as_object_mut().unwrap().remove("dry_run");
+    edit["if_plan"] = preview["results"]["e"]["plan"].clone();
+
+    for name in ["data/A.csv", "data/B.csv"] {
+        let body = json!({"steps":[edit,
+            {"id":"q","op":"query","resource":name,"count":true}]});
+        let err = plan(root, &body, 2);
+        assert_eq!(err["failed"], "q");
+        assert_eq!(err["completed"], 0);
+        assert_eq!(err["committed"], json!([]));
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(!root.join("data/b.csv").exists());
+    }
+    let ok = plan(
+        root,
+        &json!({"steps":[edit,
+        {"id":"q","op":"query","resource":"./data/a.csv","count":true}]}),
+        0,
+    );
+    assert_eq!(ok["results"]["q"]["count"], 2);
+    assert_eq!(fs::read(root.join("data/b.csv")).unwrap(), original);
+}
+
+#[test]
+fn known_record_kinds_reject_incompatible_steps_before_publication() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("src.csv"), "id,x\n1,a\n2,b\n").unwrap();
+    fs::write(root.join("data.jsonl"), "{\"id\":1}\n").unwrap();
+    for bad in [
+        json!({"id":"bad","op":"query","resource":"out.data","where":["id === 1"],"count":true}),
+        json!({"id":"bad","op":"query","resource":"src.csv","where":["id !== 1"],"count":true}),
+        json!({"id":"bad","op":"edit","resource":"src.csv","where":["id=1"],"path":"/x","text":"b","dry_run":true}),
+        json!({"id":"bad","op":"edit","resource":"data.jsonl","as":"jsonl","where":["id=1"],"field":"id","text":"b","dry_run":true}),
+        json!({"id":"bad","op":"edit","resource":"data.jsonl","where":["id=1"],"path":"/id","json":"[1,\n2]","dry_run":true}),
+    ] {
+        let body = json!({"steps":[
+            {"id":"r","op":"query","resource":"src.csv","return":"ref"},
+            {"id":"w","op":"write","resource":"out.data","from_ref":"r"},bad]});
+        let err = plan(root, &body, 2);
+        assert_eq!(err["failed"], "bad");
+        assert_eq!(err["committed"], json!([]));
+        assert_eq!(err["completed"], 0);
+        assert!(!root.join("out.data").exists());
+        if bad["op"] == "query" {
+            assert!(
+                err["error"]["message"].as_str().unwrap().contains("CSV"),
+                "{err}"
+            );
+        }
+    }
+    // The source is JSONL even when the destination has a CSV suffix.
+    let body = json!({"steps":[
+        {"id":"r","op":"query","resource":"data.jsonl","return":"ref"},
+        {"id":"w","op":"write","resource":"out.csv","from_ref":"r"},
+        {"id":"q","op":"query","resource":"out.csv","where":["id === 1"],"count":true}]});
+    assert_eq!(plan(root, &body, 0)["results"]["q"]["count"], 1);
+}
+
+#[test]
+fn cli_merge_errors_respect_both_plan_and_cli_budgets() {
+    let tmp = workspace();
+    let root = tmp.path();
+    for (flag, field) in [
+        ("--dry-run", json!({"dry_run":true})),
+        ("--if-plan=test", json!({"if_plan":"test"})),
+    ] {
+        for (plan_cap, cli_cap) in [(90, 180), (180, 90), (90, 8192)] {
+            let mut body = field.clone();
+            body["steps"] = json!([{"id":"e","op":"edit","resource":"a.csv","old":"a","new":"b"}]);
+            body["max_bytes"] = json!(plan_cap);
+            let raw = pipe(
+                root,
+                &[
+                    "pipeline",
+                    "--stdin",
+                    flag,
+                    "--max-bytes",
+                    &cli_cap.to_string(),
+                ],
+                body.to_string().as_bytes(),
+            );
+            let err = decode(&raw, 2);
+            assert!(raw.stdout.len() <= 90, "{err}");
+            assert_eq!(err["committed"], json!([]));
+        }
+    }
+}
+
+#[test]
+fn blank_edit_fields_fail_before_any_output_is_published() {
+    let tmp = workspace();
+    let root = tmp.path();
+    let original = "id, v \n1,old\n";
+    fs::write(root.join("in.csv"), original).unwrap();
+    let mut edit = json!({"id":"change","op":"edit","resource":"in.csv",
+        "where":["id=1"],"field":" v ","text":"new","dry_run":true});
+    let preview = plan(root, &json!({"steps":[edit]}), 0);
+    edit.as_object_mut().unwrap().remove("dry_run");
+    edit["if_plan"] = preview["results"]["change"]["plan"].clone();
+    for field in ["", "  ", "\t", "\u{3000}"] {
+        edit["field"] = field.into();
+        let body = json!({"steps":[
+            {"id":"q","op":"query","resource":"in.csv","return":"ref"},
+            {"id":"save","op":"write","from_ref":"q","resource":"audit.csv"},
+            edit
+        ]});
+        let v = plan(root, &body, 2);
+        assert_eq!(v["failed"], "change");
+        assert_eq!(v["completed"], 0);
+        assert_eq!(v["committed"], json!([]));
+        assert!(!root.join("audit.csv").exists());
+        assert_eq!(fs::read_to_string(root.join("in.csv")).unwrap(), original);
+    }
+}
+
+#[test]
+fn invalid_count_operands_explain_the_guard_before_any_write() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    for value in [
+        json!(-1),
+        json!(4.1),
+        json!(true),
+        Value::Null,
+        json!(""),
+        json!(["errors"]),
+    ] {
+        let mut body = example();
+        body["steps"][2]["expect_count"] = value;
+        let v = plan(root, &body, 2);
+        assert_eq!(v["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(v["failed"], "verify");
+        assert_eq!(v["committed"], json!([]));
+        assert!(!root.join("failed.jsonl").exists());
+        let msg = v["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("expect_count")
+                && msg.contains("nonnegative integer")
+                && msg.contains("selection"),
+            "{msg}"
+        );
+    }
+}
+
+#[test]
+fn an_invalid_step_cannot_claim_a_later_duplicate_id() {
+    let tmp = workspace();
+    fs::write(tmp.path().join("data.csv"), "a\n1\n").unwrap();
+    let bad = json!({"id":"d","op":"query","resource":"data.csv","where":"a=1","count":true});
+    let other = json!({"id":"d","op":"inspect","resource":"data.csv"});
+    for steps in [json!([bad, other]), json!([other, bad])] {
+        let v = plan(tmp.path(), &json!({"steps":steps}), 2);
+        assert_eq!(v["completed"], 0);
+        assert_eq!(v["committed"], json!([]));
+        assert!(v.get("failed").is_none(), "{v}");
+    }
+    let v = plan(tmp.path(), &json!({"steps":[bad]}), 2);
+    assert_eq!(v["failed"], "d");
+}
+
 #[test]
 fn release_preflight_invalid_layouts_report_zero_publications() {
     let tmp = workspace();
@@ -2430,6 +3106,11 @@ fn contract_verified_prefix_survives_later_conflict_and_unchanged_verify_is_char
     assert_eq!(error["failed"], "b");
     assert_eq!(error["committed"], json!(["a"]));
     assert_eq!(error["error"]["code"], "PLAN_CONFLICT");
+    let version = run(root, &["inspect", "a"])["version"].clone();
+    assert_eq!(
+        error["steps"],
+        json!({"a":{"version":version, "verified":true}})
+    );
     assert_eq!(fs::read(root.join("a")).unwrap(), b"new");
     assert_eq!(fs::read(root.join("b")).unwrap(), b"BAD");
 
@@ -2614,5 +3295,242 @@ fn group_review_is_opt_in_and_enforces_each_mcp_write_path() {
     assert_eq!(
         c[2]["result"]["structuredContent"]["results"]["b"]["verified"],
         true
+    );
+}
+
+#[test]
+fn zip_scope_requires_an_exact_member_for_worksheet_plans_before_any_write() {
+    let w = workspace();
+    let root = w.path();
+    traffic(root);
+    fs::copy("examples/incident.zip", root.join("case.zip")).unwrap();
+    let step = json!({"id":"x","op":"search","resource":"case.zip","contains":"web","count":true});
+    let v = plan(root, &json!({"steps":[step],"compact":true}), 0);
+    assert_eq!(v["results"]["x"]["names_only"], true, "{v}");
+    assert_eq!(v["results"]["x"]["count"], 0);
+    for mut last in [
+        step,
+        json!({"id":"x","op":"query","resource":"case.zip","count":true}),
+    ] {
+        last["sheet"] = "Requests".into();
+        let mut body = example();
+        body["steps"].as_array_mut().unwrap().push(last);
+        let refused = plan(root, &body, 2);
+        assert_eq!(refused["committed"], json!([]));
+        assert_eq!(refused["completed"], 0);
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("member"),
+            "{refused}"
+        );
+        assert!(!root.join("failed.jsonl").exists());
+    }
+}
+
+#[test]
+fn empty_byte_references_fail_preflight_before_an_earlier_publication() {
+    let w = workspace();
+    let d = w.path();
+    fs::write(d.join("in.bin"), b"abc\n").unwrap();
+    let mut p = json!({"steps":[
+        {"op":"read","id":"ok","resource":"in.bin","bytes":"0:1","return":"ref"},
+        {"op":"write","id":"first","resource":"first.bin","from_ref":"ok"},
+        {"op":"read","id":"a","resource":"in.bin","bytes":"0:0","return":"ref"},
+        {"op":"read","id":"b","resource":"in.bin","bytes":"0:0","return":"ref","expect_same_ranges":"a"},
+        {"op":"write","id":"out","resource":"out.bin","from_ref":"b"}
+    ]});
+    for empty in ["0:0", "2:2", "4:4"] {
+        for i in [2, 3] {
+            p["steps"][i]["bytes"] = empty.into();
+        }
+        let bad = plan(d, &p, 2);
+        assert_eq!(bad["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(bad["completed"], 0);
+        assert_eq!(bad["committed"], json!([]));
+        assert!(!d.join("first.bin").exists() && !d.join("out.bin").exists());
+    }
+    assert_eq!(
+        run(d, &["read", "in.bin", "--bytes", "2:2"])["items"],
+        json!([])
+    );
+}
+
+#[test]
+fn disjoint_table_records_check_each_writer_header_policy() {
+    let w = workspace();
+    let d = w.path();
+    fs::write(d.join("in.csv"), b"a\rx\n\n").unwrap();
+    let mut p = json!({"steps":[
+        {"op":"query","id":"pick","resource":"in.csv","where":["a="],"return":"ref"},
+        {"op":"write","id":"bare","resource":"ok.csv","from_ref":"pick","include_header":false},
+        {"op":"write","id":"header","resource":"bad.csv","from_ref":"pick"}
+    ]});
+    let err = plan(d, &p, 5);
+    assert_eq!(err["committed"], json!(["bare"]));
+    assert_eq!(err["failed"], "header");
+    assert_eq!(err["error"]["code"], "INVALID_DATA");
+    assert_eq!(fs::read(d.join("ok.csv")).unwrap(), b"\n");
+    assert!(!d.join("bad.csv").exists());
+    p["steps"].as_array_mut().unwrap().remove(1);
+    p["steps"][1]["dry_run"] = true.into();
+    let err = plan(d, &p, 3);
+    assert_eq!(err["committed"], json!([]));
+    assert_eq!(err["error"]["code"], "INVALID_DATA");
+}
+
+#[test]
+fn disjoint_table_records_reject_empty_lf_after_bare_cr_in_wide_exports() {
+    let w = workspace();
+    let d = w.path();
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect::<Vec<u8>>()
+    };
+    let plan_data = json!({"steps":[
+        {"op":"query","id":"pick","resource":"in.tsv","encoding":"utf-16be",
+         "where":["a!=omit"],"return":"ref","expect_count":2},
+        {"op":"write","id":"save","resource":"out.tsv","from_ref":"pick","include_header":false}
+    ]});
+    for size in [3, 600_000] {
+        let raw = wide(&format!("a\n{}\romit\n\n", "x".repeat(size)));
+        fs::write(d.join("in.tsv"), &raw).unwrap();
+        let err = plan(d, &plan_data, 3);
+        assert_eq!(err["failed"], "save");
+        assert_eq!(err["error"]["code"], "INVALID_DATA");
+        assert_eq!(err["committed"], json!([]));
+        assert_eq!(fs::read(d.join("in.tsv")).unwrap(), raw);
+        assert_eq!(fs::read_dir(d).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn unsupported_number_exponents_belong_to_the_affected_count() {
+    let w = workspace();
+    let d = w.path();
+    let row = r#"{"id":"keep","n":0e2147483648}"#;
+    for (file, data) in [
+        ("in.jsonl", row.to_owned()),
+        ("in.json", format!("[{row}]")),
+    ] {
+        fs::write(d.join(file), data).unwrap();
+        let mut p = json!({"steps":[
+          {"id":"valid","op":"query","resource":file,"where":["id=keep"],"count":true,"expect_count":1},
+          {"id":"bad","op":"query","resource":file,"where":["n!==0"],"count":true}
+        ]});
+        if file == "in.json" {
+            for step in p["steps"].as_array_mut().unwrap() {
+                step["array"] = "".into();
+            }
+        }
+        let err = plan(d, &p, 3);
+        assert_eq!(err["failed"], "bad", "{err}");
+        assert_eq!(err["completed"], 1);
+        assert_eq!(err["error"]["code"], "INVALID_DATA");
+    }
+}
+
+#[test]
+fn literal_prefix_line_refs_carry_the_hint_out_of_the_pipeline() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("in.txt"), b"a\n\xff\xfestatus\n").unwrap();
+    let body = json!({"steps":[
+        {"id":"hits","op":"search","resource":"in.txt","contains":"status","encoding":"windows-1252","return":"ref"},
+        {"id":"save","op":"write","resource":"saved.txt","from_ref":"hits"},
+        {"id":"take","op":"read","resource":"saved.txt","lines":"1","return":"ref"},
+        {"id":"again","op":"write","resource":"second.txt","from_ref":"take"}
+    ],"return":["save","again"]});
+    let result = plan(root, &body, 0);
+    for id in ["save", "again"] {
+        let r = &result["results"][id];
+        assert_eq!(r["bom_as_data"], true, "{result}");
+        assert_eq!(r["encoding"], "windows-1252");
+    }
+    let r = run(
+        root,
+        &[
+            "read",
+            "second.txt",
+            "--full",
+            "--as",
+            "text",
+            "--bom-as-data",
+            "--encoding",
+            "windows-1252",
+        ],
+    );
+    assert_eq!(r["text"], "ÿþstatus\n");
+}
+
+#[test]
+fn text_edits_pass_the_checked_prefix_and_encoding_to_later_steps() {
+    for (enc, literal, bytes) in [
+        ("utf-8", "\u{feff}", &b"\xef\xbb\xbf"[..]),
+        ("gbk", "锘考", &b"\xef\xbb\xbf\xbc"[..]),
+        ("windows-1252", "ÿþ", &b"\xff\xfe"[..]),
+        ("windows-1252", "café", &b"caf\xe9"[..]),
+    ] {
+        let tmp = workspace();
+        let d = tmp.path();
+        let before = [&b"old"[..], bytes, b"!\n"].concat();
+        fs::write(d.join("log.txt"), &before).unwrap();
+        let mut edit = json!({"op":"edit","id":"change","resource":"log.txt","backup":"original",
+            "encoding":enc,"old":"old","new":"","dry_run":true});
+        let pre = plan(d, &json!({"steps":[edit]}), 0);
+        edit.as_object_mut().unwrap().remove("dry_run");
+        edit["if_plan"] = pre["results"]["change"]["plan"].clone();
+        let request = json!({"steps":[edit,
+            {"op":"search","id":"check","resource":"log.txt","contains":literal,"count":true},
+            {"op":"search","id":"bak","resource":"original","contains":literal,"count":true},
+            {"op":"read","id":"slice","resource":"log.txt","lines":"1","return":"ref"},
+            {"op":"write","id":"copy","resource":"copy.txt","from_ref":"slice"}
+        ],"return":["change","check","bak","copy"]});
+        let result = plan(d, &request, 0);
+        let r = &result["results"];
+        assert_eq!(r["check"]["count"], 1, "{result}");
+        assert_eq!(r["bak"]["count"], 1, "{result}");
+        assert_eq!(r["change"]["version"], r["check"]["version"]);
+        assert_eq!(r["change"]["backup_version"], r["bak"]["version"]);
+        assert_eq!(r["copy"]["bom_as_data"], r["change"]["bom_as_data"]);
+        assert_eq!(fs::read(d.join("original")).unwrap(), before);
+        assert_eq!(fs::read(d.join("copy.txt")).unwrap(), &before[3..]);
+    }
+}
+
+#[test]
+fn edit_count_schema_keeps_the_same_bounds_in_steps_and_nested_edits() {
+    let w = workspace();
+    let result = session(
+        w.path(),
+        &[
+            "--allow-edit",
+            "--write-root",
+            ".",
+            "--tools",
+            "write,edit,pipeline",
+        ],
+        &json!({"steps":[]}),
+    );
+    let list = result[1]["result"]["tools"].as_array().unwrap();
+    let properties =
+        |name: &str| &list.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]["properties"];
+    let range = json!({"type":"integer","minimum":1,"maximum":4096});
+    for props in [
+        properties("io_edit"),
+        &properties("io_pipeline")["steps"]["items"]["properties"],
+    ] {
+        assert_eq!(props["expect_matches"], range);
+        assert_eq!(
+            props["edits"]["items"]["properties"]["expect_matches"],
+            range
+        );
+        assert_eq!(props["expect_bytes"]["minimum"], 0);
+    }
+    assert_eq!(
+        properties("io_write")["expect_matches"],
+        json!({"type":"integer","minimum":1})
     );
 }

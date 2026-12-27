@@ -24,7 +24,7 @@ pub(crate) struct Group {
     applying: bool,
     remaining: usize,
     identities: HashSet<[u8; 16]>,
-    backups: HashSet<String>,
+    backups: Vec<String>,
     pending: HashMap<String, Pending>,
 }
 
@@ -34,7 +34,7 @@ impl Group {
             applying,
             remaining: MAX_RETAINED,
             identities: HashSet::new(),
-            backups: HashSet::new(),
+            backups: Vec::new(),
             pending: HashMap::new(),
         }
     }
@@ -47,11 +47,12 @@ impl Group {
         }
         if let Some(name) = req.s("backup") {
             let path = scope.relative(&scope.resolve(name, true)?)?;
-            #[cfg(windows)]
-            let path = path.to_uppercase();
-            if !self.backups.insert(path) {
-                return Err(Fault::arg("Use distinct backup paths."));
+            for other in &self.backups {
+                if scope.output_conflict(&path, other)? {
+                    return Err(Fault::arg("Use distinct backup paths."));
+                }
             }
+            self.backups.push(path);
         }
         Ok(())
     }

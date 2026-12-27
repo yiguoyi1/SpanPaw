@@ -85,6 +85,7 @@ struct Target {
     index: usize,
     value: Option<Value>,
     previous: Value,
+    convert_from: Option<&'static str>,
 }
 #[derive(Default)]
 struct Plan {
@@ -128,6 +129,7 @@ impl Plan {
                     index,
                     value: val,
                     previous: Value::Null,
+                    convert_from: None,
                 };
                 if self.targets.insert((row, col), target).is_some() {
                     return Err(structured::overlap());
@@ -153,6 +155,17 @@ impl Plan {
                     if c.formula.is_some() {
                         return Err(formula());
                     }
+                    // Explicit text assignments convert the stored type even
+                    // for equal values. Literal edits convert only on a change.
+                    if t.value.as_ref().is_some_and(Value::is_string)
+                        || matches!(steps[t.index].change, Change::Literal { old, new, .. } if old != new)
+                    {
+                        t.convert_from = match c.kind {
+                            cells::Type::Date => Some("date"),
+                            cells::Type::Error => Some("error"),
+                            _ => None,
+                        };
+                    }
                     t.previous = c.value.take();
                 }
             }
@@ -160,7 +173,11 @@ impl Plan {
         })?;
         let mut grid = Grid::new();
         for ((row, col), t) in self.targets {
-            let location = json!({"sheet":sheet.name,"cell":address(row,col)});
+            let mut location = json!({"sheet":sheet.name,"cell":address(row,col)});
+            if let Some(kind) = t.convert_from.filter(|_| report.show) {
+                location["before_type"] = kind.into();
+                location["after_type"] = "text".into();
+            }
             let new = if let Some(val) = t.value {
                 let size = val.as_str().map_or_else(|| val.to_string().len(), str::len);
                 report.record(t.index, size, location, &t.previous, &val)?;
@@ -190,7 +207,7 @@ impl Plan {
                 output.push_str(&text[at..]);
                 Value::String(output)
             };
-            if new != t.previous {
+            if new != t.previous || t.convert_from.is_some() {
                 grid.entry(row).or_default().insert(col, new);
             }
         }
@@ -204,14 +221,12 @@ fn append_rows(
     shared: &[String],
     report: &mut Report,
 ) -> Result<Grid> {
-    let mut last = 0;
-    cells::visit(xml, shared, Rect::ALL, |row| {
-        last = row.number;
-        Ok(false)
-    })?;
+    let last = cells::visit(xml, shared, Rect::ALL, |_| Ok(false))?;
     let grid = value::input(body, typed)?;
     if last + grid.len() as u64 > cells::MAX_ROW {
-        return Err(Fault::arg("No space to append these rows."));
+        return Err(Fault::arg(
+            "No room after the last defined worksheet row. Check blank or hidden rows.",
+        ));
     }
     report.info.insert("first_row".into(), (last + 1).into());
     report.info.insert("rows_written".into(), grid.len().into());
@@ -284,7 +299,7 @@ pub(in crate::office) fn run(
     let mut parts = Parts::new();
     let mut formulas = 0;
     for (sheet, xml, grid, active) in sources {
-        let (out, count) = patch::sheet(&xml, grid, active, changed)?;
+        let (out, count) = patch::sheet(pkg, &sheet.path, &xml, grid, active, changed)?;
         formulas += count;
         if let Some(data) = out {
             if active {

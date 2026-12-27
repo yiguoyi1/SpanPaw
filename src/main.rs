@@ -75,6 +75,9 @@ fn operation(mut sub: Command) -> Command {
             .long(field.long)
             .help(field.help)
             .help_heading(cli_help::heading(field.key));
+        if let Some(alias) = op.singular(field.key) {
+            arg = arg.visible_alias(alias);
+        }
         arg = match field.key {
             "contains" if op == Op::Search => arg.short('e').allow_negative_numbers(true),
             "glob" => arg.short('g'),
@@ -117,7 +120,7 @@ fn cli() -> Command {
         .subcommand_required(true).arg_required_else_help(true)
         .color(clap::ColorChoice::Never)
         .arg(Arg::new("root").long("root").value_name("DIR").global(true)
-            .help("Limit access to this local root (CLI default: current directory; required for MCP)"))
+            .help("Local root without '..' components. CLI defaults to the current directory. Required for MCP"))
         .after_help(cli_help::MAIN);
     for op in OPS {
         app = app.subcommand(
@@ -255,6 +258,9 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
         };
         args.insert(f.key.into(), value);
     }
+    if op == Op::Edit && args.contains_key("edits") {
+        contract::normalize_integers(&mut args);
+    }
     Ok(args)
 }
 
@@ -268,7 +274,7 @@ fn dispatch(op: Op, args: Map<String, Value>, scope: &Scope) -> Reply {
         if args.get("resource").is_some_and(Value::is_array) {
             return batch::run(op, args, scope, budget).map(Some);
         }
-        let req = Request::parse(op, args, scope.mcp)?;
+        let req = Request::parse_on(op, args, scope.mcp, scope.surface)?;
         budget.validate()?;
         if let Some(dest) = req.s("save_next") {
             bookmark::check_destination(scope, &req, dest)?;
@@ -324,8 +330,9 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(run())
 }
 // Only an ambiguous --literal needs the full option vocabulary. Derive
-// it once from clap, including all deferred commands and global switches.
-fn known_flag(name: &str) -> bool {
+// it from the canonical names. Read aliases must not reserve text in writes.
+fn known_flag(tail: &str, command: &[std::ffi::OsString]) -> bool {
+    let name = tail.split('=').next().unwrap_or(tail);
     static FLAGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FLAGS
         .get_or_init(|| {
@@ -344,6 +351,13 @@ fn known_flag(name: &str) -> bool {
         })
         .binary_search_by(|flag| flag.as_str().cmp(name))
         .is_ok()
+        // Keep bare aliases such as --line searchable as published.
+        // An attached value like --line=4 spells a complete selector.
+        || tail.contains('=') && Op::find(cli_help::error_topic(command)).is_some_and(|op| {
+            op.fields(false)
+                .iter()
+                .any(|field| op.singular(field.key) == Some(name))
+        })
 }
 
 // Treat a leading dash in a free-form value like --option=-value, but
@@ -386,10 +400,9 @@ fn literal_args(
             value.starts_with('-')
                 && value.len() > 1
                 && !matches!(value, "--" | "-h" | "-V")
-                && !value.strip_prefix("--").is_some_and(|tail| {
-                    let name = tail.split('=').next().unwrap_or(tail);
-                    known_flag(name)
-                })
+                && !value
+                    .strip_prefix("--")
+                    .is_some_and(|tail| known_flag(tail, result.get(1..).unwrap_or_default()))
         }) {
             key.push("=");
             key.push(args.next().expect("peeked value"));
@@ -400,12 +413,26 @@ fn literal_args(
 }
 fn run() -> u8 {
     let args = literal_args(std::env::args_os());
-    // Keep clap's built-in "help COMMAND" and reject extra arguments as usual.
-    if matches!(args.as_slice(), [_, help, agent] if help == "help" && agent == "--agent") {
-        return match io::stdout().write_all(include_bytes!("agent_help.txt")) {
-            Ok(()) => 0,
-            Err(_) => 1,
-        };
+    // The common brief skips clap entirely. Topic lookup reads the command
+    // definition only and never parses a file operation or opens a root.
+    let words = cli_help::command_args(args.get(1..).unwrap_or_default());
+    if let [help, agent, rest @ ..] = words {
+        if help == "help" && agent == "--agent" {
+            let rendered;
+            let bytes: &[u8] = if rest.is_empty() {
+                include_bytes!("agent_help.txt")
+            } else {
+                rendered = match cli_help::agent_topic(cli(), rest) {
+                    Ok(text) => text,
+                    Err(message) => return argument_error("cli", Fault::arg(message), false),
+                };
+                rendered.as_bytes()
+            };
+            return match io::stdout().write_all(bytes) {
+                Ok(()) => 0,
+                Err(_) => 1,
+            };
+        }
     }
     let matches = match cli().try_get_matches_from(args) {
         Ok(m) => m,
@@ -425,8 +452,7 @@ fn run() -> u8 {
                 .chars()
                 .take(256)
                 .collect::<String>();
-            let msg = cli_help::correction(&e).unwrap_or(msg);
-            let err = Fault::arg(msg);
+            let err = cli_help::correction(&e).unwrap_or_else(|| Fault::arg(msg));
             return argument_error("cli", err, raw_hint());
         }
     };

@@ -154,6 +154,51 @@ fn worksheet_xml_line_endings_are_normalized_before_unescaping_carriage_returns(
 }
 
 #[test]
+fn shared_literal_guard_in_the_middle_of_adjacent_ids_stays_literal() {
+    let w = workspace();
+    let root = w.path();
+    // A writer guarding non-overlapping matches emits these shared strings.
+    workbook_with_shared(
+        root,
+        r#"<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row>"#,
+        concat!(
+            "<si><t>ID_x005F_x0041_x005F_x005F_x0001_x0041_</t></si>",
+            "<si><t>ID_x005F_x0041_x005F_x005F_x005F_x0041_</t></si>"
+        ),
+    );
+    let data = run(root, &["read", "data.XLSX", "--cells", "A1:B1"]);
+    assert_eq!(
+        data["items"][0]["value"],
+        json!({
+            "A":"ID_x0041_x005F_x0001_x0041_", "B":"ID_x0041_x005F_x005F_x0041_"
+        })
+    );
+}
+
+#[test]
+fn shared_literal_ids_survive_both_overlapping_and_disjoint_underscore_guards() {
+    let w = workspace();
+    let p = w.path();
+    workbook_with_shared(
+        p,
+        r#"<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c><c t="s"><v>3</v></c></row>"#,
+        concat!(
+            "<si><t>_x005F_x0030_x0031_</t></si>",
+            "<si><t>_x005F_x0030_x005F_x0031_</t></si>",
+            "<si><t>_x005F_x000D_x000A_</t></si>",
+            "<si><t>_x005F_x005F_x0001_</t></si>",
+        ),
+    );
+    let r = run(p, &["read", "data.XLSX", "--cells", "A1:D1"]);
+    assert_eq!(
+        r["items"][0]["value"],
+        json!({
+            "A":"_x0030_x0031_", "B":"_x0030_x0031_", "C":"_x000D_x000A_", "D":"_x005F_x0001_"
+        })
+    );
+}
+
+#[test]
 fn xstring_escapes_respect_xml_and_rich_text_boundaries() {
     let w = workspace();
     let r = w.path();
@@ -432,6 +477,53 @@ fn presentation(r: &Path, target: &str, content: &str) {
 }
 const CONTENT: &str = r#"<a:p><a:r><a:t>流量</a:t></a:r><a:r><a:t> &amp; latency</a:t></a:r><a:br/><a:r><a:t>503</a:t></a:r></a:p><a:p><a:r><a:t>OK</a:t></a:r></a:p>"#;
 #[test]
+fn document_view_hints_only_follow_a_failed_interpretation() {
+    let d = workspace();
+    let p = d.path();
+    let pdf = include_bytes!("../examples/incident.pdf");
+    std::fs::write(p.join("a.pdf"), pdf).unwrap();
+    std::fs::write(p.join("alias.pptx"), pdf).unwrap();
+    presentation(
+        p,
+        "slides/slide7.xml",
+        "<a:p><a:r><a:t>ok</a:t></a:r></a:p>",
+    );
+    for (file, selector, view) in [
+        ("a.pdf", "--rows", "pages"),
+        ("report.pptx", "--pages", "slides"),
+    ] {
+        let err = decode(&cmd(p, &["read", file, selector, "1"]).output().unwrap(), 3);
+        assert_eq!(err["error"]["code"], "INVALID_DATA");
+        assert!(
+            err["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("--view {view}")),
+            "{err}"
+        );
+        assert_eq!(run(p, &["read", file, "--view", view])["view"], view);
+    }
+    assert_eq!(
+        run(p, &["read", "alias.pptx", "--pages", "1"])["view"],
+        "pages"
+    );
+    std::fs::write(p.join("bad.pdf"), b"bad").unwrap();
+    let err = decode(
+        &cmd(p, &["read", "bad.pdf", "--pages", "1"])
+            .output()
+            .unwrap(),
+        3,
+    );
+    assert!(
+        err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("parse PDF"),
+        "{err}"
+    );
+}
+
+#[test]
 fn slides_respect_presentation_order_and_report_empty_text() {
     let w = workspace();
     let r = w.path();
@@ -571,6 +663,20 @@ fn resident_mcp_rechecks_same_size_same_timestamp_content_and_respects_the_scan_
 }
 
 #[test]
+fn slide_table_keeps_leading_empty_rows_in_one_column() {
+    let w = workspace();
+    let r = w.path();
+    let table = r#"</p:txBody></p:sp><p:graphicFrame><a:graphic><a:graphicData><a:tbl>
+        <a:tr><a:tc><a:txBody><a:p/></a:txBody></a:tc></a:tr>
+        <a:tr><a:tc/></a:tr>
+        <a:tr><a:tc><a:txBody><a:p><a:r><a:t>A</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+        </a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:txBody>"#;
+    presentation(r, "slides/slide7.xml", table);
+    let doc = run(r, &["read", "report.pptx", "--slides", "1"]);
+    assert_eq!(doc["items"][0]["value"], "\n\nA");
+}
+
+#[test]
 fn slide_tables_keep_columns_and_empty_cells_in_the_extracted_text() {
     let w = workspace();
     let r = w.path();
@@ -612,6 +718,87 @@ fn slide_tables_keep_columns_and_empty_cells_in_the_extracted_text() {
     assert_eq!(search["items"][0]["at"]["slide"], 1);
 }
 
+fn mcp_reads(r: &Path, calls: &[(&str, Value)]) -> Vec<Value> {
+    let mut messages = String::new();
+    for (id, (tool, args)) in calls.iter().enumerate() {
+        let msg = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+            "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+            "name":tool,"arguments":args}});
+        messages.push_str(&format!("{msg}\n"));
+    }
+    let out = pipe(r, &["mcp", "--root", "."], messages.as_bytes());
+    let results = String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let v: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["result"]["isError"], false, "{v}");
+            v["result"]["structuredContent"].clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), calls.len());
+    results
+}
+
+#[test]
+fn missing_sheet_hints_do_not_change_which_columns_fit_in_later_files() {
+    let w = workspace();
+    let d = w.path();
+    workbook(d, "");
+    for file in ["s1.xlsx", "s2.xlsx"] {
+        std::fs::write(d.join(file), include_bytes!("../examples/traffic.xlsx")).unwrap();
+    }
+    // With the v0.9.8 batch envelope, the final worksheet fits in full.
+    let out = cmd(
+        d,
+        &[
+            "inspect",
+            "data.XLSX",
+            "s1.xlsx",
+            "s2.xlsx",
+            "--fields",
+            "--sheet",
+            "Requests",
+            "--max-bytes",
+            "864",
+        ],
+    )
+    .output()
+    .unwrap();
+    let batch = decode(&out, 5);
+    let items = &batch["items"];
+    assert_eq!(items[0]["error"]["code"], "NOT_FOUND");
+    assert_eq!(items[2]["fields"]["status"], json!(["number"]), "{batch}");
+    assert_eq!(items[2]["truncated"], false);
+}
+
+#[test]
+fn a_cached_sheet_validates_record_columns_only_through_the_requested_last_row() {
+    let w = workspace();
+    let r = w.path();
+    workbook(
+        r,
+        &format!(r#"{DATA}<row r="100"><c r="E100" t="str"><v>note</v></c></row>"#),
+    );
+    let rows = json!({"resource":"data.XLSX","rows":"2-9"});
+    let results = mcp_reads(
+        r,
+        &[
+            ("io_query", rows.clone()),
+            ("io_read", json!({"resource":"data.XLSX","limit":1})),
+            ("io_query", rows),
+        ],
+    );
+    assert_eq!(results[0]["items"].as_array().unwrap().len(), 2);
+    assert_eq!(results[1]["state"], "more");
+    assert_eq!(results[2]["items"], results[0]["items"]);
+    rejected(
+        r,
+        &["query", "data.XLSX", "--rows", "2-100"],
+        "INVALID_DATA",
+    );
+}
+
 #[test]
 fn selecting_cells_does_not_interpret_unrequested_values_or_poison_broader_queries() {
     let w = workspace();
@@ -636,40 +823,24 @@ fn selecting_cells_does_not_interpret_unrequested_values_or_poison_broader_queri
     );
     rejected(r, &["read", "data.XLSX"], "INVALID_DATA");
     workbook(r, DATA);
-    let mut messages = String::new();
-    for (id, (tool, args)) in [
-        ("io_read", json!({"resource":"data.XLSX","cells":"D10"})),
-        ("io_read", json!({"resource":"data.XLSX","cells":"B2:D2"})),
-        ("io_inspect", json!({"resource":"data.XLSX","fields":true})),
-        (
-            "io_query",
-            json!({"resource":"data.XLSX","where":["status >= 500"],"count":true}),
-        ),
-        ("io_read", json!({"resource":"data.XLSX","cells":"A9"})),
-        (
-            "io_read",
-            json!({"resource":"data.XLSX","sheet":"Hidden","cells":"A1"}),
-        ),
-        ("io_read", json!({"resource":"data.XLSX","cells":"A1"})),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let msg = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
-            "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
-            "name":tool,"arguments":args}});
-        messages.push_str(&format!("{msg}\n"));
-    }
-    let out = pipe(r, &["mcp", "--root", "."], messages.as_bytes());
-    let results = String::from_utf8(out.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            let v: Value = serde_json::from_str(line).unwrap();
-            assert_eq!(v["result"]["isError"], false, "{v}");
-            v["result"]["structuredContent"].clone()
-        })
-        .collect::<Vec<_>>();
+    let results = mcp_reads(
+        r,
+        &[
+            ("io_read", json!({"resource":"data.XLSX","cells":"D10"})),
+            ("io_read", json!({"resource":"data.XLSX","cells":"B2:D2"})),
+            ("io_inspect", json!({"resource":"data.XLSX","fields":true})),
+            (
+                "io_query",
+                json!({"resource":"data.XLSX","where":["status >= 500"],"count":true}),
+            ),
+            ("io_read", json!({"resource":"data.XLSX","cells":"A9"})),
+            (
+                "io_read",
+                json!({"resource":"data.XLSX","sheet":"Hidden","cells":"A1"}),
+            ),
+            ("io_read", json!({"resource":"data.XLSX","cells":"A1"})),
+        ],
+    );
     assert_eq!(results[0]["items"][0]["value"]["D"], 9007199254740993u64);
     assert_eq!(
         results[1]["items"][0]["value"],
@@ -837,6 +1008,39 @@ fn a_first_worksheet_match_stops_at_the_selected_row_but_full_scans_check_the_ta
 }
 
 #[test]
+fn resuming_a_fragment_of_the_first_match_still_stops_on_that_row() {
+    let w = workspace();
+    let r = w.path();
+    let text = "日志".repeat(300);
+    workbook(
+        r,
+        &format!(
+            r#"
+        <row r="1"><c r="A1" t="str"><v>msg</v></c></row>
+        <row r="2"><c r="A2" t="str"><v>skip</v></c></row>
+        <row r="9"><c r="A9" t="str"><v>{text}</v></c></row>
+        <row r="10"><c r="A10" t="b"><v>bad</v></c></row>"#
+        ),
+    );
+    let args = ["search", "data.XLSX", "-e", "日志", "--first", "--compact"];
+    let first = run(r, &[&args[..], &["--max-bytes", "620"]].concat());
+    assert_eq!(first["state"], "more");
+    let token = first["next"].as_str().unwrap();
+    let last = run(r, &[&args[..], &["--cursor", token]].concat());
+    assert_eq!(last["state"], "done");
+    let mut bytes = first["fragment"]["text"].as_str().unwrap().to_owned();
+    assert_eq!(last["fragment"]["offset"], bytes.len());
+    bytes.push_str(last["fragment"]["text"].as_str().unwrap());
+    let item: Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(item, json!({"at":{"row":9},"value":{"A":text}}));
+    rejected(
+        r,
+        &["search", "data.XLSX", "-e", "日志", "--count"],
+        "INVALID_DATA",
+    );
+}
+
+#[test]
 fn worksheet_first_preserves_projection_formulas_and_no_match_across_cli_and_mcp() {
     let w = workspace();
     let root = w.path();
@@ -966,6 +1170,44 @@ fn slides_unsupported_math_is_located_even_on_search_miss() {
 }
 
 #[test]
+fn worksheet_integers_with_padding_keep_sign_and_full_precision() {
+    let d = workspace();
+    let p = d.path();
+    workbook(
+        p,
+        r#"<row><c t="str"><v>k</v></c><c t="str"><v>literal</v></c></row>
+        <row><c t="n"><v>00503</v></c><c t="str"><v>00503</v></c></row>
+        <row><c><v>+503</v></c></row><row><c><v>-00503</v></c></row>
+        <row><c><v> +00018446744073709551617 </v></c></row>
+        <row><c><v>-00018446744073709551617</v></c></row>
+        <row><c><v>-000</v></c></row><row><c><v>+0</v></c></row>"#,
+    );
+    let r = run(p, &["read", "data.XLSX"]);
+    assert_eq!(r["items"][1]["value"]["B"], "00503");
+    let expected = [
+        "503",
+        "503",
+        "-503",
+        "18446744073709551617",
+        "-18446744073709551617",
+        "0",
+        "0",
+    ];
+    for (i, val) in expected.iter().enumerate() {
+        assert_eq!(&r["items"][i + 1]["value"]["A"].to_string(), val);
+    }
+    assert_eq!(
+        run(p, &["query", "data.XLSX", "--where", "k>=503", "--count"])["count"],
+        3
+    );
+    for token in ["+", "-", "+-503", "--503", "0-1", "0xA", "5e-400"] {
+        workbook(p, &format!("<row><c><v>{token}</v></c></row>"));
+        let v = decode(&pipe(p, &["read", "data.XLSX"], b""), 3);
+        assert_eq!(v["error"]["code"], "INVALID_DATA", "{token} {v}");
+    }
+}
+
+#[test]
 fn worksheet_decimal_round_trips_do_not_change_json_or_integer_precision() {
     let w = workspace();
     let d = w.path();
@@ -1063,6 +1305,24 @@ fn chart_sheets_are_listed_but_default_data_uses_first_visible_worksheet() {
         &["read", "sales.xlsx", "--sheet", "Chart1"],
         "UNSUPPORTED",
     );
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+        "name":"io_query","arguments":{"resource":"sales.xlsx","sheet":"Chart1","count":true}}});
+    let reply = pipe(
+        d,
+        &["mcp", "--root", ".", "--tools", "query"],
+        format!("{request}\n").as_bytes(),
+    );
+    let frame: Value = serde_json::from_slice(&reply.stdout).unwrap();
+    let message = frame["result"]["structuredContent"]["error"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(
+        message.contains("worksheet")
+            && !message.contains("--view")
+            && !message.contains("io_read"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -1090,6 +1350,52 @@ fn shared_excel_formulas_follow_ranges_even_outside_a_cell_slice() {
         r#"SUM($A7:C$7,'A1''s sheet'!C7,$A$1,LOG10(B7),Table1[A1],"A6",B:C,7:8)"#
     );
     assert_eq!(xy["items"][0]["value"]["C"], 2);
+}
+
+#[test]
+fn shared_excel_ranges_distinguish_qualified_endpoints_from_sheet_spans() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="2"><c r="D2"><f t="shared" ref="D2:E3" si="0">SUM(Data!A2:Data!B2,Q1!$A2:Q1!B$2,Q1:Q3!A2,'Q1'!A2:'Q1'!B2,Data!A:Data!B,Data!2:Data!3,Data!A2:Data!B2+Data!ID)</f><v>7</v></c></row>
+        <row r="3"><c r="E3"><f t="shared" si="0"/><v>15</v></c></row>"#,
+    );
+    let got = run(d, &["read", "data.XLSX", "--cells", "E3"]);
+    assert_eq!(got["items"][0]["formulas"]["E"],
+        "SUM(Data!B3:Data!C3,Q1!$A3:Q1!C$2,Q1:Q3!B3,'Q1'!B3:'Q1'!C3,Data!B:Data!C,Data!3:Data!4,Data!B3:Data!C3+Data!ID)");
+    assert_eq!(got["items"][0]["value"]["E"], 15);
+}
+
+#[test]
+fn shared_excel_ranges_do_not_translate_defined_names_next_to_a_colon() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="2"><c r="D2"><f t="shared" ref="D2:E3" si="0">SUM(ID:Price,Price:ID,ID:INDEX(A:A,2),Tax:A2,A2:Tax,Data!ID:Data!Price,A: B,A :B,1: 1,A1: B2,$A:C,1:$3)</f></c></row>
+        <row r="3"><c r="E3"><f t="shared" si="0"/><v>8</v></c></row>"#,
+    );
+    let row = run(d, &["read", "data.XLSX", "--cells", "E3"]);
+    assert_eq!(row["items"][0]["formulas"]["E"],
+        "SUM(ID:Price,Price:ID,ID:INDEX(B:B,2),Tax:B3,B3:Tax,Data!ID:Data!Price,A: B,A :B,1: 1,B2: C3,$A:D,2:$3)");
+    assert_eq!(row["items"][0]["value"]["E"], 8);
+}
+
+#[test]
+fn shared_excel_ranges_allow_external_and_quoted_sheet_qualifiers() {
+    let w = workspace();
+    let d = w.path();
+    workbook(
+        d,
+        r#"<row r="2"><c r="D2"><f t="shared" ref="D2:E3" si="0">SUM([1]Data!C:[1]Data!F,[1]Data!$5:[1]Data!6,'A''B'!C:'A''B'!F)</f></c></row>
+        <row r="3"><c r="E3"><f t="shared" si="0"/></c></row>"#,
+    );
+    let got = run(d, &["read", "data.XLSX", "--cells", "E3"]);
+    assert_eq!(
+        got["items"][0]["formulas"]["E"],
+        "SUM([1]Data!D:[1]Data!G,[1]Data!$5:[1]Data!7,'A''B'!D:'A''B'!G)"
+    );
 }
 
 #[test]
@@ -1170,5 +1476,221 @@ fn shared_excel_formulas_reject_missing_duplicate_and_out_of_range_cells() {
     ] {
         workbook(w.path(), &format!("<row>{cells}</row>"));
         rejected(w.path(), &["read", "data.XLSX"], "INVALID_DATA");
+    }
+}
+
+#[test]
+fn quoted_sheet_and_absolute_cell_ranges_round_trip_with_separate_selectors() {
+    let w = workspace();
+    let d = w.path();
+    workbook(d, DATA);
+    let want = run(
+        d,
+        &[
+            "read",
+            "data.XLSX",
+            "--sheet",
+            "流量 & API",
+            "--cells",
+            "B2:D9",
+            "--limit",
+            "1",
+        ],
+    );
+    for cells in ["'流量 & API'!$B$2:$D$9", "流量 & API!B$2:$D9"] {
+        let got = run(d, &["read", "data.XLSX", "--cells", cells, "--limit", "1"]);
+        assert_eq!(got, want);
+    }
+    let next = run(
+        d,
+        &[
+            "read",
+            "data.XLSX",
+            "--cells",
+            "'流量 & API'!B2:D9",
+            "--cursor",
+            want["next"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(next["items"][0]["at"]["row"], 9);
+    let hit = run(
+        d,
+        &[
+            "search",
+            "data.XLSX",
+            "-e",
+            "503",
+            "--cells",
+            "'流量 & API'!B2",
+        ],
+    );
+    assert_eq!(hit["items"][0]["at"]["row"], 2);
+    let same = run(
+        d,
+        &[
+            "read",
+            "data.XLSX",
+            "--sheet",
+            "流量 & API",
+            "--cells",
+            "'流量 & API'!$B2",
+        ],
+    );
+    assert_eq!(same["items"][0]["value"]["B"], 503);
+    let relative = run(d, &["read", "data.XLSX", "--cells", "$B$2"]);
+    assert_eq!(relative["items"], same["items"]);
+}
+
+#[test]
+fn sheet_qualifiers_preserve_literal_apostrophes_and_embedded_exclamations() {
+    let w = workspace();
+    let d = w.path();
+    let book = format!(
+        r#"<workbook xmlns="{S}" xmlns:r="{R}"><sheets><sheet name="O'Brien! Q1" sheetId="1" r:id="v"/></sheets></workbook>"#
+    );
+    let rels = format!(
+        r#"<Relationships xmlns="{PKG}"><Relationship Id="v" Type="{R}/worksheet" Target="worksheets/main.xml"/></Relationships>"#
+    );
+    let data = format!(
+        r#"<worksheet xmlns="{S}"><sheetData><row r="3"><c r="D3"><v>42</v></c></row></sheetData></worksheet>"#
+    );
+    parts(
+        &d.join("test.xlsx"),
+        &[
+            ("xl/workbook.xml", &book),
+            ("xl/_rels/workbook.xml.rels", &rels),
+            ("xl/worksheets/main.xml", &data),
+        ],
+    );
+    let got = run(d, &["read", "test.xlsx", "--cells", "'O''Brien! Q1'!D3"]);
+    assert_eq!(got["sheet"], "O'Brien! Q1");
+    assert_eq!(got["items"][0]["value"]["D"], 42);
+}
+
+#[test]
+fn sheet_qualifiers_never_override_an_explicit_sheet_or_change_edit_targets() {
+    let w = workspace();
+    let d = w.path();
+    workbook(d, DATA);
+    let original = std::fs::read(d.join("data.XLSX")).unwrap();
+    for spec in [
+        "!A1",
+        "''!A1",
+        "'Hidden!A1",
+        "'Hi'den'!A1",
+        "Hidden!A1!B2",
+        "[book.xlsx]Hidden!A1",
+        "'A:B'!C22",
+        "Hidden!A1:D1:B2",
+        "$A$$1",
+        "A$1$2",
+        "A$B1",
+        "$A$BC2",
+        "A$1:C$D5",
+        "'流量 & API'!A$B2",
+        "$$A1",
+        "$A$0",
+        "$XFE1",
+        "A1:A$",
+        "Hidden!A1:Hidden!A2",
+    ] {
+        rejected(
+            d,
+            &["read", "data.XLSX", "--cells", spec],
+            "INVALID_ARGUMENT",
+        );
+    }
+    let clash = decode(
+        &cmd(
+            d,
+            &[
+                "read",
+                "data.XLSX",
+                "--sheet",
+                "流量 & API",
+                "--cells",
+                "Hidden!A1",
+            ],
+        )
+        .output()
+        .unwrap(),
+        2,
+    );
+    assert_eq!(clash["error"]["code"], "INVALID_ARGUMENT");
+    let msg = clash["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("sheet") && !msg.contains("Hidden") && !msg.contains("private"),
+        "{msg}"
+    );
+    assert_eq!(std::fs::read(d.join("data.XLSX")).unwrap(), original);
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/traffic.xlsx");
+    let original = std::fs::read(sample).unwrap();
+    std::fs::write(d.join("edit.xlsx"), &original).unwrap();
+    for spec in ["Requests!C22", "$C$22"] {
+        let reply = decode(
+            &cmd(
+                d,
+                &[
+                    "edit",
+                    "edit.xlsx",
+                    "--cells",
+                    spec,
+                    "--text",
+                    "mutate",
+                    "--dry-run",
+                ],
+            )
+            .output()
+            .unwrap(),
+            2,
+        );
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("--cells") && message.contains("--sheet") && !message.contains(spec),
+            "{message}"
+        );
+    }
+    let batch = br#"[{"sheet":"Requests","cells":"C22","json":"200"},{"cells":"Services!A1","text":"mutate"}]"#;
+    let err = decode(
+        &pipe(
+            d,
+            &["edit", "edit.xlsx", "--edits", "-", "--dry-run"],
+            batch,
+        ),
+        2,
+    );
+    let msg = err["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("sheet") && msg.contains("cells") && !msg.contains("--"),
+        "{msg}"
+    );
+    assert_eq!(std::fs::read(d.join("edit.xlsx")).unwrap(), original);
+}
+
+#[test]
+fn misspelled_explicit_sheet_name_never_suggests_removing_a_nonexistent_prefix() {
+    let w = workspace();
+    let d = w.path();
+    workbook(d, DATA);
+    for verb in ["read", "search"] {
+        let mut args = vec![
+            verb,
+            "data.XLSX",
+            "--sheet",
+            "Wrong",
+            "--cells",
+            "C3",
+            "--max-bytes",
+            "200",
+        ];
+        if verb == "search" {
+            args.extend(["--contains", "x"]);
+        }
+        let bad = decode(&cmd(d, &args).output().unwrap(), 3);
+        let msg = bad["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("--view sheets") && !msg.contains("remove"),
+            "{bad}"
+        );
     }
 }

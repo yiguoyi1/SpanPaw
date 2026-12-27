@@ -37,6 +37,12 @@ impl Logical {
             crate::query::check_source(req)?;
         }
         let kind = if archive::listing(req, None) {
+            if req.s("sheet").is_some() {
+                return Err(Fault::arg(
+                    "Set member to the exact XLSX entry for a ZIP worksheet count.",
+                ));
+            }
+            archive::validate_listing(req)?;
             Some(Self::Entries)
         } else if let Some(view) = office::view(req, None)?.or_else(|| document::view(req, None)) {
             if req.encoding.is_some() {
@@ -55,8 +61,13 @@ impl Logical {
             return Err(Fault::arg("Use sheet for an XLSX count."));
         }
         if kind.is_some() && keep {
+            let hint = if op == Op::Read {
+                "Select bytes of the physical file for a raw copy."
+            } else {
+                "Use count:true instead of return:ref."
+            };
             return Err(Fault::unsupported(format!(
-                "Step {id}: logical matches have no original container ranges. Use search or query with count:true, or read bytes for a raw copy."
+                "Step {id}: logical matches have no original container ranges. {hint}"
             )));
         }
         Ok(kind)
@@ -76,7 +87,7 @@ impl Logical {
             if let Some(name) = steps[*i].member() {
                 if member != Some(name) {
                     return Err(Fault::arg(
-                        "Use if_version_ref with the same member or pin its archive with inspect.",
+                        "Use if_version_ref with the same member or pin the archive version.",
                     ));
                 }
                 return Ok(true);
@@ -123,6 +134,9 @@ impl Logical {
                 summary["view"] = "entries".into();
                 summary["format"] = "zip".into();
                 summary["entries"] = 32768.into();
+                if req.op == Op::Search {
+                    summary["names_only"] = true.into();
+                }
             }
             Self::Member => summary["view"] = "records".into(),
         }

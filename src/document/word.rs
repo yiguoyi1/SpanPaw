@@ -1,9 +1,10 @@
 //! Only the main Word story is read. Relationships, external entities,
 //! macros, field instructions and deleted text are never evaluated.
 use super::math::{is_math, Action, Math};
-pub(crate) use super::symbol::word_char;
+use super::symbol::word_char;
 use crate::{
     error::{Fault, Result},
+    office::{Alternatives, MC},
     source::{MAX_DOCUMENT, MAX_RECORD},
 };
 use quick_xml::{
@@ -23,13 +24,69 @@ fn is_word(ns: &ResolveResult<'_>) -> bool {
         b"http://purl.oclc.org/ooxml/wordprocessingml/main"))
 }
 
+// A revision in the row or cell properties applies to the whole owner.
+// Remember its depth through selected compatibility branches. Only direct
+// Word children count, so trPrChange/tcPrChange history has no effect.
+#[derive(Clone, Copy)]
+pub(crate) enum TablePart {
+    Other,
+    Row(usize),
+    Cell(usize),
+    RowProps(usize),
+    CellProps(usize),
+    Deleted(usize),
+    Guarded(usize),
+}
+
+impl TablePart {
+    pub(crate) fn child(self, depth: usize, key: &[u8]) -> Self {
+        use TablePart::*;
+        match (self, key) {
+            (_, b"tr") => Row(depth),
+            (_, b"tc") => Cell(depth),
+            (Row(d), b"trPr") => RowProps(d),
+            (Cell(d), b"tcPr") => CellProps(d),
+            (RowProps(d), b"del") | (CellProps(d), b"cellDel") => Deleted(d),
+            (RowProps(d), b"ins") | (CellProps(d), b"cellIns" | b"cellMerge") => Guarded(d),
+            _ => Other,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Omissions {
     pub math: bool,
     pub symbol: bool,
 }
 
-fn symbol(
+// The prefix of a Word attribute is independent of its element's.
+// Resolve both against the declarations in force on the element itself.
+pub(crate) fn control_attr(
+    e: &quick_xml::events::BytesStart<'_>,
+    resolver: &NamespaceResolver,
+    name: &[u8],
+) -> Result<Option<String>> {
+    let mut value = None;
+    for attr in e.attributes() {
+        let attr = attr.map_err(|_| bad())?;
+        let (ns, key) = resolver.resolve_attribute(attr.key);
+        // Some producers omit the attribute prefix. Preserve their page
+        // breaks and field boundaries too, but ignore unrelated extensions.
+        if key.as_ref() == name && (is_word(&ns) || matches!(ns, ResolveResult::Unbound)) {
+            if value.is_some() {
+                return Err(bad());
+            }
+            value = Some(
+                attr.normalized_value(XmlVersion::Implicit1_0)
+                    .map_err(|_| bad())?
+                    .into_owned(),
+            );
+        }
+    }
+    Ok(value)
+}
+
+pub(crate) fn symbol(
     e: &quick_xml::events::BytesStart<'_>,
     resolver: &NamespaceResolver,
 ) -> Result<Option<char>> {
@@ -94,15 +151,19 @@ pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -
     // closing a run never needs a second namespace lookup.
     let (mut body, mut seen, mut closed) = (false, false, false);
     let (mut paragraph, mut inside) = (0usize, 0usize);
+    let mut alternatives = Alternatives::default();
+    const MAX_DEPTH: usize = 256;
+    let mut table = [TablePart::Other; MAX_DEPTH + 1];
     let mut runs = Vec::new();
     loop {
         let event = reader.read_event().map_err(|_| bad())?;
         match event {
             Event::Start(e) => {
                 depth += 1;
-                if depth > 256 {
+                if depth > MAX_DEPTH {
                     return Err(Fault::limit("DOCX markup nested too deeply."));
                 }
+                table[depth] = TablePart::Other;
                 // Most documents declare every prefix on the root. Avoid
                 // reparsing ordinary run attributes as namespace declarations.
                 if depth == 1 || memchr::memmem::find(e.attributes_raw(), b"xmlns").is_some() {
@@ -123,6 +184,17 @@ pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -
                     }
                     continue;
                 }
+                if matches!(key, b"AlternateContent" | b"Choice" | b"Fallback")
+                    && matches!(namespaces.resolve_element(e.name()).0,
+                        ResolveResult::Bound(ns) if ns.0 == MC.as_bytes())
+                {
+                    if alternatives.include(depth, key)? {
+                        table[depth] = table[depth - 1];
+                    } else {
+                        skip = depth;
+                    }
+                    continue;
+                }
                 if paragraph != 0
                     && (math.active() || key == b"oMath")
                     && is_math(&namespaces.resolve_element(e.name()).0)
@@ -137,6 +209,11 @@ pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -
                 if !matches!(
                     key,
                     b"body"
+                        | b"tr"
+                        | b"trPr"
+                        | b"tc"
+                        | b"tcPr"
+                        | b"cellDel"
                         | b"del"
                         | b"moveFrom"
                         | b"txbxContent"
@@ -153,6 +230,11 @@ pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -
                         | b"sym"
                 ) || !is_word(&namespaces.resolve_element(e.name()).0)
                 {
+                    continue;
+                }
+                table[depth] = table[depth - 1].child(depth, key);
+                if let TablePart::Deleted(owner) = table[depth] {
+                    skip = owner;
                     continue;
                 }
                 match key {
@@ -187,6 +269,7 @@ pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -
                 }
             }
             Event::End(_) => {
+                alternatives.close(depth);
                 if math.active() {
                     omissions.math |= math.close(depth, &mut text);
                 }
@@ -222,10 +305,10 @@ pub(crate) fn parse(xml: &[u8], mut visit: impl FnMut(usize, &str, Omissions)) -
                 depth = depth.checked_sub(1).ok_or_else(bad)?;
             }
             Event::Text(e) if inside != 0 && skip == 0 => {
-                text.push_str(&e.decode().map_err(|_| bad())?)
+                text.push_str(&e.xml10_content().map_err(|_| bad())?)
             }
             Event::CData(e) if inside != 0 && skip == 0 => {
-                text.push_str(&e.decode().map_err(|_| bad())?)
+                text.push_str(&e.xml10_content().map_err(|_| bad())?)
             }
             Event::GeneralRef(e) if inside != 0 && skip == 0 => {
                 if let Some(ch) = e.resolve_char_ref().map_err(|_| bad())? {

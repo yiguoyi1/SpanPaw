@@ -8,7 +8,7 @@ mod run;
 mod selection;
 
 use crate::{
-    budget::{Budget, Reply},
+    budget::{Budget, Payload, Reply},
     contract::{Op, OPS},
     error::{Fault, Result},
     scope::Scope,
@@ -77,8 +77,8 @@ fn arguments(cmd: Command) -> Command {
             .help("Review every literal occurrence. Require at least one per pair in every file"))
         .arg(Arg::new("lines").long("lines").value_name("N-M").requires("paths")
             .help("Limit all replacement pairs to the same inclusive line range in each original"))
-        .arg(Arg::new("show_changes").long("show-changes").action(ArgAction::SetTrue).requires_all(["targets","dry_run"])
-            .help("Show short before/after values for CLI replacements. May disclose sensitive text"))
+        .arg(Arg::new("show_changes").long("show-changes").action(ArgAction::SetTrue).requires("targets")
+            .help("Show before/after text with --dry-run only. Omit for --if-plan. May disclose sensitive text"))
         .arg(Arg::new("summary").long("summary").action(ArgAction::SetTrue)
             .help("Group review only. Preview paths, counts and backup intent without samples. Keep checked output versions on approval"))
         .arg(Arg::new("dry_run").long("dry-run").action(ArgAction::SetTrue)
@@ -114,6 +114,11 @@ fn load(scope: &Scope, opts: &ArgMatches) -> Result<Map<String, Value>> {
     let Some(pairs) = crate::cli_pairs(opts, "replace") else {
         return read_object(scope, opts.get_one::<String>("file"));
     };
+    if opts.get_flag("show_changes") && !opts.get_flag("dry_run") {
+        return Err(Fault::arg(
+            "Use --show-changes only with --dry-run. Remove it for --if-plan.",
+        ));
+    }
     if !opts.get_flag("dry_run") && !opts.contains_id("if_plan") {
         return Err(Fault::arg(
             "Preview the files with --dry-run. Use --if-plan only after approval.",
@@ -189,11 +194,26 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
             caps.insert(key.into(), (*n).into());
         }
     }
-    let budget = Budget::new(&caps);
+    let mut budget = Budget::new(&caps);
     let result = (|| {
         budget.validate()?;
         let scope = Scope::open(root, false, None)?;
         let mut args = load(&scope, opts)?;
+        crate::contract::normalize_integers(&mut args);
+        // Even errors while combining flags must fit the smaller reply cap.
+        let mut invalid_budget = false;
+        for (key, cap) in caps {
+            match args.get(&key) {
+                Some(value) if !value.is_u64() => invalid_budget = true,
+                Some(value) if value.as_u64() <= cap.as_u64() => continue,
+                _ => {}
+            }
+            args.insert(key, cap);
+        }
+        budget = Budget::new(&args);
+        if invalid_budget {
+            return Err(Fault::arg("Expected nonnegative integer budgets."));
+        }
         if opts.get_flag("dry_run") && args.insert("dry_run".into(), true.into()).is_some() {
             return Err(Fault::arg(
                 "Specify dry_run in the plan or on the command line once.",
@@ -212,14 +232,6 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
                     return Err(Fault::arg(format!("Expected true or false for {flag}.")));
                 }
                 args.insert(flag.into(), true.into());
-            }
-        }
-        for (k, v) in caps {
-            if args.get(&k).is_some_and(|n| !n.is_u64()) {
-                return Err(Fault::arg("Expected nonnegative integer budgets."));
-            }
-            if args.get(&k).is_none_or(|n| n.as_u64() > v.as_u64()) {
-                args.insert(k, v);
             }
         }
         Ok(crate::receipt::cli(
@@ -241,20 +253,67 @@ pub(crate) fn rejected(budget: Budget, err: Fault) -> Reply {
 
 fn rejected_at(budget: Budget, err: Fault, failed: Option<&str>) -> Reply {
     let mut body = err.response("pipeline");
-    if let Some(id) = failed {
-        body["failed"] = id.into();
-    }
     body["completed"] = 0.into();
     body["committed"] = json!([]);
-    match budget.pack(body) {
-        Ok(payload) => (Some(payload), err.exit),
-        Err(_) => budget.finish("pipeline", Err(err)),
+    match pack_failure(budget, body, &err, failed) {
+        Some(payload) => (Some(payload), err.exit),
+        None => budget.finish("pipeline", Err(err)),
     }
+}
+
+// Keep the execution prefix even for a rejected plan. Only the caller
+// knows whether an empty prefix or a partial commit is safe to report.
+fn pack_failure(
+    budget: Budget,
+    mut body: Value,
+    err: &Fault,
+    preflight_id: Option<&str>,
+) -> Option<Payload> {
+    if let Some(id) = preflight_id {
+        body["failed"] = id.into();
+    }
+    let mut body = match budget.try_pack_error(body, err) {
+        Ok(payload) => return Some(payload),
+        Err(body) => body,
+    };
+    let empty = body["state"] == "error" && body["completed"] == 0;
+    // Only a failure before the first completion may omit the operation.
+    // Try keeping it with both the explanation and the code-only receipt.
+    let fit = |v: &mut Value| {
+        let encode = |v: &Value| budget.pack_encoded(v.to_string(), v, None);
+        let mut payload = encode(v);
+        if empty && payload.is_none() {
+            let op = v.as_object_mut()?.remove("op")?;
+            payload = encode(v);
+            v["op"] = op;
+        }
+        payload
+    };
+    // A preflight location is advisory. Never drop the explanation or the
+    // empty prefix just to fit it. Execution failures keep their step id.
+    let pack = |v: &mut Value| {
+        fit(v).or_else(|| {
+            let id = preflight_id?;
+            v.as_object_mut()?.remove("failed");
+            let payload = fit(v);
+            v["failed"] = id.into();
+            payload
+        })
+    };
+    if empty {
+        body["error"].as_object_mut()?.remove("retryable");
+        if let Some(payload) = pack(&mut body) {
+            return Some(payload);
+        }
+    }
+    body["error"] = json!({"code":err.code});
+    body.as_object_mut()?.remove("next");
+    pack(&mut body)
 }
 
 pub(crate) fn dispatch(mut args: Map<String, Value>, scope: &Scope, allowed: &[Op]) -> Reply {
     let budget = Budget::new(&args);
-    let prepared = (|| {
+    let prepared = (|| -> std::result::Result<_, plan::Rejection> {
         budget.validate()?;
         let group = review::normalize(&mut args)?;
         let plan = plan::Plan::parse(args, scope, allowed)?;
@@ -263,7 +322,7 @@ pub(crate) fn dispatch(mut args: Map<String, Value>, scope: &Scope, allowed: &[O
     match prepared {
         Ok((plan, Some(mode))) => review::execute(mode, plan, scope, budget),
         Ok((plan, None)) => run::run(plan, scope, budget),
-        Err(err) => rejected(budget, err),
+        Err(err) => rejected_at(budget, *err.error, err.failed.as_deref()),
     }
 }
 
@@ -278,7 +337,7 @@ pub(crate) fn describe(tools: &[Op], reuse: bool) -> Value {
                 Argument(Type::Edits) => crate::mcp::edits_schema(false),
                 Argument(Type::Pairs) => crate::mcp::pairs_schema(),
                 Argument(Type::Switch) => json!({"type":"boolean"}),
-                Argument(Type::Number) => json!({"type":"integer","minimum":0}),
+                Argument(Type::Number) => crate::mcp::number_schema(op, key),
                 Argument(Type::Conditions) => {
                     json!({"type":"array","minItems":1,"items":{"type":["string","object"]}})
                 }
@@ -322,7 +381,7 @@ pub(crate) fn describe(tools: &[Op], reuse: bool) -> Value {
         if tools.contains(&Op::Search) {
             help.push_str(" Search lines. PDF/DOCX/PPTX/XLSX text and ZIP names take count only.");
         }
-        help.push_str(" Optional XLSX sheet. ZIP member and gzip take count only. expect_count checks a number or earlier ID. Budget each pass even for shared scans.");
+        help.push_str(" Optional XLSX sheet. ZIP content requires member. Members and gzip take count only. expect_count checks a number or earlier ID. Budget each pass even for shared scans.");
     }
     if tools
         .iter()

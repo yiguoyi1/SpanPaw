@@ -213,6 +213,8 @@ impl Write for Stage {
 struct Staged {
     path: TempPath,
     stamp: Stamp,
+    #[cfg(windows)]
+    unindexed: bool,
 }
 impl Staged {
     fn observed(scope: &Scope, path: &mut TempPath, id: [u8; 16]) -> Result<Stamp> {
@@ -254,32 +256,33 @@ impl Staged {
 
     fn closed(scope: &Scope, temp: NamedTempFile, expected: u64, id: [u8; 16]) -> Result<Self> {
         // The final modification time becomes visible on Windows after close.
+        #[cfg(windows)]
+        let unindexed = platform::unindexed(temp.as_file())?;
         let mut path = temp.into_temp_path();
         let stamp = Self::observed(scope, &mut path, id)?;
         if stamp.len != expected {
             return Err(Fault::conflict());
         }
-        Ok(Self { path, stamp })
+        Ok(Self {
+            path,
+            stamp,
+            #[cfg(windows)]
+            unindexed,
+        })
     }
     fn install(mut self, scope: &Scope, dst: &Location, overwrite: bool) -> Result<Stamp> {
         dst.confirm(scope)?;
         if Self::observed(scope, &mut self.path, self.stamp.file_id())? != self.stamp {
             return Err(Fault::conflict());
         }
-        if overwrite {
-            platform::replace(self.path, &dst.path, &self.stamp)?;
-        } else {
-            self.path
-                .persist_noclobber(&dst.path)
-                .map_err(|e| Fault::from(e.error))?;
-        }
+        let installed = platform::publish(self, &dst.path, overwrite)?;
         if !scope
             .publication_stamp(&dst.path)
-            .is_ok_and(|stamp| stamp == self.stamp)
+            .is_ok_and(|stamp| stamp == installed)
         {
             return Err(Fault::unknown());
         }
-        Ok(self.stamp)
+        Ok(installed)
     }
 }
 
@@ -445,13 +448,15 @@ impl<'a> Destination<'a> {
         if let Some(n) = exact_size {
             self.check_size(n)?;
         }
-        // A size change proves the result is different. Only hash it for a
-        // content plan. A same-size replacement may still be a no-op.
+        // Repacked documents and archives can change without growing. Only
+        // a streaming append copies the old bytes as a guaranteed prefix.
         let existing = self.old.as_ref().filter(|_| self.req.s("output").is_none());
         let hashing = self.plan()
             || compared.is_none()
-                && existing.is_some_and(|old| exact_size.is_none_or(|n| n == old.stamp.len))
-                && self.req.s("mode") != Some("append");
+                && existing.is_some_and(|old| match exact_size {
+                    Some(size) => size == old.stamp.len,
+                    None => self.req.s("mode") != Some("append"),
+                });
         let temp = if self.dry || compared == Some(false) {
             None
         } else {
@@ -571,25 +576,32 @@ impl<'a> Destination<'a> {
         if plan {
             // Both content digests and the original identity are bound. Different
             // budgets, transport framing and whether snippets were shown are not.
-            let token = scope::tag(
-                json!([
-                    "SpanPaw/plan/v1",
-                    req.op.name(),
-                    self.scope.relative(&self.dst.path)?,
-                    scope::identity(&self.dst.parent)?,
-                    self.backup
-                        .as_ref()
-                        .map(|b| scope::identity(&b.parent))
-                        .transpose()?,
-                    receipt["mode"],
-                    receipt["previous_version"],
-                    req.s("backup"),
-                    receipt["source"],
-                    before,
-                    after
-                ])
-                .to_string(),
-            );
+            let mut binding = json!([
+                "SpanPaw/plan/v1",
+                req.op.name(),
+                self.scope.relative(&self.dst.path)?,
+                scope::identity(&self.dst.parent)?,
+                self.backup
+                    .as_ref()
+                    .map(|b| scope::identity(&b.parent))
+                    .transpose()?,
+                receipt["mode"],
+                receipt["previous_version"],
+                req.s("backup"),
+                receipt["source"],
+                before,
+                after
+            ]);
+            // Bind the interpretation as well as the bytes on ambiguous
+            // exports. Ordinary previews keep their existing v1 binding.
+            if receipt["bom_as_data"] == true {
+                let settings = crate::receipt::reopen_settings(&receipt);
+                binding
+                    .as_array_mut()
+                    .expect("plan fields")
+                    .push(Value::Object(settings));
+            }
+            let token = scope::tag(binding.to_string());
             if req.s("if_plan").is_some_and(|p| p != token) {
                 return Err(Fault::new(
                     "PLAN_CONFLICT",

@@ -22,6 +22,7 @@ struct Key {
     version: String,
     changed: (i64, i64),
     encoding: Encoding,
+    starts_in_data: bool,
     layout: Layout,
 }
 
@@ -38,6 +39,7 @@ impl Cache {
             version: input.version.clone().expect("regular file"),
             changed,
             encoding: input.encoding()?,
+            starts_in_data: input.starts_in_data,
             layout,
         };
         let mut recent = self.0.borrow_mut();

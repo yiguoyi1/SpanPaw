@@ -138,9 +138,14 @@ pub(super) fn discover(
     if kind != "jsonl" && req.num("sample_rows").is_some() {
         return Err(Fault::arg("sample_rows is for JSONL field discovery."));
     }
-    let mut out = json!({"v":1,"op":"inspect","resource":req.resource(),"state":"done",
-        "version":input.version,"format":kind,"pointers":matches!(kind,"jsonl"|"json")});
+    let mut out = super::envelope(req);
+    out["version"] = json!(input.version);
+    out["format"] = kind.into();
+    out["pointers"] = matches!(kind, "jsonl" | "json").into();
     req.describe_member(&mut out);
+    if req.inferred_member_name {
+        out["name_encoding_inferred"] = true.into();
+    }
     let mut fields = Fields::default();
     match kind {
         "xlsx" => {
@@ -204,13 +209,19 @@ pub(super) fn discover(
             .into();
         }
         "json" => {
-            let doc = query::node(input, "")?;
+            let doc = query::node(input, "", req)?;
             fields.visit("", &doc, 0);
             out["coverage"] = "document".into();
         }
+        _ if req.member().is_none()
+            && req.s("as").is_none()
+            && crate::archive::plain_zip(req.resource()) =>
+        {
+            return Err(Fault::unsupported(crate::archive::table_hint(req)));
+        }
         _ => {
             if let Some(format) = input.text_format_hint().filter(|_| kind == "text") {
-                return Err(query::document::unsupported_text(format));
+                return Err(query::document::unsupported_text(format, req));
             }
             return Err(Fault::unsupported(
                 "Fields require CSV, TSV, JSON, JSONL or XLSX. Inspect with capabilities for other views.",

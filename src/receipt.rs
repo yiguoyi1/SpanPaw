@@ -67,10 +67,40 @@ fn validate(op: &str, args: &Args) -> Result<()> {
     Ok(())
 }
 
+// Identical output bytes may need different decoding. Preview and recovery
+// must agree on these settings without storing the first field or its path.
+pub(crate) fn reopen_settings(result: &Value) -> Args {
+    let mut settings = Args::new();
+    if result["header"].is_boolean() && matches!(result["format"].as_str(), Some("csv" | "tsv")) {
+        for key in ["bom_as_data", "header", "format", "delimiter", "encoding"] {
+            if let Some(value) = result.get(key) {
+                settings.insert(key.into(), value.clone());
+            }
+        }
+    } else {
+        if result["bom_as_data"] == true {
+            settings.insert("bom_as_data".into(), true.into());
+        }
+        // A line selection describes its source. It also describes the
+        // destination only when no earlier bytes remain in front of it.
+        let whole = matches!(result["mode"].as_str(), Some("create" | "replace"))
+            || result["mode"] == "append" && result["previous_bytes"] == 0;
+        let encoding = if whole && result.get("encoding").is_none() {
+            &result["source"]["encoding"]
+        } else {
+            &result["encoding"]
+        };
+        if let Some(name) = encoding.as_str().filter(|&s| s != "utf-8") {
+            settings.insert("encoding".into(), name.into());
+        }
+    }
+    settings
+}
+
 // Only save small, explicitly reviewed facts. In particular, never persist
 // a whole pipeline response, a path, a matched string or an error message.
 fn publication_details(result: &Value) -> Args {
-    let mut facts = Args::new();
+    let mut facts = reopen_settings(result);
     if let Some(version) = result["source"]["version"].as_str() {
         facts.insert("source".into(), json!({"version":version}));
     }
@@ -362,13 +392,26 @@ fn incomplete(mut body: Value, budget: Budget) -> Reply {
     (budget.pack(body).ok(), 6)
 }
 
+// These responses have already been serialized and budgeted. Skip user
+// data rather than decoding it as a second JSON document inside the envelope:
+// it can contain literal number markers or exhaust the decoder's depth limit.
+#[derive(serde::Deserialize)]
+struct Outcome {
+    #[serde(default, rename = "value")]
+    _projection: serde::de::IgnoredAny,
+    #[serde(default, rename = "results")]
+    _steps: serde::de::IgnoredAny,
+    #[serde(flatten)]
+    facts: Args,
+}
+
 impl Ticket {
     fn finish(&self, op: &str, budget: Budget, reply: Reply) -> Reply {
         let summary = reply
             .0
             .as_ref()
-            .and_then(|v| serde_json::from_str(v.as_json()).ok())
-            .map(|v| summarize(op, &v));
+            .and_then(|v| serde_json::from_str::<Outcome>(v.as_json()).ok())
+            .map(|v| summarize(op, &Value::Object(v.facts)));
         let Some(receipt) = summary else {
             if reply.1 == 2 {
                 return reply;

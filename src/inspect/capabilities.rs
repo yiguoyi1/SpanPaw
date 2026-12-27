@@ -32,7 +32,45 @@ struct Format<'a> {
     name: &'a str,
     kind: &'a str,
     member: bool,
+    zip_workbook: bool,
     pipe: bool,
+}
+
+fn image(kind: &str) -> bool {
+    matches!(kind, "png" | "jpeg" | "webp" | "bmp" | "gif")
+}
+
+pub(super) fn edit_selectors(req: &Request, kind: &str) -> &'static [&'static str] {
+    use crate::transfer::structured::{non_native, Format as Document};
+    let name = req.logical_name();
+    if req.zip_workbook
+        || req.args.contains_key("bom_as_data")
+        || non_native(req.resource())
+        || non_native(name)
+    {
+        return &[];
+    }
+    match kind {
+        "xlsx" => &["cells", "sheet"],
+        "pptx" => &["slides"],
+        "docx" => &["paragraphs"],
+        "pdf" if crate::document::is_pdf(name) => &["pages"],
+        "pdf"
+            if Document::extension(name).is_none()
+                && !crate::archive::plain_zip(name)
+                && crate::archive::gzip_name(name).is_none() =>
+        {
+            &["pages", "as"]
+        }
+        "zip" | "gzip" => &["member"],
+        "csv" | "tsv" => &["where", "field", "lines", "replace"],
+        "jsonl" => &["where", "path", "lines", "replace"],
+        "json" => &["path", "where", "array"],
+        "text" => &["lines", "replace", "bytes"],
+        "binary" => &["bytes"],
+        _ if image(kind) && crate::image::change::supported(name) => &["json"],
+        _ => &[],
+    }
 }
 
 impl Format<'_> {
@@ -45,11 +83,11 @@ impl Format<'_> {
     fn text(self) -> bool {
         self.rows() || matches!(self.kind, "json" | "text")
     }
+    fn document_zip(self) -> bool {
+        self.kind == "zip" && self.raw() && crate::archive::plain_zip(self.name)
+    }
     fn document(self) -> bool {
         matches!(self.kind, "xlsx" | "pptx" | "docx" | "pdf")
-    }
-    fn image(self) -> bool {
-        matches!(self.kind, "png" | "jpeg" | "webp" | "bmp" | "gif")
     }
     fn searchable(self) -> bool {
         self.text() || self.document() || self.kind == "zip"
@@ -75,29 +113,17 @@ impl Format<'_> {
             "pptx" => keys.push("slides"),
             "pdf" => keys.extend(["pages", "ocr"]),
             "docx" => keys.push("paragraphs"),
-            "zip" => keys.extend(["entries", "member"]),
+            "zip" => {
+                keys.extend(["entries", "member"]);
+                if self.document_zip() {
+                    keys.extend(["sheet", "cells", "sheets", "pages", "paragraphs", "slides"]);
+                }
+            }
             "gzip" => keys.push("member"),
-            _ if self.image() => keys.extend(["image", "max_edge", "ocr"]),
+            _ if image(self.kind) => keys.extend(["image", "max_edge", "ocr"]),
             _ => {}
         }
         keys
-    }
-
-    fn edit(self) -> &'static [&'static str] {
-        match self.kind {
-            "xlsx" => &["cells", "sheet"],
-            "pptx" => &["slides"],
-            "docx" => &["paragraphs"],
-            "pdf" if crate::document::is_pdf(self.name) => &["pages"],
-            "zip" | "gzip" => &["member"],
-            "csv" | "tsv" => &["where", "field", "lines", "replace"],
-            "jsonl" => &["where", "path", "lines", "replace"],
-            "json" => &["path", "where", "array"],
-            "text" => &["lines", "replace", "bytes"],
-            "binary" => &["bytes"],
-            _ if self.image() && crate::image::change::supported(self.name) => &["json"],
-            _ => &[],
-        }
     }
 
     fn refs(self) -> Vec<&'static str> {
@@ -165,6 +191,11 @@ impl Format<'_> {
                 plan["write"] = json!(["from_ref"]);
             }
         }
+        // A workbook named .zip was recognized only for direct sheet reads.
+        // The planner still treats that path as an archive.
+        if self.zip_workbook {
+            return plan;
+        }
         let mut modes = vec!["count"];
         if self.raw() && self.text() {
             modes.push("ref");
@@ -193,16 +224,13 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
         name: req.logical_name(),
         kind: out["format"].as_str().unwrap_or("binary"),
         member: req.member().is_some(),
+        zip_workbook: req.zip_workbook,
         pipe: input.is_pipe(),
     };
     let has = |op| scope.surface.has(op);
     let can_update = !f.pipe && scope.allow_edit && input.in_write_root(scope);
-    let editable = !f.pipe
-        && has(Op::Edit)
-        && scope.allow_edit
-        && !crate::transfer::structured::non_native(req.resource())
-        && !crate::transfer::structured::non_native(f.name)
-        && !f.edit().is_empty();
+    let selectors = edit_selectors(req, f.kind);
+    let editable = !f.pipe && has(Op::Edit) && scope.allow_edit && !selectors.is_empty();
     let mut ops = json!({});
     let mut limits = Vec::new();
     if f.member {
@@ -217,6 +245,14 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
     }
     if matches!(f.kind, "zip" | "gzip") {
         inspect.push("member");
+    }
+    if f.zip_workbook {
+        inspect.push("sheet");
+        limits.push("fields_and_records_require_sheet");
+    }
+    if f.document_zip() {
+        inspect.extend(["fields", "sheet"]);
+        limits.push("fields_require_sheet_or_member");
     }
     if editable {
         inspect.push("edit_hints");
@@ -233,16 +269,24 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
             fields.push("view");
             limits.push("search_view_pages");
         }
-        if f.kind == "xlsx" {
+        if f.kind == "xlsx" || f.document_zip() {
             fields.extend(["sheet", "cells"]);
+        }
+        if f.document_zip() {
+            fields.extend(["member", "view"]);
         }
         if f.text() {
             fields.push("offsets");
-        }
-        if f.text() && f.raw() {
-            fields.extend(["context", "snippet"]);
+            if !f.pipe {
+                fields.push("context");
+            }
+            fields.push("snippet");
         }
         ops["search"] = json!(fields);
+    }
+    if has(Op::Query) && f.document_zip() {
+        ops["query"] = json!(["member", "sheet", "where", "select", "count", "count_by"]);
+        limits.push("query_requires_sheet_or_member");
     }
     if has(Op::Query) && f.table() {
         let mut keys = vec!["where", "select", "count", "count_by"];
@@ -287,9 +331,12 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
         } else {
             "output_only"
         };
-        ops["edit"] = json!({"selectors":f.edit(),"target":target,
+        ops["edit"] = json!({"selectors":selectors,"target":target,
             "guards":["dry_run","if_plan","verify"]});
-        if f.raw() && f.edit().contains(&"replace") {
+        if f.member && crate::archive::plain_zip(req.resource()) {
+            limits.push("edit_requires_member");
+        }
+        if f.raw() && selectors.contains(&"replace") {
             ops["edit"]["literal_scope"] = json!(["lines", "expect_matches", "all_matches"]);
         }
     }
@@ -306,6 +353,7 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
     match f.kind {
         "xlsx" => limits.extend(["one_sheet", "cached_formulas"]),
         "pdf" | "pptx" | "docx" => limits.push("extracted_text"),
+        "zip" if f.document_zip() => limits.push("unique_document_or_member"),
         "zip" => limits.push("select_member_for_content"),
         "gzip" => limits.push("inspect_member_for_content"),
         "json" if has(Op::Query) => limits.push("query_object_array"),
@@ -314,10 +362,10 @@ pub(super) fn file(req: &Request, scope: &Scope, input: &Input, out: &mut Value)
     if f.document() {
         limits.push("logical_positions");
     }
-    if (f.image() || f.kind == "pdf") && has(Op::Read) {
+    if (image(f.kind) || f.kind == "pdf") && has(Op::Read) {
         limits.push("ocr_requires_backend");
     }
-    if f.image() && editable {
+    if image(f.kind) && editable {
         limits.push("still_image_edit");
     }
     let packed = f.packed_views(scope);

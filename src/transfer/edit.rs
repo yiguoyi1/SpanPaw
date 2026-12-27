@@ -642,9 +642,10 @@ pub(crate) fn validate_pipeline(req: &Request, mcp: bool) -> Result<EditScan> {
         {
             return Err(Fault::limit("Inline edits exceed 64 KiB."));
         }
-        if let (Some(raw), Some(path)) = (req.s("json"), req.s("path")) {
-            crate::query::unique::replacement(raw, path, None)?;
-        }
+        let kind = req
+            .s("as")
+            .or_else(|| crate::source::named_record_format(req.logical_name()));
+        records::check_target(req, kind)?;
     } else {
         let edits = actions(req, mcp)?;
         let (bytes, json_mode) = validate_modes(req, &edits)?;
@@ -689,6 +690,9 @@ pub(crate) fn validate_pipeline(req: &Request, mcp: bool) -> Result<EditScan> {
                 paths.push(path);
             }
         } else {
+            if edits.len() > 1 {
+                stream::line_selections(&edits)?;
+            }
             return Ok(EditScan::Text);
         }
     }
@@ -869,7 +873,12 @@ fn prepare<T: Read + Seek>(
         let enc = if json_mode {
             text::locate(file, len, req.encoding, &actions, &mut patches)?
         } else {
-            stream::locate(file, len, req.encoding, &actions, &mut patches)?
+            let (encoding, literal) =
+                stream::locate(file, len, req.encoding, &actions, &mut patches)?;
+            if literal {
+                receipt["bom_as_data"] = true.into();
+            }
+            encoding
         };
         receipt["encoding"] = enc.name().into();
     }
@@ -934,6 +943,38 @@ mod splice_tests {
         fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
             self.seeks += 1;
             self.data.seek(from)
+        }
+    }
+
+    #[test]
+    fn literal_prefix_stays_within_the_pipeline_scan_charge() {
+        for original in ["x\u{feff}data", "x\u{feff}", "x", "\u{feff}x\u{feff}"] {
+            let mut input = Metered {
+                data: Cursor::new(original.as_bytes().to_vec()),
+                reads: 0,
+                bytes: 0,
+                seeks: 0,
+            };
+            let action = Action::Literal {
+                old: "x",
+                new: "",
+                count: Some(1),
+                lines: None,
+            };
+            let mut patches = Patches {
+                items: vec![],
+                remaining: 32,
+                show: false,
+            };
+            let len = original.len() as u64;
+            let (_, literal) =
+                stream::locate(&mut input, len, None, &[action], &mut patches).unwrap();
+            assert_eq!(literal, original.starts_with("x\u{feff}"));
+            assert!(
+                input.bytes + len <= EditScan::Text.charge(len, false),
+                "read {} bytes to locate edits in {len} bytes",
+                input.bytes
+            );
         }
     }
 

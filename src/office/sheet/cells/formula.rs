@@ -96,7 +96,44 @@ fn dollar(s: &[u8], i: &mut usize) -> bool {
     }
 }
 
-fn reference(s: &[u8], start: usize, dx: i16, dy: i64) -> Option<(usize, String)> {
+fn quoted_end(s: &[u8], start: usize) -> Option<usize> {
+    let quote = s[start];
+    let mut i = start + 1;
+    loop {
+        i += s[i..].iter().position(|&b| b == quote)? + 1;
+        if s.get(i) != Some(&quote) {
+            return Some(i);
+        }
+        i += 1;
+    }
+}
+
+// A whole row or column can have a second sheet qualifier, as in
+// Data!A:Data!C. Locate it once, directly after a translated endpoint.
+fn qualified_endpoint(s: &[u8], colon: usize) -> Option<usize> {
+    let mut i = colon + 1;
+    if s.get(i) == Some(&b'\'') {
+        i = quoted_end(s, i)?;
+    } else {
+        if s.get(i) == Some(&b'[') {
+            // An external workbook index such as [1]Data.
+            i += s[i..].iter().position(|&b| b == b']')? + 1;
+        }
+        i += s[i..].iter().position(|&b| !name(b))?;
+    }
+    (s.get(i) == Some(&b'!')).then_some(i + 1)
+}
+
+struct Address {
+    end: usize,
+    col: u16,
+    row: u64,
+    fixed: bool,
+    absolute_row: bool,
+    lowercase: bool,
+}
+
+fn address(s: &[u8], start: usize) -> Option<Address> {
     let mut i = start;
     let fixed = dollar(s, &mut i);
     let letters = i;
@@ -127,18 +164,56 @@ fn reference(s: &[u8], start: usize, dx: i16, dy: i64) -> Option<(usize, String)
     if col == 0 && row == 0 || row == 0 && absolute_row {
         return None;
     }
-    // An entire column or row has meaning only as an endpoint of a range.
-    if (col == 0 || row == 0) && !(s.get(i) == Some(&b':') || start > 0 && s[start - 1] == b':') {
-        return None;
-    }
     if s.get(i)
         .is_some_and(|&b| name(b) || matches!(b, b'!' | b'(' | b'[' | b'$'))
     {
         return None;
     }
-    // A sheet name such as Q1:Q3!A1 is not a cell range.
-    if s.get(i) == Some(&b':') && s[i + 1..].iter().find(|&&c| !name(c)) == Some(&b'!') {
+    // Q1:Q3!A1 spans sheets. In Data!Q1:Data!Q3 the first Q1
+    // already follows a sheet name, so both endpoints must move.
+    if s.get(i) == Some(&b':')
+        && (start == 0 || s[start - 1] != b'!')
+        && s[i + 1..].iter().find(|&&c| !name(c)) == Some(&b'!')
+    {
         return None;
+    }
+    Some(Address {
+        end: i,
+        col,
+        row,
+        fixed,
+        absolute_row,
+        lowercase: s[letters].is_ascii_lowercase(),
+    })
+}
+
+fn reference(
+    s: &[u8],
+    start: usize,
+    range_end: &mut Option<usize>,
+    dx: i16,
+    dy: i64,
+) -> Option<(usize, String)> {
+    let Address {
+        end: i,
+        mut col,
+        mut row,
+        fixed,
+        absolute_row,
+        lowercase,
+    } = address(s, start)?;
+    // A single name (ID:Price) or number is not a whole column or row.
+    // Require a pair of like endpoints before shifting either one.
+    if (col == 0 || row == 0) && *range_end != Some(start) {
+        if s.get(i) != Some(&b':') {
+            return None;
+        }
+        let next = qualified_endpoint(s, i).unwrap_or(i + 1);
+        let other = address(s, next)?;
+        if col == 0 && other.col != 0 || row == 0 && other.row != 0 {
+            return None;
+        }
+        *range_end = Some(next);
     }
     let mut value = String::new();
     if col != 0 {
@@ -151,7 +226,7 @@ fn reference(s: &[u8], start: usize, dx: i16, dy: i64) -> Option<(usize, String)
             return Some((i, "#REF!".into()));
         }
         let mut c = column(col);
-        if s[letters].is_ascii_lowercase() {
+        if lowercase {
             c.make_ascii_lowercase();
         }
         value.push_str(&c);
@@ -174,23 +249,10 @@ fn translate(text: &str, dx: i16, dy: i64) -> Result<String> {
     let s = text.as_bytes();
     let mut out = String::with_capacity(s.len());
     let (mut i, mut plain) = (0, 0);
+    let mut range_end = None;
     while i < s.len() {
         match s[i] {
-            q @ (b'\'' | b'"') => {
-                i += 1;
-                loop {
-                    if i >= s.len() {
-                        return Err(invalid());
-                    }
-                    i += 1;
-                    if s[i - 1] == q {
-                        if s.get(i) != Some(&q) {
-                            break;
-                        }
-                        i += 1;
-                    }
-                }
-            }
+            b'\'' | b'"' => i = quoted_end(s, i).ok_or_else(invalid)?,
             b'[' => {
                 let mut depth = 1usize;
                 i += 1;
@@ -208,7 +270,7 @@ fn translate(text: &str, dx: i16, dy: i64) -> Result<String> {
             b if (b == b'$' || b.is_ascii_alphanumeric())
                 && (i == 0 || !name(s[i - 1]) && s[i - 1] != b'$') =>
             {
-                if let Some((end, replaced)) = reference(s, i, dx, dy) {
+                if let Some((end, replaced)) = reference(s, i, &mut range_end, dx, dy) {
                     out.push_str(&text[plain..i]);
                     out.push_str(&replaced);
                     if out.len() > MAX_RECORD {
