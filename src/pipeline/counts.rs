@@ -2,7 +2,7 @@
 //! recheck the source at each reuse. Both deliver counts in plan order.
 mod parallel;
 
-use super::plan::{same_path, Step, Version};
+use super::plan::{same_path, Action, Guard, Step, Version};
 use crate::{
     contract::Op,
     error::{Fault, Result},
@@ -30,15 +30,14 @@ pub(super) struct Counts {
 // layout. Other links stay on the normal reopen path. The executor still
 // checks each guard before consuming its result.
 fn plain(step: &Step, base: usize, stamp: Option<&str>) -> bool {
-    matches!(step.req.op, Op::Query | Op::Search)
-        && !step.keep
+    matches!(step.action, Action::Count { .. })
         // These requests acquire their effective dialect only in execute().
         && step.layout_from.is_none()
-        && match &step.version {
+        && match &step.guard {
             None => true,
-            Some(Version::Step(i)) => *i >= base,
-            Some(Version::Literal(value)) => Some(value.as_str()) == stamp,
-            Some(Version::Backup(_)) => false,
+            Some(Guard::File(Version::Step(i))) => *i >= base,
+            Some(Guard::File(Version::Literal(value))) => Some(value.as_str()) == stamp,
+            Some(Guard::File(Version::Backup(_)) | Guard::Member(_)) => false,
         }
 }
 
@@ -84,7 +83,7 @@ impl Counts {
             return ready.count.map(|n| Some((n, ready.coverage)));
         }
         let eligible = |s: &Step| plain(s, base, input.version.as_deref());
-        let worksheet = rest[0].logical == Some(super::logical::Logical::Worksheet);
+        let worksheet = rest[0].logical() == Some(super::logical::Logical::Worksheet);
         if !worksheet && (rest.len() < 2 || !eligible(&rest[0]) || !eligible(&rest[1])) {
             return Ok(None);
         }
@@ -100,7 +99,7 @@ impl Counts {
         for step in rest {
             let req = &step.req;
             if (!eligible(step) && !requests.is_empty())
-                || step.logical != rest[0].logical
+                || step.logical() != rest[0].logical()
                 || step.member().is_some()
                 || req.s("sheet") != first.s("sheet")
                 || req.op != first.op

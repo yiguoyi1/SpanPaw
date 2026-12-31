@@ -7,18 +7,43 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-pub struct Scope {
-    root: PathBuf,
-    writable: Option<PathBuf>,
-    pub mcp: bool,
-    pub batch_worker: bool,
-    pub(crate) surface: crate::contract::Surface,
-    pub allow_edit: bool,
+#[derive(Clone)]
+struct Roots {
+    read: PathBuf,
+    write: Option<PathBuf>,
+    identity: [u8; 16],
+}
+
+pub(crate) struct Caches {
     pub checkpoints: crate::checkpoints::Cache,
     pub arrays: Option<crate::query::document::ArrayCache>,
     pub extraction: crate::extraction::Cache,
-    pub(crate) recording: Option<Box<crate::receipt::Ticket>>,
-    root_id: [u8; 16],
+}
+
+impl Caches {
+    fn new(enabled: bool) -> Self {
+        Self {
+            checkpoints: Default::default(),
+            arrays: enabled.then(Default::default),
+            extraction: crate::extraction::Cache::new(enabled),
+        }
+    }
+}
+
+/// A background worker can never own the caller's mutation ticket.
+enum Context {
+    Session,
+    Worker,
+    Recording(Box<crate::receipt::Ticket>),
+}
+
+pub struct Scope {
+    roots: Roots,
+    pub mcp: bool,
+    pub(crate) surface: crate::contract::Surface,
+    pub allow_edit: bool,
+    pub(crate) caches: Caches,
+    context: Context,
 }
 
 /// On Windows hold the checked root without delete sharing for one batch.
@@ -56,7 +81,7 @@ impl Preflight<'_> {
         // Drop the old suffix immediately when descending a different branch.
         const MAX_PINNED: usize = 8;
         check_local(name)?;
-        let mut path = self.scope.root.clone();
+        let mut path = self.scope.roots.read.clone();
         let mut parts = Path::new(name).components().peekable();
         let mut depth = 0;
         while let Some(part) = parts.next() {
@@ -486,24 +511,23 @@ impl Scope {
         let root_id = identity(&file_open(&root, Access::Directory, &root)?)?;
         let caching = mcp && std::env::var_os("SPANPAW_NO_CACHE").is_none();
         let mut scope = Self {
-            root,
-            writable: None,
+            roots: Roots {
+                read: root,
+                write: None,
+                identity: root_id,
+            },
             mcp,
-            batch_worker: false,
             surface: if mcp {
                 Default::default()
             } else {
                 crate::contract::Surface::CLI
             },
             allow_edit: !mcp,
-            recording: None,
-            checkpoints: Default::default(),
-            arrays: caching.then(Default::default),
-            extraction: crate::extraction::Cache::new(caching),
-            root_id,
+            caches: Caches::new(caching),
+            context: Context::Session,
         };
-        scope.writable = if !mcp {
-            Some(scope.root.clone())
+        scope.roots.write = if !mcp {
+            Some(scope.roots.read.clone())
         } else if let Some(path) = write_root {
             let p = scope.resolve(path, false)?;
             local_dir(&p)?;
@@ -515,11 +539,12 @@ impl Scope {
     }
 
     pub fn allows_write(&self) -> bool {
-        self.writable.is_some()
+        self.roots.write.is_some()
     }
     /// Human- and machine-readable write grant. Never advertise a host path.
     pub fn write_root(&self) -> Result<Option<String>> {
-        self.writable
+        self.roots
+            .write
             .as_deref()
             .map(|path| {
                 let name = self.relative(path)?;
@@ -532,19 +557,20 @@ impl Scope {
             .transpose()
     }
     pub fn can_create(&self, p: &Path) -> bool {
-        self.writable
+        self.roots
+            .write
             .as_ref()
             .is_some_and(|root| p.starts_with(root))
     }
     fn check(&self, p: &Path) -> Result<()> {
-        if !fs::canonicalize(p)?.starts_with(&self.root) {
+        if !fs::canonicalize(p)?.starts_with(&self.roots.read) {
             return Err(Fault::denied());
         }
         Ok(())
     }
     fn anchor(&self) -> Result<File> {
-        let root = self.open_dir(&self.root)?;
-        if identity(&root)? != self.root_id {
+        let root = self.open_dir(&self.roots.read)?;
+        if identity(&root)? != self.roots.identity {
             return Err(Fault::denied());
         }
         Ok(root)
@@ -568,7 +594,7 @@ impl Scope {
         if write {
             let parent = path.parent().ok_or_else(Fault::denied)?;
             let resolved = fs::canonicalize(parent)?;
-            if !resolved.starts_with(&self.root) || !self.can_create(&resolved) {
+            if !resolved.starts_with(&self.roots.read) || !self.can_create(&resolved) {
                 return Err(Fault::denied());
             }
         } else {
@@ -612,8 +638,8 @@ impl Scope {
         let root = self.anchor()?;
         let (path, entry) = self.walk(name, true)?;
         let dir = path.parent().ok_or_else(Fault::denied)?;
-        let grant = self.writable.as_deref().ok_or_else(Fault::denied)?;
-        let parent = if dir == self.root && grant == self.root {
+        let grant = self.roots.write.as_deref().ok_or_else(Fault::denied)?;
+        let parent = if dir == self.roots.read && grant == self.roots.read {
             root
         } else {
             file_open(dir, Access::Directory, grant)?
@@ -637,18 +663,19 @@ impl Scope {
             }
             #[cfg(windows)]
             let prefix = self
-                .root
+                .roots
+                .read
                 .to_str()
                 .and_then(|s| s.strip_prefix(r"\\?\"))
                 .map(Path::new)
-                .unwrap_or(&self.root);
+                .unwrap_or(&self.roots.read);
             #[cfg(not(windows))]
-            let prefix = &self.root;
+            let prefix = &self.roots.read;
             input.strip_prefix(prefix).map_err(|_| Fault::denied())?
         } else {
             input
         };
-        let mut path = self.root.clone();
+        let mut path = self.roots.read.clone();
         let mut entry = Entry::Directory;
         let mut parts = relative.components().peekable();
         while let Some(part) = parts.next() {
@@ -677,46 +704,66 @@ impl Scope {
                 Err(e) => return Err(e.into()),
             }
         }
-        if write && (!self.can_create(&path) || path == self.root) {
+        if write && (!self.can_create(&path) || path == self.roots.read) {
             return Err(Fault::denied());
         }
         Ok((path, entry))
     }
     // Use the metadata already obtained from the checked live handle.
     pub fn open_stamped(&self, p: &Path) -> Result<(File, Stamp)> {
-        let (file, meta) = checked_open(p, Access::Content, &self.root)?;
+        let (file, meta) = checked_open(p, Access::Content, &self.roots.read)?;
         let stamp = Stamp::read(&file, &meta)?;
         Ok((file, stamp))
     }
     /// Only for new siblings and their final names. This does not grant a
     /// content handle and must not be used to validate a readable input.
     pub(crate) fn publication_stamp(&self, p: &Path) -> Result<Stamp> {
-        let (file, meta) = checked_open(p, Access::Publication, &self.root)?;
+        let (file, meta) = checked_open(p, Access::Publication, &self.roots.read)?;
         Stamp::read(&file, &meta)
     }
-    pub fn for_batch_worker(&self) -> Self {
+    // Preserve the entire grant. Mutable reader caches and the journal
+    // ticket belong to one execution and must never cross a worker boundary.
+    fn isolated(&self, context: Context) -> Self {
         Self {
-            root: self.root.clone(),
-            writable: self.writable.clone(),
+            roots: self.roots.clone(),
             mcp: self.mcp,
-            batch_worker: true,
             surface: self.surface,
             allow_edit: self.allow_edit,
-            root_id: self.root_id,
-            recording: None,
-            checkpoints: Default::default(),
-            arrays: None,
-            extraction: crate::extraction::Cache::new(false),
+            caches: Caches::new(false),
+            context,
+        }
+    }
+    pub fn for_batch_worker(&self) -> Self {
+        self.isolated(Context::Worker)
+    }
+    pub(crate) fn is_worker(&self) -> bool {
+        matches!(self.context, Context::Worker)
+    }
+    pub(crate) fn for_recording(&self, ticket: crate::receipt::Ticket) -> Self {
+        self.isolated(Context::Recording(Box::new(ticket)))
+    }
+    pub(crate) fn recording(&self) -> Option<&crate::receipt::Ticket> {
+        match &self.context {
+            Context::Recording(ticket) => Some(ticket),
+            _ => None,
+        }
+    }
+    pub(crate) fn into_ticket(self) -> Option<Box<crate::receipt::Ticket>> {
+        match self.context {
+            Context::Recording(ticket) => Some(ticket),
+            _ => None,
         }
     }
     pub fn open_file(&self, p: &Path) -> Result<File> {
-        file_open(p, Access::Content, &self.root)
+        file_open(p, Access::Content, &self.roots.read)
     }
     pub fn open_dir(&self, p: &Path) -> Result<File> {
-        file_open(p, Access::Directory, &self.root)
+        file_open(p, Access::Directory, &self.roots.read)
     }
     pub fn relative(&self, p: &Path) -> Result<String> {
-        let path = p.strip_prefix(&self.root).map_err(|_| Fault::denied())?;
+        let path = p
+            .strip_prefix(&self.roots.read)
+            .map_err(|_| Fault::denied())?;
         let s = path
             .to_str()
             .ok_or_else(|| Fault::unsupported("Non-UTF-8 path."))?;
@@ -772,7 +819,8 @@ mod stamp_tests {
         fs::write(dir.path().join("stage.bin"), b"value").unwrap();
         let scope = Scope::open(dir.path(), false, None).unwrap();
         let path = scope.resolve("stage.bin", false).unwrap();
-        let (mut handle, meta) = checked_open(&path, Access::Publication, &scope.root).unwrap();
+        let (mut handle, meta) =
+            checked_open(&path, Access::Publication, &scope.roots.read).unwrap();
         let stamp = Stamp::read(&handle, &meta).unwrap();
         assert_eq!(
             stamp.version(),

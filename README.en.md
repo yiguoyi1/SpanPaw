@@ -3,16 +3,18 @@
 </p>
 
 <p align="center">
-  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9">v0.9.9</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-source.zip">Source</a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.10.0">v0.10.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-source.zip">Source</a>
 </p>
 
 # SpanPaw user guide
 
 SpanPaw gives you and your AI assistant local access to files, directories and standard streams. **Edit only matched lines** or trace a cell in a **zipped workbook** to the original log entry, keeping its position and version. One Rust binary provides the CLI and MCP server. Basic file tasks need no Python or API key.
 
-**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS)
+**Windows x64** · [Portable ZIP with examples](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.zip) · [Read-only MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.mcpb) · [Checksums](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SHA256SUMS)
 
 The binary has no publisher signature. Verify the download source and hash, then extract the ZIP to a new directory. Open PowerShell in the `SpanPaw` folder. The CLI runs offline.
+
+**v0.10.0** · [Pipelines](docs/pipeline.md) now check record formats in later steps before writing. If a reply is too short to show the cause of a failure, look up the [receipt](docs/recovery.md) with the original key to see what was committed.
 
 <a name="quick-start"></a>
 
@@ -87,10 +89,10 @@ Try these on the bundled files. The `write` and `edit` examples use `--dry-run` 
 <details>
 <summary><strong>Download, verify or build from source</strong></summary>
 
-**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
+**Windows quick start** · Save the [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.zip) and [its checksum](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.zip.sha256) in the same empty folder and open PowerShell there. Check the download source. These commands check the hash before extracting the kit and running five read-only steps. Core reads work offline without Python, a model or an API key.
 
 ```powershell
-$zip = 'SpanPaw-v0.9.9-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.10.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -196,7 +198,7 @@ For a known bulk replacement, use `--summary` on group preview and approval to c
 
 **Request 20 returned HTTP 503.** Page 2 of the PDF, slide 3, `Requests!C22` and log line 21 all point to the same incident. Excel has a header, so its row numbers run one ahead.
 
-**Have a cell reference like `Requests!C22`?** Try either command in the v0.9.9 kit. The first reads the cited value. The second finds all failed web requests inside the ZIP.
+**Have a cell reference like `Requests!C22`?** Try either command in the v0.10.0 kit. The first reads the cited value. The second finds all failed web requests inside the ZIP.
 
 ```powershell
 .\spanpaw.exe read examples/incident.zip --cells Requests!C22
@@ -751,7 +753,7 @@ Give the first commit a separate `--receipt-dir` and a unique `--idempotency-key
 <details>
 <summary>Discard one reply and look up the same key</summary>
 
-**v0.9.9** · Put a copy of `spanpaw.exe` in an empty directory. This PowerShell example discards the append reply, looks up the key and repeats the request. Both folders are new for this example.
+**v0.10.0** · Put a copy of `spanpaw.exe` in an empty directory. This PowerShell example discards the append reply, looks up the key and repeats the request. Both folders are new for this example.
 
 ```powershell
 New-Item -ItemType Directory -Path work,receipts -ErrorAction Stop | Out-Null

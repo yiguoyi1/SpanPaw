@@ -278,11 +278,12 @@ impl Source {
                 // guarded transfer. A raw copy never creates new checkpoints.
                 if scope.mcp && req.s("if_source_version").is_some() {
                     if let Some(points) = scope
+                        .caches
                         .checkpoints
                         .take(input, crate::checkpoints::Layout::Lines)?
                     {
                         index = points.seek(input, span.start)?;
-                        scope.checkpoints.remember(points);
+                        scope.caches.checkpoints.remember(points);
                     }
                 }
                 Some(LineScan::new(input.encoding()?, None, Some(scope)))

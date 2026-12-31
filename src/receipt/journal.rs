@@ -74,15 +74,16 @@ impl Ticket {
         Ok(())
     }
 
-    pub(crate) fn confirm(&self, id: &str, receipt: &Value) -> Result<()> {
+    pub(crate) fn confirm(&self, id: &str, file: &super::FileFacts, receipt: &Value) -> Result<()> {
+        let mut details = super::publication_details(receipt);
+        if let Some(verified) = file.verified {
+            details.insert("verified".into(), verified.into());
+        }
         self.record(Event::Confirm {
             id: id.into(),
-            version: receipt["version"]
-                .as_str()
-                .ok_or_else(Fault::unknown)?
-                .into(),
-            backup_version: receipt["backup_version"].as_str().map(str::to_owned),
-            details: super::publication_details(receipt),
+            version: file.version.clone().ok_or_else(Fault::unknown)?,
+            backup_version: file.backup_version.clone(),
+            details,
         })
     }
 }
@@ -302,14 +303,14 @@ mod tests {
     use crate::{budget::Budget, contract::Op};
     use serde_json::json;
 
-    fn fixture() -> (tempfile::TempDir, Scope, std::path::PathBuf) {
+    fn fixture() -> (tempfile::TempDir, Scope, Ticket, std::path::PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let files = temp.path().join("data");
         let receipts = temp.path().join("state");
         for p in [&files, &receipts] {
             std::fs::create_dir(p).unwrap();
         }
-        let mut scope = Scope::open(&files, false, None).unwrap();
+        let scope = Scope::open(&files, false, None).unwrap();
         let store = Store::open(&scope, &receipts).unwrap();
         let Claim::Fresh(ticket) = store
             .access(
@@ -324,29 +325,29 @@ mod tests {
         else {
             panic!()
         };
-        scope.recording = Some(Box::new(ticket));
         let file = std::fs::read_dir(receipts)
             .unwrap()
             .next()
             .unwrap()
             .unwrap()
             .path();
-        (temp, scope, file)
+        (temp, scope, ticket, file)
     }
 
     #[test]
     fn inaccessible_journal_stops_before_creating_a_file_or_backup() {
-        let (temp, mut scope, log) = fixture();
+        let (temp, scope, mut ticket, log) = fixture();
         let orig = temp.path().join("data/a.txt");
         std::fs::write(&orig, b"initial").unwrap();
         let version = scope::version(&File::open(&orig).unwrap()).unwrap();
-        scope.recording.as_mut().unwrap().file = File::open(log).unwrap();
+        ticket.file = File::open(log).unwrap();
+        let scope = scope.for_recording(ticket);
         for req in [
             json!({"resource":"b.txt","text":"new"}),
             json!({"resource":"a.txt","text":"new","mode":"replace","if_version":version,"backup":"saved"}),
             json!({"resource":"a.txt","text":"new","mode":"append","strategy":"direct","if_version":version}),
         ] {
-            let result = crate::dispatch(Op::Write, req.as_object().unwrap().clone(), &scope);
+            let result = crate::dispatch(Op::Write, req.as_object().unwrap().clone(), &scope).reply;
             assert_ne!(result.1, 0);
             let body: Value = serde_json::from_str(result.0.unwrap().as_json()).unwrap();
             assert_eq!(body["committed"], false);
@@ -367,18 +368,20 @@ mod tests {
 
     #[test]
     fn failed_terminal_flush_preserves_the_known_commit_for_the_live_caller() {
-        let (temp, mut scope, log) = fixture();
+        let (temp, scope, ticket, log) = fixture();
+        let scope = scope.for_recording(ticket);
         let args = json!({"resource":"new.txt","text":"published"})
             .as_object()
             .unwrap()
             .clone();
         let budget = Budget::new(&args);
-        let reply = crate::dispatch(Op::Write, args, &scope);
-        assert_eq!(reply.1, 0);
-        let expected: Value = serde_json::from_str(reply.0.as_ref().unwrap().as_json()).unwrap();
-        let mut ticket = scope.recording.take().unwrap();
+        let execution = crate::dispatch(Op::Write, args, &scope);
+        assert_eq!(execution.reply.1, 0);
+        let expected: Value =
+            serde_json::from_str(execution.reply.0.as_ref().unwrap().as_json()).unwrap();
+        let mut ticket = scope.into_ticket().unwrap();
         ticket.file = File::open(log).unwrap();
-        let (failure, exit) = ticket.finish("write", budget, reply);
+        let (failure, exit) = ticket.finish("write", budget, execution);
         let body: Value = serde_json::from_str(failure.unwrap().as_json()).unwrap();
         assert_eq!(exit, 6);
         assert_eq!(body["committed"], true);

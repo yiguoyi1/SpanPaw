@@ -53,9 +53,9 @@ Log offsets address the expanded member. Excel includes a header row. Note skipp
 
 ## 第一次调用 · First call
 
-下例以 v0.9.9 便携包或仓库根目录为起点。MCP 用 `resource` 指定文件，`path` 取一个值，`array` 选一组记录。读取 ZIP 后核对 `member` 和 `sheet`。编辑时显式指定成员。
+下例以 v0.10.0 便携包或仓库根目录为起点。MCP 用 `resource` 指定文件，`path` 取一个值，`array` 选一组记录。读取 ZIP 后核对 `member` 和 `sheet`。编辑时显式指定成员。
 
-These examples use the root of the v0.9.9 kit or repository. In MCP, `resource` names the file. Use `path` for one value and `array` for rows. Check `member` and `sheet` after an archive read. Name the member explicitly for edits.
+These examples use the root of the v0.10.0 kit or repository. In MCP, `resource` names the file. Use `path` for one value and `array` for rows. Check `member` and `sheet` after an archive read. Name the member explicitly for edits.
 
 | 目标 / Goal | 调用 / Call | 核对 / Check |
 | --- | --- | --- |
@@ -69,9 +69,9 @@ These examples use the root of the v0.9.9 kit or repository. In MCP, `resource` 
 
 ## 接入与路径 · Connect an agent
 
-CLI 用 `spanpaw help --agent` 回忆用法。v0.9.9 有 22 个模板，含末尾换行共 500 token。只查一项可用 `spanpaw help --agent query --where`。使用 Skill 时保留整个 `query-local-files` 目录。它提供操作说明，权限由客户端和本地服务决定。
+CLI 用 `spanpaw help --agent` 回忆用法。v0.10.0 有 22 个模板，含末尾换行共 500 token。只查一项可用 `spanpaw help --agent query --where`。使用 Skill 时保留整个 `query-local-files` 目录。它提供操作说明，权限由客户端和本地服务决定。
 
-For CLI, `spanpaw help --agent` gives 22 templates in 500 tokens on v0.9.9, including the final newline. For one option use `spanpaw help --agent query --where`. Keep the whole `query-local-files` directory for the Skill. Access still depends on the client and server.
+For CLI, `spanpaw help --agent` gives 22 templates in 500 tokens on v0.10.0, including the final newline. For one option use `spanpaw help --agent query --where`. Keep the whole `query-local-files` directory for the Skill. Access still depends on the client and server.
 
 ```powershell
 .\spanpaw.exe mcp --root examples --print-config --client codex
@@ -117,9 +117,9 @@ A reply budget limits returned data. A scan budget limits examined input. Respec
 
 ## 批改前保留证据 · Keep the evidence for an edit
 
-v0.9.9 中，先查工具是否列出 `glob` 和顶层审批参数。要复查来源，用普通搜索结果里的单文件版本。要改重复文本，先限定原件行号。下列命令都不会修改随包文件。
+v0.10.0 中，先查工具是否列出 `glob` 和顶层审批参数。要复查来源，用普通搜索结果里的单文件版本。要改重复文本，先限定原件行号。下列命令都不会修改随包文件。
 
-In v0.9.9 check for `glob` and group review fields first. Keep the individual file version for a follow-up. Limit repeated literals to original lines. These commands leave all fixtures intact.
+In v0.10.0 check for `glob` and group review fields first. Keep the individual file version for a follow-up. Limit repeated literals to original lines. These commands leave all fixtures intact.
 
 ```powershell
 .\spanpaw.exe search examples -g "*.conf" -e "format=json" -C 1 --compact

@@ -58,6 +58,18 @@ pub(crate) fn named_record_format(name: &str) -> Option<&'static str> {
     record_extension(&Path::new(name).extension()?.to_str()?.to_ascii_lowercase())
 }
 
+/// A caller's format takes precedence over a copied layout and the filename.
+/// Content detection can reject a record format, but cannot infer a new one.
+pub(crate) fn record_format(
+    req: &Request,
+    inherited: Option<&'static str>,
+) -> Option<&'static str> {
+    match req.s("as") {
+        Some(value) => record_extension(value),
+        None => inherited.or_else(|| named_record_format(req.logical_name())),
+    }
+}
+
 pub(crate) fn validate_table(req: &Request, kind: &str) -> Result<()> {
     if req.table_options() && !matches!(kind, "csv" | "tsv") {
         return Err(Fault::arg(if req.mcp.is_some() {

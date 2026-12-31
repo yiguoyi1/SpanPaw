@@ -627,7 +627,7 @@ pub(crate) fn validate_pipeline(req: &Request, mcp: bool) -> Result<EditScan> {
             "Use a separate edit for documents, images and archives.",
         ));
     }
-    if req.args.contains_key("show_changes") && !req.args.contains_key("dry_run") {
+    if req.args.contains_key("show_changes") && !req.dry_run() {
         return Err(Fault::arg("show_changes requires dry_run."));
     }
     if records::requested(req)? {
@@ -642,9 +642,7 @@ pub(crate) fn validate_pipeline(req: &Request, mcp: bool) -> Result<EditScan> {
         {
             return Err(Fault::limit("Inline edits exceed 64 KiB."));
         }
-        let kind = req
-            .s("as")
-            .or_else(|| crate::source::named_record_format(req.logical_name()));
+        let kind = crate::source::record_format(req, None);
         records::check_target(req, kind)?;
     } else {
         let edits = actions(req, mcp)?;
@@ -716,7 +714,7 @@ pub(crate) fn run_checked(
     pipeline: Option<Pipeline<'_>>,
     accept: &dyn Fn(&Value) -> Result<()>,
 ) -> Result<Value> {
-    let dry = req.args.contains_key("dry_run");
+    let dry = req.dry_run();
     let show = req.args.contains_key("show_changes");
     if show && !dry {
         return Err(Fault::arg("show_changes requires dry_run."));
@@ -889,7 +887,7 @@ fn prepare<T: Read + Seek>(
         ));
     }
     receipt["change_count"] = patches.items.len().into();
-    if req.args.contains_key("dry_run") {
+    if req.dry_run() {
         patches.describe(file, bytes, req.args.contains_key("compact"), &mut receipt)?;
     }
     Ok((patches, size, receipt))

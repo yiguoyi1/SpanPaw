@@ -134,7 +134,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 <details>
 <summary><strong>CLI, Skill and MCP setup costs</strong></summary>
 
-| v0.9.9 entry point | Measured | When to use it |
+| v0.10.0 entry point | Measured | When to use it |
 | --- | ---: | --- |
 | `help --agent` | **500 tokens** | 22 CLI templates |
 | `SKILL.md` | **682 tokens** | Tool choice, completion, approval and recovery |
@@ -146,7 +146,7 @@ The three replies were **510, 512 and 417 bytes**. Pass `next` back as `--cursor
 | With edit grants select only `--tools edit` | **969 tokens** | Preview, commit and verify through `io_edit` |
 | `--tools write,status` with write and receipt grants | **857 tokens** | Create and recover a lost receipt |
 
-Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 504 tokens with search or 715 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.9.9 snapshot](../examples/agent-interface-v0.9.9.json) · [v0.9.8 snapshot](../examples/agent-interface-v0.9.8.json) · [Original kit snapshot](https://github.com/yiguoyi1/SpanPaw/blob/v0.9.8/examples/agent-interface-v0.9.8.json) · [v0.9.7 snapshot](../examples/agent-interface-v0.9.7.json) · [v0.9.6 snapshot](../examples/agent-interface-v0.9.6.json) · [v0.9.5 snapshot](../examples/agent-interface-v0.9.5.json) · [Agent reference](../llms.txt)
+Each row is an alternative measured with `o200k_base`. The first two count the entire text. MCP rows count the compact JSON `tools` array. If enabled, the `io_pipeline` definition alone costs 507 tokens with search or 726 tokens with query, search, write and diff. Session instructions, protocol framing and client processing are separate. [v0.10.0 snapshot](../examples/agent-interface-v0.10.0.json) · [v0.9.9 snapshot](../examples/agent-interface-v0.9.9.json) · [v0.9.8 snapshot](../examples/agent-interface-v0.9.8.json) · [Original kit snapshot](https://github.com/yiguoyi1/SpanPaw/blob/v0.9.8/examples/agent-interface-v0.9.8.json) · [v0.9.7 snapshot](../examples/agent-interface-v0.9.7.json) · [v0.9.6 snapshot](../examples/agent-interface-v0.9.6.json) · [v0.9.5 snapshot](../examples/agent-interface-v0.9.5.json) · [Agent reference](../llms.txt)
 
 </details>
 
@@ -226,7 +226,7 @@ DuckDB uses one SQL statement and jq one `reduce`. The ripgrep comparison uses f
 <details>
 <summary><strong>How do we check our own numbers using SpanPaw?</strong></summary>
 
-From the v0.9.9 kit or checkout, query two archived v0.9.5-dev.1 benchmark reports.
+From the v0.10.0 kit or checkout, query two archived v0.9.5-dev.1 benchmark reports.
 
 ```powershell
 $r = 'examples/edits-v0.9.5-dev.1.json'

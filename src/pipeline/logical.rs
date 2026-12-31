@@ -1,6 +1,6 @@
 //! A logical document position or decoded archive offset never names
 //! bytes in the physical container. Keep these selections count-only.
-use super::plan::{Step, Version};
+use super::plan::{Guard, Step, Version};
 use crate::{
     archive,
     contract::{Op, Request},
@@ -76,24 +76,33 @@ impl Logical {
     /// A member literal comes from a direct read or inspect of that member.
     /// A reference to a physical inspect, listing or write pins the archive
     /// before decoding. Never accept one member's version as another's.
-    pub(super) fn guard_member(
+    pub(super) fn guard(
         kind: Option<Self>,
         req: &Request,
-        version: Option<&Version>,
+        version: Option<Version>,
         steps: &[Step],
-    ) -> Result<bool> {
+    ) -> Result<Option<Guard>> {
+        let Some(version) = version else {
+            return Ok(None);
+        };
         let member = kind.and_then(|_| req.member());
-        if let Some(Version::Step(i)) = version {
+        if let Version::Step(i) = &version {
             if let Some(name) = steps[*i].member() {
                 if member != Some(name) {
                     return Err(Fault::arg(
                         "Use if_version_ref with the same member or pin the archive version.",
                     ));
                 }
-                return Ok(true);
+                return Ok(Some(Guard::Member(version)));
             }
         }
-        Ok(member.is_some() && matches!(version, Some(Version::Literal(_))))
+        Ok(Some(
+            if member.is_some() && matches!(version, Version::Literal(_)) {
+                Guard::Member(version)
+            } else {
+                Guard::File(version)
+            },
+        ))
     }
 
     /// Reserve coverage in the pre-publication envelope. An implicit
@@ -145,6 +154,6 @@ impl Logical {
 
 impl Step {
     pub(super) fn member(&self) -> Option<&str> {
-        self.logical.and_then(|_| self.req.member())
+        self.logical().and_then(|_| self.req.member())
     }
 }

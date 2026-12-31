@@ -370,7 +370,7 @@ fn chunks<T: Sync, R: Send>(
     items: &[T],
     work: impl Fn(&Scope, &[T], usize) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
-    let workers = if items.len() < 16 || scope.batch_worker {
+    let workers = if items.len() < 16 || scope.is_worker() {
         1
     } else {
         std::thread::available_parallelism()

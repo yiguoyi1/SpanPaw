@@ -74,10 +74,10 @@ pub(crate) fn cli(
     opts: &ArgMatches,
     op: &str,
     args: Args,
-    run: impl FnOnce(Args, &Scope) -> Reply,
+    run: impl FnOnce(Args, &Scope) -> super::Execution,
 ) -> Reply {
     let Some(key) = opts.get_one::<String>("idempotency_key") else {
-        return run(args, scope);
+        return run(args, scope).reply;
     };
     let budget = Budget::new(&args);
     let result = (|| {

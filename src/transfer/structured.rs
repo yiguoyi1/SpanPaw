@@ -214,7 +214,7 @@ impl Report {
     fn new(req: &Request, steps: usize) -> Self {
         Self {
             show: req.args.contains_key("show_changes"),
-            dry: req.args.contains_key("dry_run"),
+            dry: req.dry_run(),
             limit: req
                 .num("max_input_bytes")
                 .unwrap_or(u64::MAX)

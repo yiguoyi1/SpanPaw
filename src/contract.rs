@@ -789,6 +789,12 @@ impl Request {
             out["member"] = name.into();
         }
     }
+    pub(crate) fn dry_run(&self) -> bool {
+        self.args.contains_key("dry_run")
+    }
+    pub(crate) fn record_edit(&self) -> bool {
+        self.op == Edit && self.args.contains_key("where")
+    }
     pub fn table_options(&self) -> bool {
         self.args.contains_key("no_header") || self.args.contains_key("delimiter")
     }

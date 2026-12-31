@@ -102,7 +102,7 @@ pub(in crate::transfer) fn append(req: &Request, scope: &Scope, budget: Budget) 
         }
     }
 
-    if let Some(ticket) = &scope.recording {
+    if let Some(ticket) = scope.recording() {
         let id = dst
             .old
             .as_ref()

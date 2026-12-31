@@ -332,7 +332,7 @@ impl<'a> Destination<'a> {
         update: bool,
         member_check: impl FnOnce(&mut Self, &str) -> Result<bool>,
     ) -> Result<Self> {
-        let dry = req.args.contains_key("dry_run");
+        let dry = req.dry_run();
         if !scope.allows_write() || update && !scope.allow_edit {
             return Err(Fault::denied());
         }
@@ -700,7 +700,7 @@ impl<'a> Destination<'a> {
         ensure_budget(budget, &receipt)?;
         if self.backup.is_none() {
             accept(&receipt)?;
-            if let Some(ticket) = &self.scope.recording {
+            if let Some(ticket) = self.scope.recording() {
                 ticket.staged(self.dst.name, &receipt)?;
             }
         }
@@ -735,7 +735,7 @@ impl<'a> Destination<'a> {
             receipt["backup_version"] = copy.stamp.version().into();
             ensure_budget(budget, &receipt)?;
             accept(&receipt)?;
-            if let Some(ticket) = &self.scope.recording {
+            if let Some(ticket) = self.scope.recording() {
                 ticket.staged(self.dst.name, &receipt)?;
             }
             self.check()?;

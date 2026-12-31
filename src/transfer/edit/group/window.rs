@@ -33,7 +33,7 @@ impl Group {
         req.s("backup").is_none()
             && req.s("output").is_none()
             && req.args.contains_key("verify")
-            && !req.args.contains_key("dry_run")
+            && !req.dry_run()
             && req
                 .s("if_plan")
                 .and_then(|key| self.pending.get(key))
@@ -48,7 +48,7 @@ impl Group {
         scope: &'a Scope,
         scan: &Scan,
     ) -> VecDeque<Result<Prepared<'a>>> {
-        if !self.applying || scope.recording.is_some() {
+        if !self.applying || scope.recording().is_some() {
             return VecDeque::new();
         }
         let mut jobs = jobs.take(WIDTH).take_while(|r| self.eligible(r)).peekable();

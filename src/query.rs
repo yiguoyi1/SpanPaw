@@ -40,6 +40,14 @@ pub(crate) fn check_source(req: &Request) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn unsupported_records(json_fields: bool) -> Fault {
+    Fault::unsupported(if json_fields {
+        "Records require CSV, TSV or JSONL. Set as to specify the format."
+    } else {
+        "Records require CSV, TSV or JSONL. Use --as to specify the format."
+    })
+}
+
 fn non_record_hint(req: &Request) -> Option<&'static str> {
     let name = req.logical_name();
     if crate::document::is_docx(name)
@@ -411,11 +419,7 @@ impl Records {
             if let Some(format) = input.text_format_hint().filter(|_| kind == "text") {
                 return Err(document::unsupported_text(format, req));
             }
-            return Err(Fault::unsupported(if req.mcp.is_some() {
-                "Records require CSV, TSV or JSONL. Set as to specify the format."
-            } else {
-                "Records require CSV, TSV or JSONL. Use --as to specify the format."
-            }));
+            return Err(unsupported_records(req.mcp.is_some()));
         }
         let pointers = req.args.contains_key("pointers");
         if pointers && dialect.is_some() {

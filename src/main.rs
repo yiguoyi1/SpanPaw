@@ -27,7 +27,7 @@ mod spans;
 mod tokens;
 mod transfer;
 
-use budget::{Budget, Payload, Reply};
+use budget::{Budget, Payload};
 use clap::{Arg, ArgAction, Command};
 use contract::{Op, Request, Type, OPS};
 use error::{Fault, Result};
@@ -265,14 +265,13 @@ fn collect(op: Op, opts: &clap::ArgMatches) -> Result<Map<String, Value>> {
 }
 
 // Keep the logical response identical across CLI and MCP. Only the transport adds framing.
-fn dispatch(op: Op, args: Map<String, Value>, scope: &Scope) -> Reply {
+fn dispatch(op: Op, args: Map<String, Value>, scope: &Scope) -> receipt::Execution {
     let budget = Budget::new(&args);
-    let silent = op == Op::Write
-        && args.get("resource").is_some_and(|v| v == "-")
-        && !args.contains_key("receipt");
+    let plain = receipt::Execution::plain;
     let result = (|| {
         if args.get("resource").is_some_and(Value::is_array) {
-            return batch::run(op, args, scope, budget).map(Some);
+            let batch = batch::run(op, args, scope, budget)?;
+            return Ok(plain(budget.finish(op.name(), Ok(Some(batch)))));
         }
         let req = Request::parse_on(op, args, scope.mcp, scope.surface)?;
         budget.validate()?;
@@ -281,23 +280,27 @@ fn dispatch(op: Op, args: Map<String, Value>, scope: &Scope) -> Reply {
         }
         let body = match op {
             Op::Inspect => budget.pack(inspect::inspect(&req, scope, budget)?)?,
-            Op::Edit => budget.pack(transfer::edit::run(&req, scope, budget)?)?,
-            Op::Write => {
-                let receipt = transfer::write(&req, scope, budget)?;
-                // Pure raw mode already delivered its data without a JSON receipt.
-                if silent {
-                    return Ok(None);
-                }
-                budget.pack(receipt)?
+            Op::Write | Op::Edit => {
+                let body = if op == Op::Edit {
+                    transfer::edit::run(&req, scope, budget)?
+                } else {
+                    let receipt = transfer::write(&req, scope, budget)?;
+                    // Pure raw mode already delivered its data without a JSON receipt.
+                    if req.raw() && !req.args.contains_key("receipt") {
+                        return Ok(plain((None, 0)));
+                    }
+                    receipt
+                };
+                return Ok(receipt::Execution::file(scope, budget, op.name(), body));
             }
             _ => read::read(&req, scope, budget)?,
         };
         if let Some(dest) = req.s("save_next") {
             bookmark::save(scope, &req, dest, &body)?;
         }
-        Ok(Some(body))
+        Ok(plain(budget.finish(op.name(), Ok(Some(body)))))
     })();
-    budget.finish(op.name(), result)
+    result.unwrap_or_else(|err| receipt::Execution::file_error(scope, budget, op.name(), err))
 }
 
 fn output(value: Option<Payload>, exit: u8, raw: bool, receipt: bool) -> u8 {
@@ -507,7 +510,7 @@ fn run() -> u8 {
     if name == "next" {
         let result = Scope::open(directory, false, None).and_then(|scope| {
             let (op, args) = bookmark::load(&scope, m)?;
-            Ok(dispatch(op, args, &scope))
+            Ok(dispatch(op, args, &scope).reply)
         });
         return match result {
             Ok((payload, exit)) => output(payload, exit, false, false),
@@ -525,7 +528,7 @@ fn run() -> u8 {
         Ok(scope) if matches!(op, Op::Write | Op::Edit) => {
             receipt::cli(&scope, m, name, args, |a, s| dispatch(op, a, s))
         }
-        Ok(scope) => dispatch(op, args, &scope),
+        Ok(scope) => dispatch(op, args, &scope).reply,
         Err(e) => Budget::new(&args).finish(name, Err(e)),
     };
     output(value, exit, raw, receipt)

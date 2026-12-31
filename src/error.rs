@@ -160,12 +160,28 @@ impl Fault {
         true
     }
 
-    pub fn response(&self, op: &str) -> Value {
-        let state = match self.exit {
+    pub(crate) fn state(exit: u8) -> &'static str {
+        match exit {
+            0 => "done",
             5 => "partial",
             6 => "unknown",
             _ => "error",
-        };
+        }
+    }
+
+    /// For a file mutation, a failed readback is a known publication. A
+    /// missing acknowledgement cannot be interpreted as permission to retry.
+    pub(crate) fn file_commit(&self) -> Option<bool> {
+        match self.code {
+            "VERIFY_FAILED" => Some(true),
+            "SCAN_LIMIT" => Some(false),
+            _ if self.exit >= 5 => None,
+            _ => Some(false),
+        }
+    }
+
+    pub fn response(&self, op: &str) -> Value {
+        let state = Self::state(self.exit);
         let mut v = json!({"v":1,"op":op,"state":state,"error":{"code":self.code,"message":self.message,"retryable":false}});
         match self.guidance.as_deref() {
             Some(Guidance::Choices(choices)) => v["error"]["choices"] = choices.clone(),
@@ -179,15 +195,10 @@ impl Fault {
         if self.exit == 5 {
             v["next"] = Value::Null;
         }
-        if matches!(op, "write" | "edit") {
-            v["committed"] = if self.exit >= 5 && self.code != "SCAN_LIMIT" {
-                Value::Null
-            } else {
-                Value::Bool(false)
-            };
+        if matches!(op, "write" | "edit") || self.code == "VERIFY_FAILED" {
+            v["committed"] = self.file_commit().into();
         }
         if self.code == "VERIFY_FAILED" {
-            v["committed"] = true.into();
             v["verified"] = false.into();
         }
         if let Some(index) = self.edit_index {

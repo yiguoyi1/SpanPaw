@@ -33,7 +33,7 @@ impl Prepared {
 
 fn implicit(step: &Step) -> bool {
     // Never inspect an output before its producer has installed it.
-    step.logical == Some(Logical::Worksheet)
+    step.logical() == Some(Logical::Worksheet)
         && step.req.s("sheet").is_none()
         && step.size_hint.is_some()
 }

@@ -1,7 +1,7 @@
 //! A small window of independent, read-only counts. Its total fits the
 //! remaining logical scan budget before any worker starts. Workers cannot
 //! publish files, follow references or consume another step's allowance.
-use super::{same_path, Step};
+use super::{same_path, Action, Step};
 use crate::{
     contract::Op,
     error::{Fault, Result},
@@ -15,7 +15,14 @@ use std::{collections::VecDeque, thread};
 const WINDOW: u64 = 64 << 20;
 
 fn independent(step: &Step) -> bool {
-    if step.logical.is_some() || step.keep || step.expected.is_some() || step.version.is_some() {
+    if !matches!(
+        step.action,
+        Action::Count {
+            logical: None,
+            expected: None
+        }
+    ) || step.guard.is_some()
+    {
         return false;
     }
     let Some(bytes) = step.size_hint else {
@@ -133,7 +140,7 @@ pub(super) fn prepare(
     pending: &mut VecDeque<Result<Verified>>,
 ) {
     let steps = prefix(rest, scan.remaining());
-    if steps.len() < 2 || scope.batch_worker {
+    if steps.len() < 2 || scope.is_worker() {
         return;
     }
     let cap = if steps.iter().any(|s| s.req.op == Op::Query) {

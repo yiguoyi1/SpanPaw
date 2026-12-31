@@ -32,6 +32,7 @@ SpanPaw 用同一套选择器读取本地文件、目录和标准流。CLI 按�
 | [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [写入前核对引用位置](pipeline.zh-CN.md#check-citation)，[断线后查回执](recovery.zh-CN.md)，用 `status` 或 `io_status` 核对目标 |
 | [v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8) | 用 `search --glob` 在目录中定位源码，按原件行号批量替换，用[一份计划审批多文件修改](pipeline.zh-CN.md#group-review)并自动回读 |
 | [v0.9.9](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9) | 用坐标读取 ZIP 中的文档，按原始字节导出记录后凭回执重读。用 `help --agent query --where` 单独查询筛选语法。 |
+| [v0.10.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.10.0) | 流水线先检查记录格式，再执行写入。回复受限时，用原操作键查询[回执](recovery.zh-CN.md)中的错误原因和提交状态。 |
 
 </details>
 
@@ -97,7 +98,7 @@ $src = .\spanpaw.exe inspect examples/build.log | ConvertFrom-Json
 **第一次调用怎么选？** 知道位置就直接读。读一个 JSON 值用 `read examples/settings.json --path /targets/0/name`，得到 `desktop`。统计同一数组的记录用 `query examples/settings.json --array /targets --count`，得到 `2`。MCP 用 `resource` 传文件名，`path` 和 `array` 都指向文件内部。未知表头才需要先查 `inspect --fields`。
 
 <details>
-<summary>v0.9.9 的简写和重试方式</summary>
+<summary>v0.10.0 的简写和重试方式</summary>
 
 - `search examples/build.log -e ERROR --first` 返回第 4 行。位置参数都表示输入路径。搜索文字用 `-e` 或 `--contains` 指定，即使文字恰好与文件同名也一样。搜索目录还要加 `--glob`。查找形似选项的文字用等号连接。比如 `--contains=--line=4` 查找字面量 `--line=4`。单独的 `--line=4` 则指定第 4 行。
 - 只读命令中，支持的 `--lines`、`--rows`、`--pages`、`--paragraphs`、`--slides`、`--cells` 可用单数形式，例如 `read examples/incident.pdf --page 2`。`inspect --compact` 保留版本与覆盖信息，批量调用仍保留各项路径。
@@ -782,9 +783,9 @@ v0.9.9 写入类似 `_x0030_x0031_` 的 Excel 编号时会保留字面文本。�
 
 加 `--exercise` 后，脚本会通过 Codex 显式调用全部五个只读工具。在临时只读会话里，核对全文、PDF、Word、图片原图和预览、工作表、幻灯片、压缩包、13 个跨文件命中位置和 3 个字节差异。24 条请求应有 6 次 5xx。该测试不发起模型对话，不能据此判断模型是否会主动选用工具。
 
-在 v0.9.9 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
+在 v0.10.0 便携包中运行 `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only`，还会核对行号起点、24 条打包记录、免重发两处替换内容的审批、完整回读和重复提交时的 `PLAN_EXPIRED`。这个配置用 `structuredContent` 读取数据，仍可接收图像块。测试在独立临时项目里完成。
 
-**只读计数与预算。** 在 v0.9.9 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
+**只读计数与预算。** 在 v0.10.0 便携包的解压目录运行 `python -B tools/check_codex.py . --exercise-counts --structured-only`。这项独立检查只开放 `query,pipeline`。Codex 先直接查询，再运行[重叠计数计划](../examples/overlapping-counts.json)，核对同一版本上的三个精确计数 6、2、1。扫描额度仅够两步时，第三步必须返回 `SCAN_LIMIT`、`state:partial`、`completed:2` 和空的 `committed`。全程使用临时项目，未调用模型。
 
 同一检查还会通过 Codex 解析 `source_ref`，并对照 JSONL、gzip、XLSX 和 ZIP 内工作表的计数。单独的 `--exercise` 会读取 `packed_views`，再按返回的视图获取 Excel 第 22 行。
 

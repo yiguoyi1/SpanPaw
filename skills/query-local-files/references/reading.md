@@ -19,7 +19,7 @@ If a file, location and view are already known, skip discovery. The user's budge
 
 Use the granted root. With `examples/` as root, `resource` is `settings.json`. Use `io_read` with `path:"/targets/0/name"` for `desktop`. Use `io_query` with `array:"/targets"` and `count:true` for two records. Select columns with `select`. Discover unknown columns with `io_inspect` and `fields:true`.
 
-On v0.9.9, `io_read` with `{"resource":"incident.zip","cells":"Requests!C22"}` selects the unique workbook. Check `member` (`reports/traffic.xlsx`), `sheet` (`Requests`) and `C22` (`503`). Use `pages` for a PDF, `paragraphs` for a DOCX and `slides` for a PPTX. To count pages containing `web`, call `io_search` with `{"resource":"incident.zip","view":"pages","contains":"web","count":true}` and check `member`, `count` and `exact`. A result with `names_only:true` covers entry names. Scope `io_search` with `range` on `lines`, `records` or `slides`. For specific pages or paragraphs use `io_read`.
+On v0.10.0, `io_read` with `{"resource":"incident.zip","cells":"Requests!C22"}` selects the unique workbook. Check `member` (`reports/traffic.xlsx`), `sheet` (`Requests`) and `C22` (`503`). Use `pages` for a PDF, `paragraphs` for a DOCX and `slides` for a PPTX. To count pages containing `web`, call `io_search` with `{"resource":"incident.zip","view":"pages","contains":"web","count":true}` and check `member`, `count` and `exact`. A result with `names_only:true` covers entry names. Scope `io_search` with `range` on `lines`, `records` or `slides`. For specific pages or paragraphs use `io_read`.
 
 ## Discover files and fields
 

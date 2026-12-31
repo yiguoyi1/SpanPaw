@@ -37,6 +37,8 @@ The first write creates `start`. The append uses the version from that write. Th
 
 **Very small budgets.** A same-key CLI retry preserves exit 5 for a partially committed plan and 6 for an uncertain outcome or failed readback. If no JSON fits, stdout can be empty. Check the exit code and increase the budget for `status`. On the first call, a cap too low for even the minimal uncertain outcome blocks a new claim. Later errors can still consume a key.
 
+Starting in v0.10.0, SpanPaw records the original result before shortening the reply to fit the budget. For example, a stale source can produce `BUDGET_TOO_SMALL` on the wire while `status` with a larger budget shows `VERSION_CONFLICT` and `committed:false`. A request rejected for lack of space still records `BUDGET_TOO_SMALL` if it has claimed a key. Keep the original key. Existing receipts keep their original contents.
+
 Use `status KEY --check DEST` to check one prepared target or backup with its original path spelling. The current evidence is under `observed`. The last complete intent for the path is used. If no intent was recorded, a plain status lookup may be all that is available.
 
 - `version_matches` means that the file has the prepared version. `previous_version` means it has the earlier version. A version uses file identity, length and modification time. For a full byte check on an approved edit, keep using `--if-plan` with `--verify`.

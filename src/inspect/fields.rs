@@ -149,7 +149,7 @@ pub(super) fn discover(
     let mut fields = Fields::default();
     match kind {
         "xlsx" => {
-            let schema = crate::office::fields(req, input, &scope.extraction)?;
+            let schema = crate::office::fields(req, input, &scope.caches.extraction)?;
             out["coverage"] = "sheet".into();
             out["header"] = true.into();
             if let Value::Object(coverage) = schema.coverage {

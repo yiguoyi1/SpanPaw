@@ -2,10 +2,11 @@
 //! Retained arguments are never file contents read by the server, a staged
 //! file or authority to publish. The ordinary edit path still checks the plan.
 use crate::{
-    budget::{Budget, Reply},
+    budget::Budget,
     contract::Op,
     dispatch,
     error::{Fault, Result},
+    receipt::Execution,
     scope::Scope,
 };
 use serde_json::{Map, Value};
@@ -23,7 +24,7 @@ enum Route<'a> {
 }
 
 impl Route<'_> {
-    fn run(self, args: Map<String, Value>, scope: &Scope) -> Reply {
+    fn run(self, args: Map<String, Value>, scope: &Scope) -> Execution {
         match self {
             Self::Edit => dispatch(Op::Edit, args, scope),
             Self::Group(tools) => crate::pipeline::dispatch(args, scope, tools),
@@ -169,7 +170,7 @@ impl Plans {
         scope: &Scope,
         modern: bool,
         route: Route<'_>,
-    ) -> Result<Reply> {
+    ) -> Result<Execution> {
         if args.get("dry_run") != Some(&Value::Bool(true)) {
             let args = self.resume(args, modern, route)?;
             return Ok(route.run(args, scope));
@@ -180,8 +181,8 @@ impl Plans {
                 "Saved arguments exceed 128 KiB. Omit reuse and repeat the edit on commit.",
             ));
         }
-        let reply = route.run(args, scope);
-        if let (Some(payload), 0) = &reply {
+        let execution = route.run(args, scope);
+        if let (Some(payload), 0) = &execution.reply {
             let result: Value = serde_json::from_str(payload.as_json())
                 .map_err(|_| Fault::arg("Invalid edit preview."))?;
             let plan = result["plan"]
@@ -189,7 +190,7 @@ impl Plans {
                 .ok_or_else(|| Fault::arg("No plan to save."))?;
             self.remember(plan, modern, saved.into_boxed_slice());
         }
-        Ok(reply)
+        Ok(execution)
     }
 }
 
@@ -198,7 +199,7 @@ pub(super) fn edit(
     args: Map<String, Value>,
     scope: &Scope,
     modern: bool,
-) -> Reply {
+) -> Execution {
     apply(plans, args, scope, modern, Route::Edit)
 }
 
@@ -208,7 +209,7 @@ pub(super) fn group(
     scope: &Scope,
     modern: bool,
     tools: &[Op],
-) -> Reply {
+) -> Execution {
     apply(plans, args, scope, modern, Route::Group(tools))
 }
 
@@ -218,7 +219,7 @@ fn apply(
     scope: &Scope,
     modern: bool,
     route: Route<'_>,
-) -> Reply {
+) -> Execution {
     let budget = Budget::new(&args);
     let result = match args.remove("reuse") {
         Some(Value::Bool(false)) | None => return route.run(args, scope),
@@ -229,7 +230,7 @@ fn apply(
         _ => Err(Fault::arg("Expected boolean reuse.")),
     };
     result.unwrap_or_else(|err| match route {
-        Route::Edit => budget.finish("edit", Err(err)),
+        Route::Edit => Execution::file_error(scope, budget, "edit", err),
         Route::Group(_) => crate::pipeline::rejected(budget, err),
     })
 }
@@ -289,7 +290,8 @@ mod tests {
                 input.as_object().unwrap().clone(),
                 &scope,
                 true,
-            );
+            )
+            .reply;
             serde_json::from_str::<Value>(payload.unwrap().as_json()).unwrap()
         };
         let preview =
@@ -323,7 +325,8 @@ mod tests {
                 &scope,
                 modern,
                 &[Op::Edit],
-            );
+            )
+            .reply;
             serde_json::from_str::<Value>(reply.unwrap().as_json()).unwrap()
         };
         let mut plans = Plans::default();
@@ -370,8 +373,13 @@ mod tests {
         };
         let mut plans = Plans::default();
         std::fs::write(root.path().join("a"), b"a foo").unwrap();
-        assert_eq!(edit(None, input("foo"), &scope, true).1, 2);
-        assert_eq!(edit(Some(&mut plans), input("missing"), &scope, true).1, 4);
+        assert_eq!(edit(None, input("foo"), &scope, true).reply.1, 2);
+        assert_eq!(
+            edit(Some(&mut plans), input("missing"), &scope, true)
+                .reply
+                .1,
+            4
+        );
         assert_eq!(
             edit(
                 Some(&mut plans),
@@ -379,12 +387,13 @@ mod tests {
                 &scope,
                 true
             )
+            .reply
             .1,
             3
         );
         let mut too_small = input("foo");
         too_small.insert("max_tokens".into(), json!(1));
-        let (result, status) = edit(Some(&mut plans), too_small, &scope, true);
+        let (result, status) = edit(Some(&mut plans), too_small, &scope, true).reply;
         assert!(result.is_none() && status == 2);
         assert!(plans.0.is_empty());
     }

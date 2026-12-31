@@ -11,6 +11,7 @@ use crate::{
     budget::{Budget, Payload, Reply},
     contract::{Op, OPS},
     error::{Fault, Result},
+    receipt::{Execution, Outcome},
     scope::Scope,
 };
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
@@ -242,36 +243,38 @@ pub(crate) fn cli(root: &Path, opts: &ArgMatches) -> Reply {
             |a, s| dispatch(a, s, &OPS),
         ))
     })();
-    result.unwrap_or_else(|err| rejected(budget, err))
+    result.unwrap_or_else(|err| rejected(budget, err).reply)
 }
 
 // A planner refusal is safe to correct before retrying. Do not infer
 // an empty prefix for execution errors, which have their own receipts.
-pub(crate) fn rejected(budget: Budget, err: Fault) -> Reply {
+pub(crate) fn rejected(budget: Budget, err: Fault) -> Execution {
     rejected_at(budget, err, None)
 }
 
-fn rejected_at(budget: Budget, err: Fault, failed: Option<&str>) -> Reply {
+fn rejected_at(budget: Budget, err: Fault, failed: Option<&str>) -> Execution {
     let mut body = err.response("pipeline");
     body["completed"] = 0.into();
     body["committed"] = json!([]);
-    match pack_failure(budget, body, &err, failed) {
+    if let Some(id) = failed {
+        body["failed"] = id.into();
+    }
+    let outcome = Outcome::failed_plan(&err, err.exit, 0, &[], failed);
+    let reply = match pack_failure(budget, body, &err, failed) {
         Some(payload) => (Some(payload), err.exit),
         None => budget.finish("pipeline", Err(err)),
-    }
+    };
+    outcome.with_reply(reply)
 }
 
 // Keep the execution prefix even for a rejected plan. Only the caller
 // knows whether an empty prefix or a partial commit is safe to report.
 fn pack_failure(
     budget: Budget,
-    mut body: Value,
+    body: Value,
     err: &Fault,
     preflight_id: Option<&str>,
 ) -> Option<Payload> {
-    if let Some(id) = preflight_id {
-        body["failed"] = id.into();
-    }
     let mut body = match budget.try_pack_error(body, err) {
         Ok(payload) => return Some(payload),
         Err(body) => body,
@@ -311,7 +314,7 @@ fn pack_failure(
     pack(&mut body)
 }
 
-pub(crate) fn dispatch(mut args: Map<String, Value>, scope: &Scope, allowed: &[Op]) -> Reply {
+pub(crate) fn dispatch(mut args: Map<String, Value>, scope: &Scope, allowed: &[Op]) -> Execution {
     let budget = Budget::new(&args);
     let prepared = (|| -> std::result::Result<_, plan::Rejection> {
         budget.validate()?;
@@ -371,10 +374,17 @@ pub(crate) fn describe(tools: &[Op], reuse: bool) -> Value {
         help.push_str(" inspect returns size and version.");
     }
     if tools.contains(&Op::Read) {
-        help.push_str(" read selects bytes, lines, rows or JSON path with return:'ref'.");
+        help.push_str(" read requires return:'ref' and one string selector (bytes, lines, rows or JSON path).");
     }
-    if tools.contains(&Op::Query) || tools.contains(&Op::Search) {
-        help.push_str(" Choose count:true or return:'ref'.");
+    if tools.contains(&Op::Query) || edit {
+        help.push_str(" Pass where as an array.");
+    }
+    let counters = Op::step_owners(tools, "count");
+    if !counters.is_empty() {
+        help.push_str(&format!(
+            " For {}, choose count:true or return:'ref'.",
+            counters.join(" or ")
+        ));
         if tools.contains(&Op::Query) {
             help.push_str(" Query CSV/TSV/JSONL or JSON arrays (one object per array ref). XLSX query takes count only.");
         }

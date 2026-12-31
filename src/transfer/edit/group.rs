@@ -84,7 +84,7 @@ impl Group {
         scan: &Scan,
         cost: EditScan,
     ) -> Result<(Value, u64)> {
-        if !req.args.contains_key("dry_run") {
+        if !req.dry_run() {
             return Err(Fault::arg("Group preflight requires a preview."));
         }
         let mut dst = Destination::open(req, scope, true)?;

@@ -3,16 +3,18 @@
 </p>
 
 <p align="center">
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9">v0.9.9</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-source.zip">源码</a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <strong><a href="https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.10.0">v0.10.0</a></strong> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SHA256SUMS">SHA-256</a> · <a href="https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-source.zip">源码</a>
 </p>
 
 # SpanPaw 使用说明
 
 SpanPaw 让你和 AI 助手在本地读写文件、目录和标准流。可以**只改搜索命中的行**，也可以从 **ZIP 里的 Excel** 查到日志原文，带着位置和版本继续核对。一个 Rust 程序提供 CLI 和 MCP，基础读写无需 Python 或 API 密钥。
 
-**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SHA256SUMS)
+**Windows x64** · [便携 ZIP，含样例](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.zip) · [只读 MCPB](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.mcpb) · [校验值](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SHA256SUMS)
 
 Windows 程序未提供发布者签名。核对下载来源和校验值后，将 ZIP 解压到新目录，在 `SpanPaw` 文件夹打开 PowerShell。命令行可离线运行。
+
+**v0.10.0** · [流水线](docs/pipeline.zh-CN.md)会在写入前检查后续步骤能否识别记录格式。回复太短看不到具体错误时，可用原操作键查询[回执](docs/recovery.zh-CN.md)，确认哪些步骤已经写入。
 
 <a name="快速上手"></a>
 
@@ -87,10 +89,10 @@ WARN using the default target
 <details>
 <summary><strong>下载、校验和源码编译步骤</strong></summary>
 
-**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.9.9/SpanPaw-v0.9.9-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
+**Windows 快速试用** · 把 [ZIP](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.zip) 和[对应校验文件](https://github.com/yiguoyi1/SpanPaw/releases/download/v0.10.0/SpanPaw-v0.10.0-windows-x86_64.zip.sha256) 下载到同一个空文件夹，在该文件夹打开 PowerShell。请确认下载来源。以下命令校验后再解压并跑五步只读演示。普通读取可离线运行，无需 Python、模型或密钥。
 
 ```powershell
-$zip = 'SpanPaw-v0.9.9-windows-x86_64.zip'
+$zip = 'SpanPaw-v0.10.0-windows-x86_64.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'
@@ -196,7 +198,7 @@ $hits | .\spanpaw.exe pipeline --from-search - --replace blue green --dry-run --
 
 **请求 20，HTTP 503。** PDF 第 2 页、幻灯片第 3 页、Excel `Requests!C22` 和日志第 21 行说的是同一次故障。工作表首行有表头，所以数据行号差一。
 
-**拿到 `Requests!C22`，可以直接读吗？** 在 v0.9.9 便携包里试试这两条命令。第一条按坐标取值，第二条从 ZIP 里筛出所有失败的 web 请求。
+**拿到 `Requests!C22`，可以直接读吗？** 在 v0.10.0 便携包里试试这两条命令。第一条按坐标取值，第二条从 ZIP 里筛出所有失败的 web 请求。
 
 ```powershell
 .\spanpaw.exe read examples/incident.zip --cells Requests!C22
@@ -751,7 +753,7 @@ if (-not ($saved.committed -and $saved.range_verified)) { throw 'Inspect the fil
 <details>
 <summary>演示丢弃一次回复，再查询同一操作键</summary>
 
-**v0.9.9** · 在空目录放一份 `spanpaw.exe`。这段 PowerShell 把追加时的回复丢掉，再用同一个操作键查询并重发。两个目录都是这次演示新建的。
+**v0.10.0** · 在空目录放一份 `spanpaw.exe`。这段 PowerShell 把追加时的回复丢掉，再用同一个操作键查询并重发。两个目录都是这次演示新建的。
 
 ```powershell
 New-Item -ItemType Directory -Path work,receipts -ErrorAction Stop | Out-Null

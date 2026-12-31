@@ -771,7 +771,7 @@ impl Session {
                         )
                     } else {
                         normalize_read(op, &mut args);
-                        dispatch(op, args, &self.scope)
+                        dispatch(op, args, &self.scope).reply
                     }
                 } else {
                     return Some(protocol_error(id, -32602, "Unknown or disabled tool"));

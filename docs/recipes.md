@@ -223,7 +223,7 @@ MCP omits `io_pipeline` by default. With an existing `workspace/out`, start with
 
 ### Reuse the preview and read back the edit
 
-**Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](../examples/agent-cost-v0.9.9.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
+**Approve 64 replacements without sending them twice.** On a supporting MCP server, opt into `reuse:true` on both `io_edit` calls. After approval repeat just the paths, `reuse` and `if_plan`. Add `verify:true` for a full byte check. Stop after the preview if that is all the user requested. In the [bundled measurements](../examples/agent-cost-v0.10.0.json), the approval request for 64 changes took a median **40 tokens**, including tool name and arguments.
 
 **Did the write succeed?** After approval, use `--if-plan` with the reviewed plan and add `--verify` to the CLI edit. For `VERIFY_FAILED` with `committed:true`, inspect the published file before retrying. MCP `reuse` lasts five minutes in the same process and allows one submission attempt. On `PLAN_EXPIRED`, preview again and get fresh approval.
 
@@ -418,15 +418,15 @@ Expect `change_count:1`, `committed:false` and `bytes_written:0`. A ten-byte edi
 
 ## Check a documentation claim in this repository
 
-Run these commands at the root of the v0.9.9 kit. Locate the first mention of `Requests!C22` in each README and read the brief’s token count from the report.
+Run these commands at the root of the v0.10.0 kit. Locate the first mention of `Requests!C22` in each README and read the brief’s token count from the report.
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.9.json `
+.\spanpaw.exe read examples/agent-interface-v0.10.0.json `
   --path /costs/agent/tokens --compact
 ```
 
-The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The v0.9.9 brief includes 22 templates and measures 500 tokens.
+The first command locates the first mention of the cell in both files and reports each version. The second reads one number from the report. The v0.10.0 brief includes 22 templates and measures 500 tokens.
 
 [User guide](guide.md) · [Pipelines](pipeline.md) · [Recovery](recovery.md)

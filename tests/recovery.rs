@@ -539,6 +539,80 @@ fn reviewed_edit_replays_the_original_versions_without_replacing_the_backup() {
 }
 
 #[test]
+fn small_reply_does_not_replace_the_durable_source_conflict() {
+    let tmp = workspace();
+    let root = tmp.path();
+    setup(root);
+    fs::write(root.join("files/source"), "before\n").unwrap();
+    let version = run(root, &["inspect", "source", "--root", "files"]);
+    fs::write(root.join("files/source"), "after change\n").unwrap();
+    let operation = [
+        "write",
+        "destination",
+        "--from",
+        "source",
+        "--lines",
+        "1",
+        "--if-source-version",
+        version["version"].as_str().unwrap(),
+    ];
+    // Enough for a claim and a small error, not the complete version conflict.
+    let mut small = operation.to_vec();
+    small.extend(["--max-bytes", "90"]);
+    let first = keyed(root, &small, "copy", 2);
+    assert!(first.to_string().len() < 90);
+    let lookup = status(root, "copy", &[], 0);
+    let receipt = &lookup["receipt"];
+    assert_eq!(receipt["error"]["code"], "VERSION_CONFLICT", "{lookup}");
+    assert_eq!(receipt["committed"], false);
+    let again = keyed(root, &operation, "copy", 4);
+    assert_eq!(again["replayed"], true);
+    assert_eq!(again["error"]["code"], "VERSION_CONFLICT");
+    assert_eq!(again["committed"], false);
+    assert!(!root.join("files/destination").exists());
+
+    // A real budget refusal remains a budget refusal.
+    let too_large = ["write", "second", "--text", "ok", "--max-bytes", "90"];
+    keyed(root, &too_large, "budget", 2);
+    let budget = status(root, "budget", &[], 0);
+    assert_eq!(budget["receipt"]["error"]["code"], "BUDGET_TOO_SMALL");
+    assert_eq!(budget["receipt"]["committed"], false);
+    assert!(!root.join("files/second").exists());
+}
+
+#[test]
+fn trimmed_plan_refusal_keeps_the_step_id_for_status_and_replay() {
+    let tmp = workspace();
+    let root = tmp.path();
+    setup(root);
+    fs::write(root.join("files/source.csv"), "id\n1\n").unwrap();
+    let id = "bad_record_selection_after_copy";
+    let plan = json!({"steps":[
+        {"id":"rows","op":"read","resource":"source.csv","rows":"1","return":"ref"},
+        {"id":"copy","op":"write","resource":"new.csv","from_ref":"rows"},
+        {"id":id,"op":"query","resource":"source.csv","count":true,"pointers":true}
+    ]});
+    fs::write(root.join("files/plan.json"), plan.to_string()).unwrap();
+    let first = keyed(
+        root,
+        &["pipeline", "--file", "plan.json", "--max-bytes", "112"],
+        "plan",
+        2,
+    );
+    assert!(first.to_string().len() < 112);
+    let lookup = status(root, "plan", &[], 0);
+    let replay = keyed(root, &["pipeline", "--file", "plan.json"], "plan", 2);
+    assert_eq!(replay["replayed"], true);
+    for saved in [&lookup["receipt"], &replay] {
+        assert_eq!(saved["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(saved["failed"], id);
+        assert_eq!(saved["completed"], 0);
+        assert_eq!(saved["committed"], json!([]));
+    }
+    assert!(!root.join("files/new.csv").exists());
+}
+
+#[test]
 fn retry_can_change_output_caps_without_executing_again_or_hiding_prior_commit() {
     let tmp = workspace();
     let root = tmp.path();

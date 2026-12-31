@@ -1,0 +1,252 @@
+{
+  "version": "0.10.0",
+  "encoding": "o200k_base",
+  "templates": 22,
+  "profiles": {
+    "default": {
+      "args": [],
+      "tools": [
+        "io_inspect",
+        "io_read",
+        "io_search",
+        "io_query",
+        "io_diff"
+      ]
+    },
+    "read": {
+      "args": [
+        "--tools",
+        "read"
+      ],
+      "tools": [
+        "io_read"
+      ]
+    },
+    "query": {
+      "args": [
+        "--tools",
+        "query"
+      ],
+      "tools": [
+        "io_query"
+      ]
+    },
+    "create": {
+      "args": [
+        "--write-root",
+        "out"
+      ],
+      "tools": [
+        "io_inspect",
+        "io_read",
+        "io_search",
+        "io_query",
+        "io_diff",
+        "io_write"
+      ]
+    },
+    "edit": {
+      "args": [
+        "--write-root",
+        "out",
+        "--allow-edit"
+      ],
+      "tools": [
+        "io_inspect",
+        "io_read",
+        "io_search",
+        "io_query",
+        "io_diff",
+        "io_write",
+        "io_edit"
+      ]
+    },
+    "find": {
+      "args": [
+        "--tools",
+        "read,search",
+        "--structured-only"
+      ],
+      "tools": [
+        "io_read",
+        "io_search"
+      ]
+    },
+    "edit_only": {
+      "args": [
+        "--write-root",
+        "out",
+        "--allow-edit",
+        "--tools",
+        "edit",
+        "--structured-only"
+      ],
+      "tools": [
+        "io_edit"
+      ]
+    },
+    "verified_export": {
+      "args": [
+        "--write-root",
+        "out",
+        "--tools",
+        "query,diff,write,pipeline"
+      ],
+      "tools": [
+        "io_query",
+        "io_diff",
+        "io_write",
+        "io_pipeline"
+      ]
+    },
+    "recover": {
+      "args": [
+        "--write-root",
+        "out",
+        "--tools",
+        "write,status",
+        "--receipt-dir",
+        "receipts"
+      ],
+      "tools": [
+        "io_write",
+        "io_status"
+      ]
+    },
+    "pipeline_search": {
+      "args": [
+        "--tools",
+        "search,pipeline",
+        "--structured-only"
+      ],
+      "measured_tool": "io_pipeline"
+    },
+    "pipeline_export": {
+      "args": [
+        "--write-root",
+        "out",
+        "--tools",
+        "query,search,write,diff,pipeline",
+        "--structured-only"
+      ],
+      "measured_tool": "io_pipeline"
+    }
+  },
+  "costs": {
+    "agent": {
+      "bytes": 2119,
+      "sha256": "4e3af2e24fad4fba557715bffde717e00862f5f6e3d844ff0eba17bf57c46260",
+      "tokens": 500
+    },
+    "skill": {
+      "bytes": 2840,
+      "sha256": "ec0d403cb9c25c3160e461cae55a99c3407d00e362f16422371b6830a3040aaf",
+      "tokens": 682
+    },
+    "llms": {
+      "bytes": 4106,
+      "sha256": "f3f280c86109ec718927cd7c7c21a13cf1cb37cd499d7c6c616e955dcc36f089",
+      "tokens": 1021
+    },
+    "default": {
+      "bytes": 9136,
+      "sha256": "e7353190760bd1743ebc98ea59e7e981d7a97a35a7f4c3c15ef3be0a4afad13f",
+      "tokens": 2379
+    },
+    "default_instructions": {
+      "bytes": 1071,
+      "sha256": "a459b19032ddeb90c58e590f8345fc4cf63ceadcee840ef360f11d01bef8fada",
+      "tokens": 240
+    },
+    "read": {
+      "bytes": 2404,
+      "sha256": "14491709307bb92c94bd6ee26b43f5441e2c1612aeee643ee36f8871cfb89afe",
+      "tokens": 633
+    },
+    "read_instructions": {
+      "bytes": 845,
+      "sha256": "7573ca22d2b80dc5bc729784269119f719ade39d166133cc68cec18bf1214f7f",
+      "tokens": 190
+    },
+    "query": {
+      "bytes": 2191,
+      "sha256": "6fb533a2ae61af8eff57afb888785fb149dbaea3de242d11ec8f5dd1e9f5dc96",
+      "tokens": 576
+    },
+    "query_instructions": {
+      "bytes": 674,
+      "sha256": "6bb089b9ee2f60386ef46c1865cbb94974f92b342dff8db435d4410bfa65c2dc",
+      "tokens": 150
+    },
+    "create": {
+      "bytes": 11586,
+      "sha256": "b9a5e5ee7a71b791f8328228555893b98680e6eb4cde671f42d1a1267d515be3",
+      "tokens": 3013
+    },
+    "create_instructions": {
+      "bytes": 1210,
+      "sha256": "82842f2221a62e3cae36a28f12176866a9762f064d7c4d3ed0adb4a7ddcae1bd",
+      "tokens": 271
+    },
+    "edit": {
+      "bytes": 15618,
+      "sha256": "7ab69f8b673df9734de355cebc3b823819606b3b680bc39e851dd1b6072bbb22",
+      "tokens": 4065
+    },
+    "edit_instructions": {
+      "bytes": 1369,
+      "sha256": "4f927fff7778aba8fa54c1fc7c4cf64416b231415ffbc0f3677d5907ea49b96b",
+      "tokens": 301
+    },
+    "find": {
+      "bytes": 4546,
+      "sha256": "4b9243c5c9bd2bde502ee37bf52c100b865442c7c26bd7b9298722c92878700b",
+      "tokens": 1185
+    },
+    "find_instructions": {
+      "bytes": 921,
+      "sha256": "90566a9a6a044021e7007ab268ef0f83acff3366dc1f13e9240ed17e2cfb8587",
+      "tokens": 208
+    },
+    "edit_only": {
+      "bytes": 3689,
+      "sha256": "9e5e9e1ecffe9edbc08b1b27040ebd9a0b511c444411a6556c4213c14def0dd3",
+      "tokens": 969
+    },
+    "edit_only_instructions": {
+      "bytes": 614,
+      "sha256": "0c7260735d057d79de73df89a6f174d1466d02b34b1aa96859b838ba79560cb0",
+      "tokens": 137
+    },
+    "verified_export": {
+      "bytes": 8499,
+      "sha256": "f98de5654589b32b0c052964c70f938b616ea2f5c5faca3e9c19b8e7fe27944d",
+      "tokens": 2218
+    },
+    "verified_export_instructions": {
+      "bytes": 950,
+      "sha256": "380319a81954666bd294f520185dd50632daa010b53cb52fed8b0c77fc8b9bf4",
+      "tokens": 212
+    },
+    "recover": {
+      "bytes": 3353,
+      "sha256": "e2ab0ad92631943bc79a1774bc04d7c2c46ed043b630faccf3ab5f11d5eb4f05",
+      "tokens": 857
+    },
+    "recover_instructions": {
+      "bytes": 697,
+      "sha256": "96e4eb4e7368837201f42951720ddc9f0601789b92dd8a7609735525f42ccfc1",
+      "tokens": 157
+    },
+    "pipeline_search": {
+      "bytes": 1907,
+      "sha256": "f76ccc5f64bd9a889bbf5030f2ea65b251b49f94fb8fecb350ab2a2904811137",
+      "tokens": 507
+    },
+    "pipeline_export": {
+      "bytes": 2766,
+      "sha256": "05addd3151a248bbc8820cf2f70cd60605d625bdbc0b2a7e2f6c60e30b5b2bf7",
+      "tokens": 726
+    }
+  }
+}

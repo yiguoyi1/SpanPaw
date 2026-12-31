@@ -2662,6 +2662,98 @@ fn a_case_alias_cannot_drop_the_header_policy_after_edit() {
 }
 
 #[test]
+fn unknown_record_format_is_rejected_before_an_unrelated_export() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::create_dir(root.join("out")).unwrap();
+    fs::write(root.join("note"), "apple\nbanana\n").unwrap();
+    fs::write(root.join("sales.data"), "id,name\n1,apple\n2,banana\n").unwrap();
+    let opts = [
+        "--tools",
+        "read,query,write,pipeline",
+        "--write-root",
+        "out",
+    ];
+    for last in [
+        json!({"id":"c","op":"query","resource":"sales.data","count":true}),
+        json!({"id":"c","op":"read","resource":"sales.data","rows":"1","return":"ref"}),
+    ] {
+        let mut body = json!({"steps":[
+            {"id":"a","op":"read","resource":"note","lines":"1","return":"ref"},
+            {"id":"b","op":"write","resource":"out/pick","from_ref":"a"},
+            last
+        ]});
+        let cli = plan(root, &body, 3);
+        let rpc = session(root, &opts, &body);
+        for refusal in [&cli, &rpc[2]["result"]["structuredContent"]] {
+            assert_eq!(refusal["error"]["code"], "UNSUPPORTED");
+            assert_eq!(refusal["failed"], "c");
+            assert_eq!(refusal["completed"], 0);
+            assert_eq!(refusal["committed"], json!([]));
+        }
+        assert!(!root.join("out/pick").exists());
+
+        // The same bytes are a valid table with an explicit format.
+        body["steps"][2]["as"] = "csv".into();
+        let destination = format!("out/{}.txt", last["op"].as_str().unwrap());
+        body["steps"][1]["resource"] = destination.clone().into();
+        let count = if last["op"] == "query" { 2 } else { 1 };
+        let ok = session(root, &opts, &body);
+        assert_eq!(
+            ok[2]["result"]["structuredContent"]["results"]["c"]["count"],
+            count
+        );
+        assert_eq!(fs::read(root.join(destination)).unwrap(), b"apple\n");
+    }
+}
+
+#[test]
+fn record_edits_require_a_format_before_an_unrelated_export() {
+    let tmp = workspace();
+    let root = tmp.path();
+    fs::write(root.join("note"), "apple\n").unwrap();
+    let original = "id,name\n1,apple\n";
+    fs::write(root.join("sales.data"), original).unwrap();
+    let mut edit = json!({"id":"c","op":"edit","resource":"sales.data","as":"csv",
+        "where":["id=1"],"field":"name","text":"pear","dry_run":true});
+    let preview = plan(root, &json!({"steps":[edit]}), 0);
+    edit.as_object_mut().unwrap().remove("dry_run");
+    edit["if_plan"] = preview["results"]["c"]["plan"].clone();
+    edit.as_object_mut().unwrap().remove("as");
+    let mut body = json!({"steps":[
+        {"id":"a","op":"read","resource":"note","lines":"1","return":"ref"},
+        {"id":"b","op":"write","resource":"pick","from_ref":"a"},
+        edit
+    ]});
+    let opts = [
+        "--tools",
+        "read,write,edit,pipeline",
+        "--allow-edit",
+        "--write-root",
+        ".",
+    ];
+    let cli = plan(root, &body, 3);
+    let rpc = session(root, &opts, &body);
+    for refusal in [&cli, &rpc[2]["result"]["structuredContent"]] {
+        assert_eq!(refusal["error"]["code"], "UNSUPPORTED");
+        assert_eq!(refusal["failed"], "c");
+        assert_eq!(refusal["completed"], 0);
+        assert_eq!(refusal["committed"], json!([]));
+    }
+    assert!(!root.join("pick").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("sales.data")).unwrap(),
+        original
+    );
+    body["steps"][2]["as"] = "csv".into();
+    assert_eq!(plan(root, &body, 0)["committed"], json!(["b", "c"]));
+    assert_eq!(
+        fs::read_to_string(root.join("sales.data")).unwrap(),
+        "id,name\n1,pear\n"
+    );
+}
+
+#[test]
 fn known_record_kinds_reject_incompatible_steps_before_publication() {
     let tmp = workspace();
     let root = tmp.path();
@@ -3005,6 +3097,111 @@ fn compact_counts_keep_versions_when_origins_are_long_or_the_source_has_changed(
     assert_ne!(
         v["results"]["one"]["version"],
         v["results"]["two"]["version"]
+    );
+}
+
+#[test]
+fn step_corrections_name_only_supported_fields_and_granted_operations() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    let body = json!({"steps":[{"id":"pick","op":"read","resource":"traffic.jsonl",
+        "rows":"1","return":"ref","count":true}]});
+    let cli = plan(root, &body, 2);
+    let msg = cli["error"]["message"].as_str().unwrap();
+    for word in ["pick", "read", "count", "search", "query", "return", "ref"] {
+        assert!(msg.contains(word), "{cli}");
+    }
+    let call = |tools: &str, payload: &Value| {
+        session(root, &["--tools", tools], payload)[2]["result"]["structuredContent"].clone()
+    };
+    for (tools, enabled, disabled) in [
+        ("read,query,pipeline", "query", "search"),
+        ("read,search,pipeline", "search", "query"),
+    ] {
+        let err = call(tools, &body);
+        assert_eq!(err["error"]["code"], "INVALID_ARGUMENT");
+        assert_eq!(err["failed"], "pick");
+        let msg = err["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("count") && msg.contains(enabled), "{err}");
+        assert!(!msg.contains(disabled), "{err}");
+    }
+    let restricted = call("read,pipeline", &body);
+    let msg = restricted["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("count") && msg.contains("return") && msg.contains("ref"));
+    assert!(!msg.contains("query") && !msg.contains("search"));
+    let mut invalid = body.clone();
+    let step = invalid["steps"][0].as_object_mut().unwrap();
+    step.remove("count");
+    step.insert("private-field".into(), "sensitive-value".into());
+    let unknown = call("read,search,query,pipeline", &invalid);
+    assert_eq!(unknown["error"]["code"], "INVALID_ARGUMENT");
+    let text = unknown.to_string();
+    assert!(!text.contains("private-field") && !text.contains("sensitive-value"));
+}
+
+#[test]
+fn verification_hint_for_a_copy_only_mentions_diff_if_granted() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    let body = json!({"steps":[
+        {"id":"pick","op":"read","resource":"traffic.jsonl","rows":"1","return":"ref"},
+        {"id":"copy","op":"write","resource":"out.jsonl","from_ref":"pick","verify":true}
+    ]});
+    for (tools, diff) in [
+        ("read,write,pipeline", false),
+        ("read,write,diff,pipeline", true),
+    ] {
+        let rpc = session(root, &["--tools", tools, "--write-root", "."], &body);
+        let err = &rpc[2]["result"]["structuredContent"];
+        assert_eq!(err["failed"], "copy");
+        assert_eq!(err["committed"], json!([]));
+        let hint = err["error"]["message"].as_str().unwrap();
+        assert!(hint.contains("verify") && !hint.contains("edit"), "{err}");
+        for word in ["diff", "expect_equal", "from_ref"] {
+            assert_eq!(hint.contains(word), diff, "{err}");
+        }
+        assert!(!root.join("out.jsonl").exists());
+    }
+}
+
+#[test]
+fn step_only_flags_suggest_the_json_key_without_contradictory_owners() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    for (flag, key) in [("--return", "return"), ("--expect-count", "expect_count")] {
+        let body = json!({"steps":[{"id":"pick","op":"read","resource":"traffic.jsonl",
+            "rows":"1",(flag):"secret-value"}]});
+        let cli = plan(root, &body, 2);
+        let rpc = session(root, &["--tools", "read,pipeline"], &body);
+        for err in [&cli, &rpc[2]["result"]["structuredContent"]] {
+            assert_eq!(err["error"]["message"], format!("Use {key} in step pick."));
+        }
+    }
+}
+
+#[test]
+fn pipeline_discovery_explains_step_only_shapes_and_count_owners() {
+    let tmp = workspace();
+    let root = tmp.path();
+    traffic(root);
+    let body = json!({"steps":[{"id":"pick","op":"query","resource":"traffic.jsonl",
+        "where":["status >= 500"],"count":true}]});
+    let rpc = session(root, &["--tools", "read,query,pipeline"], &body);
+    let tool = &rpc[1]["result"]["tools"][2];
+    let help = tool["description"].as_str().unwrap();
+    let count_rule = help.split('.').find(|s| s.contains("count:true")).unwrap();
+    assert!(
+        count_rule.contains("query") && !count_rule.contains("search"),
+        "{help}"
+    );
+    assert!(help.contains("where") && help.contains("array"), "{help}");
+    assert!(help.contains("rows") && help.contains("string"), "{help}");
+    assert_eq!(
+        rpc[2]["result"]["structuredContent"]["results"]["pick"]["count"],
+        2
     );
 }
 

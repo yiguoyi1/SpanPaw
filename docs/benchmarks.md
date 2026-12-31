@@ -6,13 +6,13 @@
 
 [当前中文数据](results.zh-CN.md) · [Full results](results.md) · [归档任务 / Archived tasks](agent-history.md)
 
-本表使用 [v0.9.9](../examples/agent-interface-v0.9.9.json) 实测，涵盖 CLI 速查、Skill 和不同授权下的 MCP 工具清单。
+本表使用 [v0.10.0](../examples/agent-interface-v0.10.0.json) 实测，涵盖 CLI 速查、Skill 和不同授权下的 MCP 工具清单。
 
-The [v0.9.9 measurements](../examples/agent-interface-v0.9.9.json) cover the CLI brief, the Skill and the MCP tool list for each set of permissions.
+The [v0.10.0 measurements](../examples/agent-interface-v0.10.0.json) cover the CLI brief, the Skill and the MCP tool list for each set of permissions.
 
-历史快照见 [v0.9.8](../examples/agent-interface-v0.9.8.json)、 [v0.9.7](../examples/agent-interface-v0.9.7.json)、[v0.9.6](../examples/agent-interface-v0.9.6.json)、[v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
+历史快照见 [v0.9.9](../examples/agent-interface-v0.9.9.json)、[v0.9.8](../examples/agent-interface-v0.9.8.json)、 [v0.9.7](../examples/agent-interface-v0.9.7.json)、[v0.9.6](../examples/agent-interface-v0.9.6.json)、[v0.9.5](../examples/agent-interface-v0.9.5.json) 和 [v0.9.0](../examples/agent-interface-v0.9.0.json)。后文各组历史测试保留原始版本和程序摘要。
 
-See [v0.9.8](../examples/agent-interface-v0.9.8.json), [v0.9.7](../examples/agent-interface-v0.9.7.json), [v0.9.6](../examples/agent-interface-v0.9.6.json), [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for previous snapshots. Historical reports retain their build identifiers.
+See [v0.9.9](../examples/agent-interface-v0.9.9.json), [v0.9.8](../examples/agent-interface-v0.9.8.json), [v0.9.7](../examples/agent-interface-v0.9.7.json), [v0.9.6](../examples/agent-interface-v0.9.6.json), [v0.9.5](../examples/agent-interface-v0.9.5.json) and [v0.9.0](../examples/agent-interface-v0.9.0.json) for previous snapshots. Historical reports retain their build identifiers.
 
 | 入口 / Entry point | o200k_base | 单独的会话说明 / Separate instructions |
 | --- | ---: | ---: |
@@ -26,7 +26,7 @@ See [v0.9.8](../examples/agent-interface-v0.9.8.json), [v0.9.7](../examples/agen
 | `--write-root out` | 3013 | 271 |
 | `--write-root out --allow-edit --tools edit --structured-only` | 969 | 137 |
 | `--write-root out --allow-edit` | 4065 | 301 |
-| `--write-root out --tools query,diff,write,pipeline` | 2209 | 212 |
+| `--write-root out --tools query,diff,write,pipeline` | 2218 | 212 |
 | `--write-root out --tools write,status --receipt-dir receipts` | 857 | 157 |
 
 MCP 各行统计 `tools/list` 的紧凑 UTF-8 JSON `tools` 数组。会话说明另计。未包含协议封装、调用结果或客户端添加的内容。前三行分别统计完整文本，包括末尾换行。
@@ -39,8 +39,8 @@ The same snapshot also measures the single `io_pipeline` object under two profil
 
 | 启动选项 / Server options | 字节 / Bytes | o200k_base |
 | --- | ---: | ---: |
-| `--tools search,pipeline --structured-only` | 1895 | 504 |
-| `--write-root out --tools query,search,write,diff,pipeline --structured-only` | 2721 | 715 |
+| `--tools search,pipeline --structured-only` | 1907 | 507 |
+| `--write-root out --tools query,search,write,diff,pipeline --structured-only` | 2766 | 726 |
 
 ```sh
 python -B tools/check_entrypoints.py ./target/release/spanpaw --tokens
@@ -51,6 +51,43 @@ python -B tools/check_entrypoints.py ./target/release/spanpaw --tokens
 By default the script checks lengths and SHA-256 fingerprints. Use `--tokens` to recount with tiktoken or `--measure` to print a candidate snapshot for review.
 
 <a id="agent-cost"></a>
+
+## v0.10.0 · 任务用量复测 / Task payloads
+
+[v0.10.0](../examples/agent-cost-v0.10.0.json) · [脚本 / Script](../tools/check_agent_cost.py) · Windows x64 · `o200k_base` · ripgrep 15.2.0 · jq-1.8.2 · Python 3.13.14
+
+本组按下方 v0.9.6 的同一方法核对输出值，再统计完整调用与回复。仅对比相同任务。编辑为 9 轮中位数。版本标记和续读游标会影响用量。工具发现、模型推理和断线重试另计。
+
+This run checks the underlying values using the method documented below for v0.9.6. Counts include calls and replies. Edits use the median of nine runs. Version tags and cursors affect counts. Discovery, inference and lost-reply recovery are separate.
+
+| 样本 / Input | 条目 / Items | 对象 / Objects | 打包 / Packed | 标准工具 / Baseline |
+| --- | ---: | ---: | ---: | ---: |
+| `tools/check_examples.py` | 50 | 1038 | 621 | `rg` 616 |
+| `src/read.rs` | 50 | 907 | 503 | `rg` 511 |
+| `examples/traffic.jsonl` | 24 | 631 | 293 | `jq` 262 |
+
+| 350 token 每页 / per page | 对象 / Calls and tokens | 打包 / Calls and tokens |
+| --- | ---: | ---: |
+| `tools/check_examples.py` | 4 / 1339 | 2 / 730 |
+| `src/read.rs` | 3 / 1103 | 2 / 607 |
+
+| MCP | 输入 / Input | 结构化结果 / Structured | 完整回复字节 / Reply bytes | 完整回复 token / Reply tokens |
+| --- | ---: | ---: | ---: | ---: |
+| `objects` | 36 | 610 | 4301 | 1308 |
+| `objects_structured` | 36 | 610 | 2018 | 640 |
+| `packed` | 40 | 270 | 1495 | 586 |
+| `packed_structured` | 40 | 270 | 752 | 300 |
+
+| 处数 / Pairs | Python | `edits` | `replace` | + `reuse` | + `compact` | 批准输入 / Approval input |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 277 | 331 | 320 | 299 | 278 | 40 |
+| 8 | 570 | 921 | 868 | 616 | 549 | 40 |
+| 24 | 1128 | 2141 | 1993 | 1186 | 1121 | 41 |
+| 64 | 2552 | 5234 | 4840 | 2617 | 2543 | 40 |
+
+```sh
+python -B tools/check_agent_cost.py ./target/release/spanpaw --rg rg --jq jq --rounds 9
+```
 
 ## v0.9.9 · 任务用量复测 / Task payloads
 

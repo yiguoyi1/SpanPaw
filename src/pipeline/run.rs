@@ -2,11 +2,12 @@
 //! Failed plans never execute the remaining steps or roll back earlier files.
 mod reservation;
 use super::logical::Logical;
-use super::plan::{Count, Plan, Step, Version};
+use super::plan::{Action, Comparison, Count, Guard, Other, Plan, Reference, Step, Version};
 use crate::{
     budget::{Budget, Reply},
     contract::Op,
     error::{Fault, Result},
+    receipt::{self, Execution, FileFacts},
     scope::Scope,
     source::{Input, Resource, Scan, BLOCK, SCAN_BLOCK},
     spans::{Reopen, SpanSet},
@@ -22,19 +23,26 @@ use std::{
 /// reply to answer a count, validate a version or read the original ranges.
 #[derive(Default)]
 struct Completed {
-    version: Option<String>,
-    backup_version: Option<String>,
+    file: FileFacts,
     count: Option<u64>,
     spans: Option<SpanSet>,
     reopen: Option<Reopen>,
+}
+
+impl Reference {
+    fn resolve(self, done: &[Completed]) -> Result<&SpanSet> {
+        done.get(self.step)
+            .and_then(|step| step.spans.as_ref())
+            .ok_or_else(Fault::conflict)
+    }
 }
 
 impl Version {
     fn resolve<'a>(&'a self, done: &'a [Completed]) -> Result<&'a str> {
         match self {
             Self::Literal(token) => Some(token.as_str()),
-            Self::Step(i) => done[*i].version.as_deref(),
-            Self::Backup(i) => done[*i].backup_version.as_deref(),
+            Self::Step(i) => done[*i].file.version.as_deref(),
+            Self::Backup(i) => done[*i].file.backup_version.as_deref(),
         }
         .ok_or_else(Fault::conflict)
     }
@@ -60,13 +68,11 @@ impl Outcome {
         if let Some(layout) = &mut reopen {
             layout.starts_in_data |= summary["bom_as_data"] == true;
         }
-        let version = summary["version"].as_str().map(str::to_owned);
-        let backup_version = summary["backup_version"].as_str().map(str::to_owned);
+        let file = FileFacts::capture(&summary);
         Self {
             summary,
             facts: Completed {
-                version,
-                backup_version,
+                file,
                 reopen,
                 ..Default::default()
             },
@@ -84,7 +90,7 @@ impl Outcome {
                 Value::Null
             },
             facts: Completed {
-                version: Some(version),
+                file: FileFacts::read(version),
                 count: Some(count),
                 ..Default::default()
             },
@@ -100,7 +106,7 @@ impl Outcome {
                 Value::Null
             },
             facts: Completed {
-                version: Some(stamp.to_owned()),
+                file: FileFacts::read(stamp.to_owned()),
                 ..Default::default()
             },
         })
@@ -114,34 +120,39 @@ fn version(input: &Input) -> Result<&str> {
 fn compare(
     step: &Step,
     left: &mut Input,
-    selection: Option<&SpanSet>,
-    expected_other: Option<&str>,
+    comparison: &Comparison,
+    plan: &PlanState<'_>,
     scope: &Scope,
-    scan: Scan,
 ) -> Result<Outcome> {
+    let scan = plan.scan.clone();
     let remaining = scan.remaining();
-    let mut right = match selection {
-        Some(set) => set.open(scope, scan)?,
-        None => Input::open(
-            scope,
-            step.req.s("other").expect("validated comparison"),
-            scan,
-            None,
-        )?,
+    let (mut right, selection) = match &comparison.other {
+        Other::Ref(source) => {
+            let set = source.resolve(&plan.done)?;
+            (set.open(scope, scan)?, Some((set, source.header)))
+        }
+        Other::File { name, version } => {
+            let expected = version
+                .as_ref()
+                .map(|link| link.resolve(&plan.done))
+                .transpose()?;
+            let file = Input::open(scope, name, scan, None)?;
+            if expected.is_some_and(|v| file.version.as_deref() != Some(v)) {
+                return Err(Fault::conflict());
+            }
+            (file, None)
+        }
     };
-    if expected_other.is_some_and(|v| right.version.as_deref() != Some(v)) {
-        return Err(Fault::conflict());
-    }
     let size = match selection {
-        Some(set) => set.size(step.header)?,
+        Some((set, header)) => set.size(header)?,
         None => right.len.ok_or_else(Fault::denied)?,
     };
     let mut equal = left.len == Some(size);
     if equal {
-        if let Some(set) = selection {
+        if let Some((set, header)) = selection {
             equal = set.visit(
                 &mut right,
-                step.header,
+                header,
                 remaining.saturating_sub(size),
                 |mut bytes| {
                     while !bytes.is_empty() {
@@ -169,13 +180,13 @@ fn compare(
             }
         }
     }
-    if let Some(source) = selection {
+    if let Some((source, _)) = selection {
         source.verify(&right, scope)?;
     } else {
         right.verify(scope)?;
     }
     left.verify(scope)?;
-    if step.equal.is_some_and(|v| v != equal) {
+    if comparison.equal.is_some_and(|v| v != equal) {
         return Err(Fault::new(
             "CONTENT_MISMATCH",
             "Byte comparison did not match expect_equal.",
@@ -191,10 +202,18 @@ fn compare(
 }
 
 fn check_count(step: &Step, done: &[Completed], count: u64) -> Result<()> {
-    if let Some(expected) = step.expected {
+    if let Action::Count {
+        expected: Some(expected),
+        ..
+    }
+    | Action::Select {
+        expected: Some(expected),
+        ..
+    } = step.action
+    {
         let n = match expected {
             Count::Literal(n) => n,
-            Count::Step(i) => done[i].count.expect("validated count"),
+            Count::Step(i) => done[i].count.ok_or_else(Fault::conflict)?,
         };
         if count != n {
             return Err(Fault::new(
@@ -225,12 +244,8 @@ fn logical_count(
         if input.member_bytes().is_none() {
             crate::archive::select_metered(req, input, &plan.scan)?;
         }
-        if step.guard_member {
-            let expected = step
-                .version
-                .as_ref()
-                .expect("member guard")
-                .resolve(&plan.done)?;
+        if let Some(Guard::Member(guard)) = &step.guard {
+            let expected = guard.resolve(&plan.done)?;
             if version(input)? != expected {
                 return Err(Fault::conflict());
             }
@@ -261,7 +276,14 @@ fn logical_count(
                     } else {
                         crate::document::read
                     };
-                    reader(&scope.extraction, req, input, budget, view, Span::ALL)?
+                    reader(
+                        &scope.caches.extraction,
+                        req,
+                        input,
+                        budget,
+                        view,
+                        Span::ALL,
+                    )?
                 }
                 _ => crate::archive::list(req, input, budget)?,
             };
@@ -334,22 +356,19 @@ fn execute(
     } else {
         (&step.req, false)
     };
-    let source = step.from.map(|i| {
-        plan.done[i]
-            .spans
-            .as_ref()
-            .expect("validated earlier reference")
-    });
-    if req.op == Op::Write {
-        let set = source.expect("write source");
+    if let Action::Write(source) = step.action {
+        let set = source.resolve(&plan.done)?;
         let writer = plan
             .pending
             .pop_front()
-            .unwrap_or_else(|| transfer::SpanWrite::new(req, scope, step.header));
+            .unwrap_or_else(|| transfer::SpanWrite::new(req, scope, source.header));
         let summary = writer.finish(set, plan.scan.clone(), budget, accept)?;
-        return Ok(Outcome::publication(summary, Some(set.reopen(step.header))));
+        return Ok(Outcome::publication(
+            summary,
+            Some(set.reopen(source.header)),
+        ));
     }
-    if let Some(edit) = step.edit_scan {
+    if let Action::Edit { scan: cost, .. } = step.action {
         // Charge the same live handle used to locate or apply the edit.
         return transfer::edit::run_checked(
             req,
@@ -357,7 +376,7 @@ fn execute(
             budget,
             Some(transfer::edit::Pipeline {
                 scan: &plan.scan,
-                cost: edit,
+                cost,
                 group: plan.group.as_deref_mut(),
             }),
             accept,
@@ -385,13 +404,13 @@ fn execute(
         }
         input.starts_in_data = starts_in_data;
     }
-    if let Some(expected) = step.version.as_ref().filter(|_| !step.guard_member) {
+    if let Some(Guard::File(expected)) = &step.guard {
         let target = expected.resolve(&plan.done)?;
         if version(&input)? != target {
             return Err(Fault::conflict());
         }
     }
-    if req.op == Op::Inspect {
+    if matches!(step.action, Action::Inspect) {
         input.verify(scope)?;
         return Outcome::file(
             step,
@@ -399,15 +418,10 @@ fn execute(
             |stamp| json!({"version":stamp,"size_bytes":input.len}),
         );
     }
-    if req.op == Op::Diff {
-        let expected = step
-            .other_output
-            .as_ref()
-            .map(|link| link.resolve(&plan.done))
-            .transpose()?;
-        return compare(step, &mut input, source, expected, scope, plan.scan.clone());
+    if let Action::Diff(comparison) = &step.action {
+        return compare(step, &mut input, comparison, plan, scope);
     }
-    if let Some(mode) = step.logical {
+    if let Some(mode) = step.logical() {
         sheets.restore(step, &mut input, scope)?;
         // Non-member worksheet requests can share one physical XML pass.
         if mode != Logical::Worksheet || step.member().is_some() {
@@ -450,29 +464,33 @@ fn execute(
         }
         true
     };
+    let keep = step.keeps_ref();
     let set = SpanSet::select(
         req,
         &mut input,
-        step.keep.then_some(&mut plan.slots),
-        step.for_copy.then_some(&mut plan.copy_left),
+        keep.then_some(&mut plan.slots),
+        step.for_copy().then_some(&mut plan.copy_left),
         adjacent.then_some(&mut forward),
     )?;
     set.verify(&input, scope)?;
     check_count(step, &plan.done, set.count)?;
-    if let Some(i) = step.same_ranges {
+    if let Action::Select {
+        same_ranges: Some(i),
+        ..
+    } = step.action
+    {
         set.require_same_ranges(plan.done[i].spans.as_ref().ok_or_else(Fault::conflict)?)?;
     }
     Ok(Outcome {
         summary: if step.selected {
-            set.summary(step.keep)
+            set.summary(keep)
         } else {
             Value::Null
         },
         facts: Completed {
             count: Some(set.count),
-            backup_version: None,
-            version: Some(set.version.clone()),
-            spans: step.keep.then_some(set),
+            file: FileFacts::read(set.version.clone()),
+            spans: keep.then_some(set),
             reopen: None,
         },
     })
@@ -497,7 +515,7 @@ impl PlanState<'_> {
         if let Some(set) = spans {
             let mut keep = false;
             for step in remaining.iter().filter(|s| s.span_input() == Some(source)) {
-                if step.req.op == Op::Write {
+                if matches!(step.action, Action::Write(_)) {
                     return;
                 }
                 keep = true;
@@ -525,15 +543,15 @@ impl<'a> Report<'a> {
     /// Only shrink the reply. Dependency facts and assertion checks use
     /// full values regardless of return order, grouping or worker scheduling.
     fn compact_count(&self, prior: &[Step], step: &Step, summary: &mut Value) {
-        if !step.selected || step.keep || !matches!(step.req.op, Op::Query | Op::Search) {
+        if !step.selected || !matches!(step.action, Action::Count { .. }) {
             return;
         }
         let metadata = summary.as_object().expect("selected count");
         for origin in prior {
             if !origin.selected
-                || origin.keep
+                || !matches!(origin.action, Action::Count { .. })
                 || origin.req.op != step.req.op
-                || origin.logical != step.logical
+                || origin.logical() != step.logical()
                 || origin.req.encoding != step.req.encoding
                 || !super::plan::same_path(step.req.resource(), origin.req.resource())
             {
@@ -566,8 +584,8 @@ impl<'a> Report<'a> {
         }
     }
 
-    fn record(&mut self, step: &'a Step, mut summary: Value) {
-        if summary["committed"] == true {
+    fn record(&mut self, step: &'a Step, mut summary: Value, published: bool) {
+        if published {
             self.committed.push(&step.id);
         }
         if step.selected {
@@ -575,7 +593,9 @@ impl<'a> Report<'a> {
             for key in ["v", "op", "state"] {
                 map.remove(key);
             }
-            step.review_detail.project(map);
+            if let Action::Edit { detail, .. } = &step.action {
+                detail.project(map);
+            }
             self.results.insert(&step.id, Cow::Owned(summary));
         }
         self.completed += 1;
@@ -625,8 +645,9 @@ impl<'a> Report<'a> {
         let mut pending = self.borrowed();
         let current = pending.completed;
         let step = &steps[current];
+        let source = step.write_source().map(|r| r.step);
         if step.selected {
-            pending.record(step, receipt.clone());
+            pending.record(step, receipt.clone(), receipt["committed"] == true);
         } else {
             if receipt["committed"] == true {
                 pending.committed.push(&step.id);
@@ -641,39 +662,44 @@ impl<'a> Report<'a> {
                 pending.completed += 1;
                 continue;
             }
-            let ver = next
-                .version
-                .as_ref()
-                // An archive pins the bytes but its member has a distinct
-                // version with an unknown token cost.
-                .filter(|_| next.member().is_none())
-                .and_then(|link| link.projected(current, receipt))
-                .unwrap_or(STAMP);
-            let mut summary = match next.req.op {
-                Op::Inspect => json!({"version":ver,"size_bytes":u64::MAX}),
-                Op::Diff => {
-                    let other = if let Some(link) = &next.other_output {
-                        link.projected(current, receipt).unwrap_or(STAMP)
-                    } else if next.from.is_some() && next.from == steps[current].from {
-                        receipt["source"]["version"].as_str().unwrap_or(STAMP)
-                    } else {
-                        STAMP
-                    };
-                    json!({"version":ver,"other_version":other,"equal":next.equal.unwrap_or(false)})
+            // An archive pins the bytes but its member has a distinct
+            // version with an unknown token cost.
+            let ver = match &next.guard {
+                Some(Guard::File(link)) if next.member().is_none() => {
+                    link.projected(current, receipt)
                 }
-                Op::Query | Op::Search | Op::Read => {
-                    let count = match next.expected {
+                _ => None,
+            }
+            .unwrap_or(STAMP);
+            let mut summary = match &next.action {
+                Action::Inspect => json!({"version":ver,"size_bytes":u64::MAX}),
+                Action::Diff(Comparison { other, equal }) => {
+                    let other = match other {
+                        Other::File {
+                            version: Some(link),
+                            ..
+                        } => link.projected(current, receipt),
+                        Other::Ref(r) if Some(r.step) == source => {
+                            receipt["source"]["version"].as_str()
+                        }
+                        _ => None,
+                    }
+                    .unwrap_or(STAMP);
+                    json!({"version":ver,"other_version":other,"equal":equal.unwrap_or(false)})
+                }
+                Action::Count { expected, .. } | Action::Select { expected, .. } => {
+                    let count = match *expected {
                         Some(Count::Literal(n)) => n,
-                        Some(Count::Step(i)) if Some(i) == steps[current].from => {
+                        Some(Count::Step(i)) if Some(i) == source => {
                             receipt["matches"].as_u64().unwrap_or(super::plan::MAX_SCAN)
                         }
                         _ => super::plan::MAX_SCAN,
                     };
                     let mut v = json!({"count":count,"version":ver,"exact":true});
-                    if let Some(mode) = next.logical {
+                    if let Some(mode) = next.logical() {
                         mode.project(&next.req, &mut v);
                     }
-                    if next.keep {
+                    if next.keeps_ref() {
                         v["ranges"] = super::plan::MAX_RANGES.into();
                         v["bytes"] = u64::MAX.into();
                         if next.req.op == Op::Query || next.req.s("rows").is_some() {
@@ -682,21 +708,20 @@ impl<'a> Report<'a> {
                     }
                     v
                 }
-                Op::Write => {
+                Action::Write(reference) => {
                     json!({"mode":"create","committed":true,"version":ver,"resource":next.req.resource(),
                    "bytes_written":u64::MAX,"matches":super::plan::MAX_SCAN,
                    "encoding":"windows-1252","format":"tsv","delimiter":"\t","header":false,
-                   "source":{"resource":steps[next.from.expect("validated source")].req.resource(),"version":STAMP}})
+                   "source":{"resource":steps[reference.step].req.resource(),"version":STAMP}})
                 }
-                Op::Edit => {
+                Action::Edit { .. } => {
                     json!({"mode":"records","committed":true,"version":ver,"resource":next.req.resource(),
                     "change_count":4096,"bytes_written":u64::MAX,"previous_bytes":u64::MAX,"previous_version":STAMP,
                     "changed":true,"encoding":"windows-1252","format":"jsonl","delimiter":"\t","header":false})
                 }
-                Op::Sample => unreachable!(),
             };
             // A later headerless export may need a BOM disambiguation hint.
-            if next.req.op == Op::Write && next.headerless_table() {
+            if matches!(next.action, Action::Write(_)) && next.headerless_table() {
                 summary["bom_as_data"] = true.into();
             }
             if let Some(name) = next.req.s("backup") {
@@ -706,11 +731,11 @@ impl<'a> Report<'a> {
             if next.req.args.contains_key("verify") {
                 summary["verified"] = true.into();
             }
-            pending.record(next, summary);
+            pending.record(next, summary, next.publishes());
         }
         pending
     }
-    fn failure(&self, id: &str, err: &Fault, budget: Budget) -> Reply {
+    fn failure(&self, id: &str, err: &Fault, budget: Budget) -> Execution {
         let exit = if err.exit == 6 {
             6
         } else if !self.committed.is_empty() || err.backup.is_some() {
@@ -724,13 +749,19 @@ impl<'a> Report<'a> {
         }
         // A failed readback is a known publication. Keep that step in the
         // committed prefix even when the failure needs a minimal envelope.
-        let verified_failure = err.code == "VERIFY_FAILED";
-        v["committed"] = json!(self.committed);
-        if verified_failure {
-            v["committed"].as_array_mut().unwrap().push(id.into());
+        let mut committed = self.committed.clone();
+        if err.code == "VERIFY_FAILED" {
+            committed.push(id);
         }
+        v["committed"] = json!(committed);
         v["completed"] = self.completed.into();
         v["failed"] = id.into();
+        let outcome =
+            receipt::Outcome::failed_plan(err, exit, self.completed, &committed, Some(id));
+        outcome.with_reply(self.pack_failure(id, err, budget, exit, v))
+    }
+
+    fn pack_failure(&self, id: &str, err: &Fault, budget: Budget, exit: u8, mut v: Value) -> Reply {
         // Preserve the read settings of selected outputs on partial success.
         // Under a tight budget, give versions and verification priority.
         let mut has_settings = false;
@@ -774,7 +805,7 @@ impl<'a> Report<'a> {
         if let Some(payload) = super::pack_failure(budget, v, err, None) {
             return (Some(payload), exit);
         }
-        if verified_failure {
+        if err.code == "VERIFY_FAILED" {
             return (
                 budget
                     .pack(verification_failure(
@@ -854,7 +885,7 @@ fn reserve(budget: Budget, committed: &[&str], rest: &[Step]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
+pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Execution {
     let mut report = Report {
         completed: 0,
         committed: vec![],
@@ -879,17 +910,16 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
     for (i, step) in plan.steps.iter().enumerate() {
         // Bound open staging files independently of the number of steps.
         // Any intervening operation ends this optimization.
-        if step.for_copy {
+        if step.for_copy() {
             debug_assert!(state.pending.is_empty());
-            for target in plan.steps[i + 1..]
-                .iter()
-                .take(2)
-                .take_while(|s| s.req.op == Op::Write && s.from == Some(i))
-            {
+            for target in plan.steps[i + 1..].iter().take(2) {
+                let Some(source) = target.write_source().filter(|r| r.step == i) else {
+                    break;
+                };
                 state.pending.push_back(transfer::SpanWrite::new(
                     &target.req,
                     scope,
-                    target.header,
+                    source.header,
                 ));
             }
         }
@@ -916,7 +946,9 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                 if prepared.is_empty() {
                     let jobs = plan.steps[i..]
                         .iter()
-                        .take_while(|s| s.edit_scan.is_some() && s.layout_from.is_none())
+                        .take_while(|s| {
+                            matches!(s.action, Action::Edit { .. }) && s.layout_from.is_none()
+                        })
                         .map(|s| &s.req);
                     prepared = group.window(jobs, scope, &scan);
                 }
@@ -940,15 +972,14 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                 if plan.compact {
                     report.compact_count(&plan.steps[..i], step, &mut outcome.summary);
                 }
-                let published = outcome.summary["committed"] == true;
+                let published = outcome.facts.file.committed == Some(true);
                 let confirmation = scope
-                    .recording
-                    .as_deref()
+                    .recording()
                     .filter(|_| published)
-                    .map(|ticket| ticket.confirm(&step.id, &outcome.summary));
+                    .map(|ticket| ticket.confirm(&step.id, &outcome.facts.file, &outcome.summary));
                 // Installation succeeded even if the journal could not be
                 // flushed. Report the committed step before stopping.
-                report.record(step, outcome.summary);
+                report.record(step, outcome.summary, published);
                 if let Some(Err(_)) = confirmation {
                     return report.failure(&step.id, &Fault::unknown(), budget);
                 }
@@ -958,7 +989,15 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                 // and deliver the last successful serialization directly.
                 if last || step.selected && !published {
                     match report.pack(budget) {
-                        Ok(body) if last => return (Some(body), 0),
+                        Ok(body) if last => {
+                            let reply = (Some(body), 0);
+                            return if scope.recording().is_some() {
+                                receipt::Outcome::pipeline(report.completed, &report.committed)
+                                    .with_reply(reply)
+                            } else {
+                                Execution::plain(reply)
+                            };
+                        }
                         Ok(_) => {}
                         Err(err) => {
                             if !published {
@@ -972,7 +1011,7 @@ pub(super) fn run(plan: Plan, scope: &Scope, budget: Budget) -> Reply {
                 if let Some(source) = step.span_input() {
                     state.retire(source, &plan.steps[i + 1..]);
                 }
-                if step.keep && !step.for_copy {
+                if step.keeps_ref() && !step.for_copy() {
                     state.retire(i, &plan.steps[i + 1..]);
                 }
             }
@@ -1043,7 +1082,7 @@ mod tests {
         let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
         let scan = plan.scan.clone();
         LOADED.set(0);
-        let (reply, status) = run(plan, &scope, Budget::new(args));
+        let (reply, status) = run(plan, &scope, Budget::new(args)).reply;
         let result = reply.unwrap().into_json();
         assert_eq!(status, 0, "{result}");
         assert_eq!(scan.remaining(), 0);
@@ -1090,7 +1129,7 @@ mod tests {
         };
         let failure = |cap: usize| -> Value {
             let budget = Budget::new(json!({"max_bytes":cap}).as_object().unwrap());
-            let (reply, exit) = report.failure("check", &Fault::conflict(), budget);
+            let (reply, exit) = report.failure("check", &Fault::conflict(), budget).reply;
             assert_eq!(exit, 5);
             serde_json::from_str(reply.unwrap().as_json()).unwrap()
         };
@@ -1124,8 +1163,9 @@ mod tests {
         };
         for cap in [8192, 210] {
             let budget = Budget::new(json!({"max_bytes":cap}).as_object().unwrap());
-            let (reply, exit) =
-                report.failure("published", &Fault::verification(Some("safe.bak")), budget);
+            let (reply, exit) = report
+                .failure("published", &Fault::verification(Some("safe.bak")), budget)
+                .reply;
             assert_eq!(exit, 6);
             let v: Value = serde_json::from_str(reply.unwrap().as_json()).unwrap();
             assert_eq!(v["error"]["code"], "VERIFY_FAILED");
@@ -1167,7 +1207,7 @@ mod tests {
             let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
             let scan = plan.scan.clone();
             LOADED.set(0);
-            let (out, exit) = run(plan, &scope, Budget::new(args));
+            let (out, exit) = run(plan, &scope, Budget::new(args)).reply;
             assert_eq!(exit, 0);
             let out: Value = serde_json::from_str(&out.unwrap().into_json()).unwrap();
             for (key, n) in [("a", 2), ("b", 1), ("all", 2)] {
@@ -1196,7 +1236,7 @@ mod tests {
         let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
         let scan = plan.scan.clone();
         LOADED.set(0);
-        let (out, exit) = run(plan, &scope, Budget::new(args));
+        let (out, exit) = run(plan, &scope, Budget::new(args)).reply;
         assert_eq!(exit, 0);
         assert_eq!(LOADED.get(), len * 3);
         assert_eq!(scan.remaining(), 0);
@@ -1231,7 +1271,7 @@ mod tests {
         let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
         let scan = plan.scan.clone();
         LOADED.set(0);
-        let (out, exit) = run(plan, &scope, Budget::new(args));
+        let (out, exit) = run(plan, &scope, Budget::new(args)).reply;
         assert_eq!(exit, 0);
         let out: Value = serde_json::from_str(&out.unwrap().into_json()).unwrap();
         for (i, n) in [3, 2, 2, 2, 1, 0, 0].into_iter().enumerate() {
@@ -1265,7 +1305,7 @@ mod tests {
         let plan = Plan::parse(args.clone(), &scope, &OPS).unwrap();
         let scan = plan.scan.clone();
         LOADED.set(0);
-        let (out, exit) = run(plan, &scope, Budget::new(args));
+        let (out, exit) = run(plan, &scope, Budget::new(args)).reply;
         assert_eq!(exit, 0);
         let out: Value = serde_json::from_str(&out.unwrap().into_json()).unwrap();
         for step in steps {

@@ -2,7 +2,7 @@
 
 [English](pipeline.md) · [首页](../README.md) · [可执行计划](../examples/verified-export.json)
 
-**[v0.9.9](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
+**[v0.10.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.10.0)** 支持从 v0.8.0 引入的流水线。先用 `spanpaw --version` 确认版本。v0.7.1 不含这个入口。一个 Rust 进程按计划顺序确认结果、检查断言并提交文件。输入文件里的文字始终作为数据。执行前检查计划来源、所有路径和写入意图。
 
 JSON 计划用 CLI 的 `pipeline --file PLAN.json` 或 `pipeline --stdin`。MCP 直接传入 `steps` 和可选的 `return`。整份计划共享 `--max-bytes`、`--max-tokens`、`--max-scan-bytes` 与 `--max-ranges`。MCP 字段名改用下划线。另见[参数速查](guide.zh-CN.md#option-reference)。
 
@@ -313,6 +313,8 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 每步都要有唯一 `id`（1–32 个英文字母、数字、下划线或短横线）、`op` 和单个相对文件路径 `resource`。引用只能指向前面的步骤。顶层 `return` 可列出多个需要返回的 ID，默认只返回最后一步。中间选择被选中返回时也只给出计数、版本和区间统计。
 
+MCP 的步骤参数表汇总了已启用操作的字段。每一步只能使用自己支持的字段。单行范围也写成字符串（`"rows":"1"`），单个条件也放进数组（`"where":["id=1"]`）。`read` 步骤使用 `"return":"ref"`。如果要计数，选择已启用的 `query` 或 `search`。
+
 | 操作 | 本版计划中的含义 |
 | --- | --- |
 | `inspect` | 读文件大小和版本。完整字段发现仍用单独的 `inspect` |
@@ -391,6 +393,7 @@ spanpaw mcp --root . --tools query,write,diff,pipeline --write-root out
 
 - 计划最多 16 步，CLI 输入最多 1 MiB，MCP 整个请求帧最多 1 MiB。拒绝重复键、未知操作、嵌套计划和未来引用。没有任意命令、循环、脚本、网络资源或跨文件事务。
 - `max_bytes` 默认 8,192，最高 16 MiB。可选 `max_tokens` 按 `o200k_base` 计算整份回执及换行。写入前会为后续结果和失败回执留空间，未知长度按保守上界估算。过小预算可能在写入前被拒绝。CLI 同名选项只能收紧限制。
+- **记录格式。** v0.10.0 会预先检查普通文件的记录格式。对格式不明的文件执行 `query`、带 `rows` 的 `read` 或带 `where` 的 `edit`，会在第一步执行前返回 `UNSUPPORTED`。例如，读取名为 `sales.data` 的 CSV 时，在该步骤加上 `"as":"csv"`。查询前面步骤导出的表格时仍可继承格式。工作表和压缩包计数继续使用各自的读取方式。
 - **执行前拒绝。** 执行前会检查已知的参数冲突，例如把分隔符选项传给 JSONL，或要求从原始行引用补出表头。v0.9.9 还会预检整行范围重叠和同位置插入。行内文字替换是否重叠仍需读取原文才能确定。预算允许时，预检拒绝的计划会返回 `completed:0` 和 `committed:[]`。v0.9.9 还会在写入前拒绝空白的 CSV 或 TSV 编辑列名和用于 ZIP 成员名的 UTF-16 编码，并核对已知的记录格式。比如 CSV 导出后即使改用 `.data` 后缀，仍要按文本比较。步骤 ID 有效且唯一时，`failed` 会标出出错步骤，批量审批选项与单步编辑选项冲突时也一样。例如 `failed` 为 `filter` 且报错提及 `where`，检查该步是否传入了条件数组。计划整体出错、ID 无效或重复、预算过小时，可能没有 `failed`。缺少列、损坏的输入或外部改动仍可能在执行时才暴露，重试前查看已提交列表。
 - `max_scan_bytes` 默认 1 GiB，最高 16 GiB。选择、复制和比较共享上限，包括预读。编辑预留一遍完整原件用于计算暂存结果，提交时再读一遍校验原件，备份在同一遍写出。文本、记录或 JSON 定位另算一遍，文本再算最多 3 字节的编码探测。已给字节范围时不计定位扫描，仅 `show_changes` 计入前 8 处各最多 96 字节的原文。这个预算衡量逻辑读取量。[共读计数](#shared-counts)也按步骤分别扣除。
 - `max_ranges` 默认累计 262,144 个合并后的区间，最高 1,048,576。每个区间是两个 64 位偏移量，向量容量、解析缓冲和暂存文件另计。行和逻辑记录沿用 8 MiB 解析上限。超限停止，避免把不完整的选择当成全部命中。

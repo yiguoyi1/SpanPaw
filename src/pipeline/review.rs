@@ -2,12 +2,13 @@
 //! before the first write. Installation still uses the ordinary step guards,
 //! journal, receipt reservation and full readback, in caller order.
 use super::{
-    plan::{self, Plan},
+    plan::{self, Action, Plan},
     rejected, rejected_at, run,
 };
 use crate::{
-    budget::{Budget, Reply, MAX_BYTES},
+    budget::{Budget, MAX_BYTES},
     error::Fault,
+    receipt::Execution,
     scope::{self, Scope},
     transfer::edit,
 };
@@ -112,7 +113,7 @@ pub(super) fn normalize(args: &mut Map<String, Value>) -> Result<Option<Review>,
     Ok(Some(Review { key, summary }))
 }
 
-pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budget) -> Reply {
+pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budget) -> Execution {
     let mut binding = Sha256::new().chain_update(b"SpanPaw/EditGroup/v1\0");
     let mut results = Map::new();
     let available = plan.scan.remaining();
@@ -130,12 +131,18 @@ pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budge
     };
 
     for step in &mut plan.steps {
-        let cost = step.edit_scan.expect("validated group of edits");
+        let Action::Edit { scan, detail } = &mut step.action else {
+            return rejected_at(
+                budget,
+                Fault::arg("Group review takes edit steps only."),
+                Some(&step.id),
+            );
+        };
         if plan.compact {
             step.req.args.insert("compact".into(), true.into());
         }
         let (mut summary, commit) =
-            match group.preview(&step.req, scope, preview_budget, &plan.scan, cost) {
+            match group.preview(&step.req, scope, preview_budget, &plan.scan, *scan) {
                 Ok(pair) => pair,
                 Err(err) => return rejected_at(budget, err, Some(&step.id)),
             };
@@ -151,7 +158,7 @@ pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budge
         )
         .expect("plan binding");
         if applying {
-            step.review_detail = if mode.summary {
+            *detail = if mode.summary {
                 Detail::Summary
             } else if plan.compact {
                 Detail::Compact {
@@ -193,7 +200,7 @@ pub(super) fn execute(mode: Review, mut plan: Plan, scope: &Scope, budget: Budge
                 "completed":plan.steps.len(),"committed":[],"results":results,
                 "plan":key,"apply_scan_bytes":total});
             match budget.pack(body) {
-                Ok(payload) => (Some(payload), 0),
+                Ok(payload) => Execution::plain((Some(payload), 0)),
                 Err(err) => rejected(budget, err),
             }
         }

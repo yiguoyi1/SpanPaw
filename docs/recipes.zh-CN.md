@@ -223,7 +223,7 @@ MCP 默认不列出 `io_pipeline`。例如在已有 `workspace/out` 的情况下
 
 ### 审批时复用，写入后回读
 
-**审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。在[随包实测](../examples/agent-cost-v0.9.9.json)中，64 处替换的批准请求中位数为 **40 token**，含工具名和参数。
+**审批时无需再传 64 组文字。** 在支持的 MCP 会话里，两次 `io_edit` 都显式设 `reuse:true`。预览通过后，只重发路径、`reuse` 和 `if_plan`。可加 `verify:true` 完整回读核对字节。若只要求预览，到此停止。在[随包实测](../examples/agent-cost-v0.10.0.json)中，64 处替换的批准请求中位数为 **40 token**，含工具名和参数。
 
 **如何确认写入结果？** 获准后，CLI 编辑可在 `--if-plan` 后带上计划值并加 `--verify`。若收到 `VERIFY_FAILED` 且 `committed:true`，先检查已经写出的文件，避免重复修改。MCP 的 `reuse` 只在同一进程内有效，限 5 分钟、一次提交尝试。收到 `PLAN_EXPIRED` 时重新预览并确认。
 
@@ -418,15 +418,15 @@ if (-not ($saved.committed -and $saved.range_verified)) { throw 'Inspect the fil
 
 ## 在仓库里核对一条文档陈述
 
-在 v0.9.9 便携包根目录运行。先定位两份 README 中第一次提到 `Requests!C22` 的地方，再读出速查的 token 数。
+在 v0.10.0 便携包根目录运行。先定位两份 README 中第一次提到 `Requests!C22` 的地方，再读出速查的 token 数。
 
 ```powershell
 .\spanpaw.exe search README.md README.en.md `
   --contains 'Requests!C22' --first --locations --compact
-.\spanpaw.exe read examples/agent-interface-v0.9.9.json `
+.\spanpaw.exe read examples/agent-interface-v0.10.0.json `
   --path /costs/agent/tokens --compact
 ```
 
-第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.9.9 的 22 条模板与使用提示合计 500 token。
+第一条返回两份文件中最先提到该单元格的位置和各自的版本。第二条从报告里取出帮助文本的大小，v0.10.0 的 22 条模板与使用提示合计 500 token。
 
 [使用指南](guide.zh-CN.md) · [多文件操作](pipeline.zh-CN.md) · [断线后的恢复](recovery.zh-CN.md)

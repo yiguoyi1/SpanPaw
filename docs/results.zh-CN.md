@@ -134,7 +134,7 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 <details>
 <summary><strong>CLI、Skill 和 MCP 各自的接入成本</strong></summary>
 
-| v0.9.9 入口 | 实测 | 适合的任务 |
+| v0.10.0 入口 | 实测 | 适合的任务 |
 | --- | ---: | --- |
 | `help --agent` | **500 token** | 22 条命令模板 |
 | `SKILL.md` | **682 token** | 选择工具、核对进度、审批与恢复 |
@@ -146,7 +146,7 @@ Python 只打印两个字段，可复用已有脚本时也省去传入脚本的�
 | 编辑授权下只选 `--tools edit` | **969 token** | 只用 `io_edit` 预览、提交并核验 |
 | 授权创建并配置回执后选 `--tools write,status` | **857 token** | 新建并在断线后查询 |
 
-用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 504 token，搭配查询、搜索、写入和比较时为 715 token。会话说明、协议和客户端处理另计。[v0.9.9 快照](../examples/agent-interface-v0.9.9.json) · [v0.9.8 快照](../examples/agent-interface-v0.9.8.json) · [便携包原始快照](https://github.com/yiguoyi1/SpanPaw/blob/v0.9.8/examples/agent-interface-v0.9.8.json) · [v0.9.7 快照](../examples/agent-interface-v0.9.7.json) · [v0.9.6 快照](../examples/agent-interface-v0.9.6.json) · [v0.9.5 快照](../examples/agent-interface-v0.9.5.json) · [Agent 速查](../llms.txt)
+用 `o200k_base` 统计，前两行按完整文本计算，MCP 各行只统计紧凑 JSON 的 `tools` 数组。每行是独立选项。按需启用 `io_pipeline` 时，只搭配搜索的单个流水线工具定义为 507 token，搭配查询、搜索、写入和比较时为 726 token。会话说明、协议和客户端处理另计。[v0.10.0 快照](../examples/agent-interface-v0.10.0.json) · [v0.9.9 快照](../examples/agent-interface-v0.9.9.json) · [v0.9.8 快照](../examples/agent-interface-v0.9.8.json) · [便携包原始快照](https://github.com/yiguoyi1/SpanPaw/blob/v0.9.8/examples/agent-interface-v0.9.8.json) · [v0.9.7 快照](../examples/agent-interface-v0.9.7.json) · [v0.9.6 快照](../examples/agent-interface-v0.9.6.json) · [v0.9.5 快照](../examples/agent-interface-v0.9.5.json) · [Agent 速查](../llms.txt)
 
 </details>
 
@@ -226,7 +226,7 @@ DuckDB 用一条 SQL，jq 用一次 `reduce`。ripgrep 此处启动四次以得�
 <details>
 <summary><strong>我们怎么用 SpanPaw 核对上面这张表？</strong></summary>
 
-在 v0.9.9 仓库或便携包的根目录，直接从随附的两份 v0.9.5-dev.1 基准记录中取数。
+在 v0.10.0 仓库或便携包的根目录，直接从随附的两份 v0.9.5-dev.1 基准记录中取数。
 
 ```powershell
 $r = 'examples/edits-v0.9.5-dev.1.json'

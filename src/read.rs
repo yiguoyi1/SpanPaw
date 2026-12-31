@@ -154,11 +154,11 @@ pub(crate) fn prepare(
             return full::read(req, &mut input, budget).map(DocumentReply::Items);
         }
         if req.args.contains_key("ocr") {
-            return crate::ocr::read(&scope.extraction, req, &mut input, span, budget)
+            return crate::ocr::read(&scope.caches.extraction, req, &mut input, span, budget)
                 .map(DocumentReply::Items);
         }
         if requested == Some("image") {
-            return crate::image::read(&scope.extraction, req, &mut input, budget)
+            return crate::image::read(&scope.caches.extraction, req, &mut input, budget)
                 .map(DocumentReply::Items);
         }
         if crate::archive::listing(req, requested) {
@@ -166,7 +166,7 @@ pub(crate) fn prepare(
         }
         if let Some(view) = office {
             return crate::office::read(
-                &scope.extraction,
+                &scope.caches.extraction,
                 req,
                 &mut input,
                 window_budget,
@@ -176,7 +176,7 @@ pub(crate) fn prepare(
         }
         if let Some(view) = document {
             return crate::document::read(
-                &scope.extraction,
+                &scope.caches.extraction,
                 req,
                 &mut input,
                 window_budget,
@@ -219,6 +219,7 @@ pub(crate) fn prepare(
             out
         } else {
             let arrays = scope
+                .caches
                 .arrays
                 .as_ref()
                 .filter(|_| req.op == Op::Query && cap.is_none() && !counting);
@@ -275,9 +276,9 @@ pub(crate) fn prepare(
                             page.describe_count(rows);
                         }
                     }
-                    if scope.mcp && !scope.batch_worker && cap.is_none() && page.resume.is_none() {
+                    if scope.mcp && !scope.is_worker() && cap.is_none() && page.resume.is_none() {
                         let layout = records.as_ref().map_or(Layout::Lines, Records::layout);
-                        points = scope.checkpoints.take(&mut input, layout)?;
+                        points = scope.caches.checkpoints.take(&mut input, layout)?;
                     }
                     let window = (view == "lines"
                         && (window_budget.bytes != budget.bytes
@@ -290,7 +291,7 @@ pub(crate) fn prepare(
                         span,
                         records,
                         points.as_mut(),
-                        (cap.is_none() && !scope.batch_worker).then_some(scope),
+                        (cap.is_none() && !scope.is_worker()).then_some(scope),
                     );
                 }
                 "node" => {
@@ -371,12 +372,12 @@ pub(crate) fn prepare(
     };
     input.verify(scope)?;
     if let (Some(cache), Some(visit), DocumentReply::Items(payload)) =
-        (&scope.arrays, visit, &result)
+        (&scope.caches.arrays, visit, &result)
     {
         cache.finish(&input, visit, payload)?;
     }
     if let Some(points) = points {
-        scope.checkpoints.remember(points);
+        scope.caches.checkpoints.remember(points);
     }
     Ok(result)
 }

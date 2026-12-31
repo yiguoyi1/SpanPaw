@@ -32,6 +32,7 @@ If you know the file and position, give the selector directly. Use `inspect` whe
 | [v0.9.7](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.7) | [Check a citation before writing](pipeline.md#check-citation), [recover a lost response](recovery.md) and look up a previous operation with `status` or `io_status` |
 | [v0.9.8](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.8) | Locate code with `search --glob`, scope substitutions to original lines and [review edits across files](pipeline.md#group-review) with automatic readback |
 | [v0.9.9](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.9.9) | Read a document inside a ZIP by position. Reopen an exact record export using its receipt. Use `help --agent query --where` for the filter syntax. |
+| [v0.10.0](https://github.com/yiguoyi1/SpanPaw/releases/tag/v0.10.0) | Pipelines check record formats before writing. If a response is too small, look up the original error and commit status in the [receipt](recovery.md). |
 
 </details>
 
@@ -97,7 +98,7 @@ Choose a root with `--root DIR`. Give the resolved local path without `..` compo
 **Choosing the first call.** Read a known position directly. Get one JSON value with `read examples/settings.json --path /targets/0/name` for `desktop`. Count rows in the same array with `query examples/settings.json --array /targets --count` for `2`. In MCP, `resource` names the file. Both `path` and `array` point inside it. Use `inspect --fields` for unknown columns.
 
 <details>
-<summary>Short forms and retries in the v0.9.9</summary>
+<summary>Short forms and retries in v0.10.0</summary>
 
 - `search examples/build.log -e ERROR --first` returns line 4. Positional arguments name input paths. Use `-e` or `--contains` for the literal text, even if it matches a file name. Directory searches also need `--glob`. Attach option-like text with `=`. For example, `--contains=--line=4` finds the literal `--line=4` in the input. A separate `--line=4` selects line 4.
 - On read-only commands, supported selectors `--lines`, `--rows`, `--pages`, `--paragraphs`, `--slides` and `--cells` accept their singular forms, e.g. `read examples/incident.pdf --page 2`. `inspect --compact` keeps versions and coverage information. Batch items keep their paths.
@@ -782,9 +783,9 @@ From the portable kit run `python -B tools/check_skill.py ./spanpaw` (Windows `p
 
 Add `--exercise` to call all five read-only tools explicitly through Codex in an ephemeral read-only thread. This checks full source, PDF, Word, full and preview images, Excel, slides, archives, 13 locations across five files and three changed byte positions. The 24 requests contain six 5xx errors. There is no model turn. Model tool choice remains untested.
 
-In the v0.9.9 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
+In the v0.10.0 kit, `python -B tools/check_codex.py . --exercise --exercise-edits --structured-only` also checks the line anchor, all 24 packed records, approval without resending two changes, full readback and `PLAN_EXPIRED` on a second attempt. This profile uses `structuredContent` for data and still receives image blocks. The tests run in an isolated project.
 
-**Read-only counts and scan limits.** In the extracted v0.9.9 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
+**Read-only counts and scan limits.** In the extracted v0.10.0 kit, run `python -B tools/check_codex.py . --exercise-counts --structured-only` on its own. The test exposes only `query,pipeline`. Codex compares a direct query with the [overlapping counts](../examples/overlapping-counts.json) and checks exact totals of 6, 2 and 1 on one version. With allowance for two steps the third must return `SCAN_LIMIT`, `state:partial`, `completed:2` and an empty `committed` array. The client uses an isolated project without sending a model turn.
 
 The same check also verifies `source_ref` and counts across JSONL, gzip, XLSX and a worksheet inside a ZIP through Codex. The separate `--exercise` profile follows the reported `packed_views` to retrieve workbook row 22.
 

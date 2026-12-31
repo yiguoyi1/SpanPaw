@@ -1,6 +1,7 @@
 //! Optional, local at-most-once dispatch. The client chooses a key before
 //! sending a mutation. The store belongs to the operator, never to a plan.
 mod journal;
+mod outcome;
 mod proof;
 mod transport;
 use crate::{
@@ -10,6 +11,7 @@ use crate::{
 };
 pub(crate) use journal::Ticket;
 use journal::{Claim, Event, History, Operation};
+pub(crate) use outcome::{Execution, FileFacts, Outcome};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 pub(crate) use transport::{arguments, cli, command, describe, directory, status_cli};
@@ -112,41 +114,7 @@ fn publication_details(result: &Value) -> Args {
     if let Some(v) = result["previous_version"].as_str() {
         facts.insert("previous_version".into(), v.into());
     }
-    if let Some(v) = result["verified"].as_bool() {
-        facts.insert("verified".into(), v.into());
-    }
     facts
-}
-
-fn summarize(op: &str, result: &Value) -> Value {
-    let mut receipt = Value::Object(publication_details(result));
-    receipt["v"] = 1.into();
-    receipt["op"] = op.into();
-    for key in [
-        "state",
-        "committed",
-        "completed",
-        "failed",
-        "changed",
-        "version",
-        "backup_version",
-        "range_verified",
-        "previous_bytes",
-        "input_bytes",
-        "mode",
-        "strategy",
-    ] {
-        if let Some(value) = result.get(key) {
-            receipt[key] = value.clone();
-        }
-    }
-    if let Some(code) = result["error"]["code"].as_str() {
-        receipt["error"] = json!({"code":code,"retryable":false});
-    }
-    if result.get("backup").is_some() {
-        receipt["backup_reported"] = true.into();
-    }
-    receipt
 }
 
 fn unknown(op: &str, budget: Budget, history: &History, observed: Option<Value>) -> Reply {
@@ -320,7 +288,7 @@ impl Store {
         op: &str,
         key: &str,
         args: Args,
-        run: impl FnOnce(Args, &Scope) -> Reply,
+        run: impl FnOnce(Args, &Scope) -> Execution,
     ) -> Result<Reply> {
         let budget = Budget::new(&args);
         validate_key(key)?;
@@ -346,12 +314,10 @@ impl Store {
             Claim::Existing(history) => return Ok(history.reply(op, budget, None)),
             Claim::Fresh(ticket) => ticket,
         };
-        let mut local = scope.for_batch_worker();
-        local.batch_worker = false;
-        local.recording = Some(Box::new(ticket));
-        let reply = run(args, &local);
-        let ticket = local.recording.as_ref().expect("recording scope");
-        Ok(ticket.finish(op, budget, reply))
+        let local = scope.for_recording(ticket);
+        let execution = run(args, &local);
+        let ticket = local.into_ticket().ok_or_else(Fault::unknown)?;
+        Ok(ticket.finish(op, budget, execution))
     }
 }
 
@@ -392,35 +358,18 @@ fn incomplete(mut body: Value, budget: Budget) -> Reply {
     (budget.pack(body).ok(), 6)
 }
 
-// These responses have already been serialized and budgeted. Skip user
-// data rather than decoding it as a second JSON document inside the envelope:
-// it can contain literal number markers or exhaust the decoder's depth limit.
-#[derive(serde::Deserialize)]
-struct Outcome {
-    #[serde(default, rename = "value")]
-    _projection: serde::de::IgnoredAny,
-    #[serde(default, rename = "results")]
-    _steps: serde::de::IgnoredAny,
-    #[serde(flatten)]
-    facts: Args,
-}
-
 impl Ticket {
-    fn finish(&self, op: &str, budget: Budget, reply: Reply) -> Reply {
-        let summary = reply
-            .0
-            .as_ref()
-            .and_then(|v| serde_json::from_str::<Outcome>(v.as_json()).ok())
-            .map(|v| summarize(op, &Value::Object(v.facts)));
-        let Some(receipt) = summary else {
-            if reply.1 == 2 {
-                return reply;
-            }
+    fn finish(&self, op: &str, budget: Budget, execution: Execution) -> Reply {
+        let Execution { reply, outcome } = execution;
+        let Some(outcome) = outcome else {
+            // A claimed mutation must have produced a terminal record.
             return unknown(op, budget, &History::default(), None);
         };
+        let exit = outcome.exit;
+        let receipt = outcome.into_receipt(op);
         if self
             .record(Event::End {
-                exit: reply.1,
+                exit,
                 receipt: receipt.clone(),
             })
             .is_err()
@@ -436,10 +385,10 @@ pub(crate) fn dispatch(
     scope: &Scope,
     op: &str,
     mut args: Args,
-    run: impl FnOnce(Args, &Scope) -> Reply,
+    run: impl FnOnce(Args, &Scope) -> Execution,
 ) -> Reply {
     let Some(key) = args.remove("idempotency_key") else {
-        return run(args, scope);
+        return run(args, scope).reply;
     };
     let budget = Budget::new(&args);
     let result = (|| {
@@ -458,9 +407,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recording_is_request_local_and_workers_keep_only_the_session_grants() {
+        use crate::contract::{Op, Surface};
+        let temp = tempfile::tempdir().unwrap();
+        let files = temp.path().join("data");
+        let receipts = temp.path().join("state");
+        std::fs::create_dir_all(files.join("out")).unwrap();
+        std::fs::create_dir(&receipts).unwrap();
+        let mut session = Scope::open(&files, true, Some("out")).unwrap();
+        session.surface = Surface::mcp(&[Op::Read, Op::Write], true);
+        let store = Store::open(&session, &receipts).unwrap();
+        let args = json!({"resource":"out/copied.txt","text":"published"});
+        let (_, exit) = store
+            .execute(
+                &session,
+                "write",
+                "one",
+                args.as_object().unwrap().clone(),
+                |args, local| {
+                    assert!(!local.is_worker() && local.recording().is_some());
+                    let worker = local.for_batch_worker();
+                    assert!(worker.is_worker() && worker.recording().is_none());
+                    for request in [local, &worker] {
+                        assert!(request.mcp && request.surface.has(Op::Write));
+                        assert!(request.surface.pipeline && !request.surface.has(Op::Edit));
+                        assert!(!request.allow_edit && request.caches.arrays.is_none());
+                        assert_eq!(request.write_root().unwrap().as_deref(), Some("out"));
+                        assert!(request.resolve("outside.txt", true).is_err());
+                    }
+                    crate::dispatch(Op::Write, args, local)
+                },
+            )
+            .unwrap();
+        assert_eq!(exit, 0);
+        assert!(!session.is_worker() && session.recording().is_none());
+        assert_eq!(
+            std::fs::read(files.join("out/copied.txt")).unwrap(),
+            b"published"
+        );
+    }
+
+    #[test]
+    fn recorded_failures_preserve_the_original_effect_and_omit_request_text() {
+        for (error, committed) in [
+            (Fault::conflict(), json!(false)),
+            (Fault::budget(), json!(false)),
+            (Fault::scan(), json!(false)),
+            (Fault::unknown(), Value::Null),
+            (
+                Fault::data("confidential text").after_output(7),
+                Value::Null,
+            ),
+            (Fault::verification(Some("private-backup")), json!(true)),
+        ] {
+            let full = error.response("edit");
+            let outcome = Outcome::file_failure(&error);
+            assert_eq!(outcome.exit, error.exit);
+            let saved = outcome.into_receipt("edit");
+            assert_eq!(saved["state"], full["state"]);
+            assert_eq!(saved["committed"], committed);
+            assert_eq!(saved["verified"], full["verified"]);
+            assert_eq!(saved["bytes_written"], full["bytes_written"]);
+            assert_eq!(saved["error"]["code"], error.code);
+            assert_eq!(
+                saved.get("backup_reported").is_some(),
+                error.backup.is_some()
+            );
+            for key in ["backup", "resource", "message"] {
+                assert!(saved.get(key).is_none());
+            }
+            assert!(saved["error"].get("message").is_none());
+        }
+    }
+
+    #[test]
     fn a_recorded_readback_failure_is_a_known_publication_even_on_lookup() {
         let failed = Fault::verification(None);
-        let logged = summarize("edit", &failed.response("edit"));
+        let logged = Outcome::file_failure(&failed).into_receipt("edit");
         let history = History {
             end: Some((failed.exit, logged)),
             ..Default::default()

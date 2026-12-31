@@ -52,7 +52,7 @@ impl Destination<'_> {
             || self.backup.is_some()
             || self.req.s("output").is_some()
             || self.req.s("if_plan").is_none()
-            || self.scope.recording.is_some()
+            || self.scope.recording().is_some()
         {
             return Err(Fault::conflict());
         }
