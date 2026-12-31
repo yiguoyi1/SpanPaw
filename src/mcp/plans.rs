@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn saved_group_fails_on_a_changed_last_file_and_consumes_the_attempt() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let mut scope = Scope::open(tmp.path(), true, Some(".")).unwrap();
         scope.allow_edit = true;
         for file in ["a", "b"] {

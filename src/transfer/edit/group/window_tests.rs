@@ -36,7 +36,7 @@ fn review(scope: &Scope, n: usize) -> (Group, Vec<Request>) {
 
 #[test]
 fn approved_window_stays_private_and_counts_all_reads() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::test_workspace();
     inputs(root.path(), 10);
     let scope = Scope::open(root.path(), false, None).unwrap();
     let (mut group, requests) = review(&scope, 10);
@@ -83,7 +83,7 @@ fn approved_window_stays_private_and_counts_all_reads() {
 
 #[test]
 fn window_rechecks_unchanged_stamp_and_content_under_lock() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::test_workspace();
     inputs(root.path(), 3);
     let scope = Scope::open(root.path(), false, None).unwrap();
     let (mut group, requests) = review(&scope, 3);
@@ -144,7 +144,7 @@ fn interruption_discards_unpublished_siblings() {
         std::process::exit(72);
     }
     for prefix in [0, 1, 7] {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_workspace();
         inputs(root.path(), 8);
         fs::write(root.path().join("owned-window-test"), b"").unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -178,7 +178,7 @@ fn blocked_sibling_and_refused_receipt_remove_unpublished_stages() {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
     for locked in [false, true] {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::test_workspace();
         inputs(root.path(), 4);
         let scope = Scope::open(root.path(), false, None).unwrap();
         let (mut group, requests) = review(&scope, 4);
@@ -227,7 +227,7 @@ fn blocked_sibling_and_refused_receipt_remove_unpublished_stages() {
 
 #[test]
 fn isolated_edits_backups_and_large_inputs_skip_the_window() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::test_workspace();
     inputs(root.path(), 2);
     let scope = Scope::open(root.path(), false, None).unwrap();
     let (mut group, mut requests) = review(&scope, 2);

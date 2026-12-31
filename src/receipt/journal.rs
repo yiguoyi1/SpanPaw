@@ -304,7 +304,7 @@ mod tests {
     use serde_json::json;
 
     fn fixture() -> (tempfile::TempDir, Scope, Ticket, std::path::PathBuf) {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_workspace();
         let files = temp.path().join("data");
         let receipts = temp.path().join("state");
         for p in [&files, &receipts] {

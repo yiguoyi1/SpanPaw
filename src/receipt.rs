@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn recording_is_request_local_and_workers_keep_only_the_session_grants() {
         use crate::contract::{Op, Surface};
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_workspace();
         let files = temp.path().join("data");
         let receipts = temp.path().join("state");
         std::fs::create_dir_all(files.join("out")).unwrap();

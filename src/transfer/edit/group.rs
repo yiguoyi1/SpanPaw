@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn same_stamp_different_content_cannot_reuse_a_reviewed_patch() {
-        let d = tempfile::tempdir().unwrap();
+        let d = crate::test_workspace();
         let path = d.path().join("service.cfg");
         let scope = Scope::open(d.path(), false, None).unwrap();
         fs::write(&path, "zone=before\n").unwrap();

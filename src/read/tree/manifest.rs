@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn tree_bookmarks_must_fit_the_next_directory_listing() {
         use crate::contract::Op;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let scope = Scope::open(tmp.path(), false, None).unwrap();
         let dir = scope.resolve(".", false).unwrap();
         let scan = Scan::new(None);
@@ -528,7 +528,7 @@ mod tests {
             contract::Op,
             source::{LOADED, TREE_OPENS},
         };
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let dir = tmp.path().join("src");
         std::fs::create_dir(&dir).unwrap();
         let n = 2 * OPEN_FILES + 23;
@@ -590,7 +590,7 @@ mod tests {
 
     #[test]
     fn completing_a_page_rechecks_even_the_last_consumed_file() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let scope = Scope::open(tmp.path(), false, None).unwrap();
         let mut pending = Checks::default();
         for i in 0..32 {
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn batches_never_accept_changed_late_paths_or_keep_unbounded_handles() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let scope = Scope::open(tmp.path(), false, None).unwrap();
         let mut files = Vec::new();
         for i in 0..OPEN_FILES + 2 {
@@ -633,7 +633,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn tree_pins_only_the_active_parent_chain_during_a_batch() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let root = tmp.path();
         for dir in ["src/a", "src/b"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn sharing_a_checked_root_never_accepts_a_directory_or_an_external_name() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::test_workspace();
         let dir = tmp.path().join("in");
         std::fs::create_dir(&dir).unwrap();
         std::fs::create_dir(dir.join("child")).unwrap();

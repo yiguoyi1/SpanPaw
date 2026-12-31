@@ -578,6 +578,18 @@ fn argument_error(op: &str, mut err: Fault, raw: bool) -> u8 {
 }
 
 #[cfg(test)]
+fn test_workspace() -> tempfile::TempDir {
+    // Scope rejects linked ancestors. The default macOS temp path can start
+    // with /var, a symlink, even when the runner supplies a resolved test root.
+    let root = std::env::var_os("TEST_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(unix)]
+    let root = root.canonicalize().unwrap();
+    tempfile::tempdir_in(root).unwrap()
+}
+
+#[cfg(test)]
 mod command_tests {
     use super::*;
     #[test]

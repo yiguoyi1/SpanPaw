@@ -784,7 +784,7 @@ mod stamp_tests {
     #[cfg(windows)]
     #[test]
     fn preflight_and_publication_hold_their_directory_until_drop() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_workspace();
         let root = temp.path().join("root");
         std::fs::create_dir_all(root.join("out")).unwrap();
         let scope = Scope::open(&root, false, None).unwrap();
